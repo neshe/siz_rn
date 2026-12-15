@@ -1,0 +1,21 @@
+# Android / Gradle build outputs & local/secret files
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# .NET build outputs
+backend/**/bin/
+backend/**/obj/
+
+# IDE & OS files
+.vscode/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

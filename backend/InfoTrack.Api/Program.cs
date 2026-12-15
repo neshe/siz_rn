@@ -1,0 +1,229 @@
+using System.Security.Claims;
+using System.Text;
+using InfoTrack.Api.Models;
+using InfoTrack.Api.Repositories;
+using InfoTrack.Api.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddOpenApi();
+builder.Services.AddCors(opt => opt.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+
+// Repository selection: In-Memory fallback for easy local testing, or real Oracle DB
+var useInMemory = builder.Configuration.GetValue("Database:UseInMemoryFallback", true);
+if (useInMemory)
+{
+    builder.Services.AddSingleton<IFieldRepository, InMemoryFieldRepository>();
+}
+else
+{
+    builder.Services.AddScoped<IFieldRepository, OracleFieldRepository>();
+}
+
+builder.Services.AddScoped<ILdapAuthService, LdapAuthService>();
+builder.Services.AddScoped<ISmsSender, LoggingSmsSender>();
+builder.Services.AddScoped<AuthWorkflowService>();
+
+// JWT Auth (16-hour token validity; enforced only when Auth:Enabled = true)
+var jwtKey = builder.Configuration["Auth:JwtSigningKey"] ?? "CHANGE_THIS_TO_A_SECURE_32_BYTE_MINIMUM_SECRET_KEY_FOR_PROD!";
+var jwtIssuer = builder.Configuration["Auth:JwtIssuer"] ?? "InfoTrack.Api";
+var jwtAudience = builder.Configuration["Auth:JwtAudience"] ?? "InfoTrack.Android";
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = jwtIssuer,
+            ValidAudience = jwtAudience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            ClockSkew = TimeSpan.FromMinutes(2)
+        };
+    });
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+app.UseCors();
+app.UseAuthentication();
+
+// Conditional Auth Middleware:
+// When Auth:Enabled = false (first test version), injects a TEST_USER identity so all endpoints work seamlessly.
+// When Auth:Enabled = true, requires a valid 16-hour JWT issued via LDAP + SMS verification.
+app.Use(async (context, next) =>
+{
+    var authEnabled = app.Configuration.GetValue("Auth:Enabled", false);
+    var path = context.Request.Path.Value ?? string.Empty;
+
+    var isPublicEndpoint = path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase)
+                        || path.StartsWith("/health", StringComparison.OrdinalIgnoreCase)
+                        || path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase);
+
+    if (!authEnabled)
+    {
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            var claims = new[] { new Claim(ClaimTypes.Name, "TEST_USER") };
+            context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestBypass"));
+        }
+        await next();
+        return;
+    }
+
+    if (!isPublicEndpoint && context.User.Identity?.IsAuthenticated != true)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await context.Response.WriteAsJsonAsync(new { error = "Authentication required. Complete LDAP + SMS verification." });
+        return;
+    }
+
+    await next();
+});
+
+app.UseAuthorization();
+
+// Health check
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "healthy",
+    mode = useInMemory ? "in-memory-test" : "oracle",
+    authEnabled = app.Configuration.GetValue("Auth:Enabled", false),
+    utc = DateTimeOffset.UtcNow
+}));
+
+// --- Auth Endpoints ---
+var authGroup = app.MapGroup("/api/v1/auth");
+
+authGroup.MapGet("/status", (IConfiguration cfg) =>
+{
+    var enabled = cfg.GetValue("Auth:Enabled", false);
+    var hours = cfg.GetValue("Auth:SessionValidityHours", 16);
+    return Results.Ok(new AuthStatusDto
+    {
+        AuthEnabled = enabled,
+        SessionValidityHours = hours,
+        Message = enabled ? "LDAP + SMS authentication is active." : "Authentication is disabled for testing."
+    });
+});
+
+authGroup.MapPost("/login", async (LdapLoginRequestDto req, AuthWorkflowService authSvc, CancellationToken ct) =>
+{
+    var (ok, resp, err) = await authSvc.StartLdapLoginAsync(req, ct);
+    return ok ? Results.Ok(resp) : Results.Unauthorized();
+});
+
+authGroup.MapPost("/verify-sms", async (VerifySmsRequestDto req, AuthWorkflowService authSvc, CancellationToken ct) =>
+{
+    var (ok, resp, err) = await authSvc.VerifySmsOtpAsync(req, ct);
+    return ok ? Results.Ok(resp) : Results.BadRequest(new { error = err });
+});
+
+// --- Data & Config Bootstrap Endpoints (loaded into Android local DB) ---
+var api = app.MapGroup("/api/v1");
+
+api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldRepository repo, IConfiguration cfg, CancellationToken ct) =>
+{
+    var effectiveUser = !string.IsNullOrWhiteSpace(username) ? username : (http.User.Identity?.Name ?? "TEST_USER");
+    var dropdowns = await repo.GetActiveDropdownItemsAsync(ct);
+    var rawConfigs = await repo.GetAppConfigEntriesAsync(ct);
+    var userDebugOverride = await repo.GetUserShowDebugTabsAsync(effectiveUser, ct);
+    var typed = ConfigMapper.ToTypedConfig(rawConfigs, cfg, userDebugOverride);
+
+    return Results.Ok(new BootstrapResponseDto
+    {
+        ServerTimestampUtc = DateTimeOffset.UtcNow,
+        Config = typed,
+        RawConfig = rawConfigs,
+        DropdownItems = dropdowns
+    });
+});
+
+api.MapGet("/dropdowns", async (IFieldRepository repo, CancellationToken ct) =>
+    Results.Ok(await repo.GetActiveDropdownItemsAsync(ct)));
+
+api.MapGet("/config", async (HttpContext http, string? username, IFieldRepository repo, IConfiguration cfg, CancellationToken ct) =>
+{
+    var effectiveUser = !string.IsNullOrWhiteSpace(username) ? username : (http.User.Identity?.Name ?? "TEST_USER");
+    var raw = await repo.GetAppConfigEntriesAsync(ct);
+    var userDebugOverride = await repo.GetUserShowDebugTabsAsync(effectiveUser, ct);
+    return Results.Ok(new
+    {
+        config = ConfigMapper.ToTypedConfig(raw, cfg, userDebugOverride),
+        entries = raw
+    });
+});
+
+// --- Field Records & Photo Metadata Endpoints ---
+api.MapPost("/records", async (FieldRecordRequestDto req, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(req.RecordGuid))
+        return Results.BadRequest(new { error = "RecordGuid is required." });
+    if (req.Level1ItemId <= 0)
+        return Results.BadRequest(new { error = "At least Level 1 dropdown selection is required." });
+
+    var username = http.User.Identity?.Name ?? "TEST_USER";
+    var saved = await repo.UpsertFieldRecordAsync(req, username, ct);
+    return Results.Ok(saved);
+});
+
+api.MapPost("/records/batch", async (BatchSyncRequestDto batch, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    var username = http.User.Identity?.Name ?? "TEST_USER";
+    var syncedGuids = new List<string>();
+    var errors = new List<string>();
+
+    foreach (var rec in batch.Records)
+    {
+        if (string.IsNullOrWhiteSpace(rec.RecordGuid) || rec.Level1ItemId <= 0)
+        {
+            errors.Add($"Skipped invalid record '{rec.RecordGuid}': missing RecordGuid or Level1ItemId.");
+            continue;
+        }
+        await repo.UpsertFieldRecordAsync(rec, username, ct);
+        syncedGuids.Add(rec.RecordGuid);
+    }
+
+    return Results.Ok(new BatchSyncResponseDto
+    {
+        AcceptedCount = syncedGuids.Count,
+        SyncedRecordGuids = syncedGuids,
+        Errors = errors
+    });
+});
+
+api.MapGet("/records", async (int? limit, IFieldRepository repo, CancellationToken ct) =>
+    Results.Ok(await repo.GetRecentRecordsAsync(Math.Clamp(limit ?? 50, 1, 200), ct)));
+
+api.MapDelete("/records/{recordGuid}", async (string recordGuid, IFieldRepository repo, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(recordGuid))
+        return Results.BadRequest(new { error = "RecordGuid is required." });
+    var deleted = await repo.DeleteFieldRecordAsync(recordGuid, ct);
+    return Results.Ok(new { recordGuid, deleted });
+});
+
+// --- Assumed / Stubbed External FileUpload API (First Test Version: not invoked when FILE_UPLOAD_ENABLED=false) ---
+api.MapPost("/fileupload/stub", (string? photoGuid, string? fileName) =>
+{
+    return Results.Ok(new
+    {
+        photoGuid = photoGuid ?? Guid.NewGuid().ToString("D"),
+        fileName = fileName ?? "stub.jpg",
+        status = "STUB_ACCEPTED_NOT_UPLOADED",
+        remoteUrl = $"https://files.example.local/uploads/{fileName ?? "stub.jpg"}"
+    });
+});
+
+app.Run();

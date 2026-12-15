@@ -1,0 +1,405 @@
+package com.androsensor
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
+import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.SatelliteAlt
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.androsensor.camera.CameraCaptureDialog
+import com.androsensor.data.PhotoQualityLevel
+import com.androsensor.ui.FieldCaptureTab
+import com.androsensor.ui.LocationTab
+import com.androsensor.ui.NetworkTab
+import com.androsensor.ui.RecordsTab
+import com.androsensor.ui.SettingsTab
+import com.androsensor.ui.theme.AndroSensorTheme
+import kotlinx.coroutines.launch
+
+private enum class AppTab(val titleTr: String, val navLabelTr: String) {
+    CAPTURE("Saha Kaydı", "Kayıt Al"),
+    RECORDS("Kayıtlar ve Harita", "Kayıtlar"),
+    GNSS("GNSS Telemetri (Test)", "GNSS"),
+    NETWORK("Ağ Kalitesi (Test)", "Ağ"),
+    SETTINGS("Ayarlar ve Giriş", "Ayarlar")
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            InfoTrackRoot()
+        }
+    }
+}
+
+@Composable
+private fun InfoTrackRoot(viewModel: MainViewModel = viewModel()) {
+    val appConfig by viewModel.appConfig.collectAsState()
+    AndroSensorTheme(
+        themeModeName = appConfig.themeMode,
+        colorSchemeName = appConfig.colorScheme
+    ) {
+        InfoTrackApp(viewModel = viewModel)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InfoTrackApp(viewModel: MainViewModel = viewModel()) {
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val locationState by viewModel.locationState.collectAsState()
+    val networkState by viewModel.networkState.collectAsState()
+    val capturedPhotos by viewModel.capturedPhotos.collectAsState()
+    val draft by viewModel.draft.collectAsState()
+    val appConfig by viewModel.appConfig.collectAsState()
+    val savedRecords by viewModel.savedRecords.collectAsState()
+    val authSession by viewModel.authSession.collectAsState()
+    val pendingOtp by viewModel.pendingOtpChallenge.collectAsState()
+    val isBusy by viewModel.isBusy.collectAsState()
+    val statusBanner by viewModel.statusBanner.collectAsState()
+    val lastGoodBreadcrumb by viewModel.lastGoodBreadcrumb.collectAsState()
+
+    var selectedTab by rememberSaveable { mutableStateOf(AppTab.CAPTURE) }
+    var showCameraDialog by remember { mutableStateOf(false) }
+
+    // GNSS & Network tabs are ONLY visible when enabled via Oracle DB / per-user IT_USER_CONFIG
+    val visibleTabs = remember(appConfig.showDebugTabs) {
+        if (appConfig.showDebugTabs) {
+            listOf(AppTab.CAPTURE, AppTab.RECORDS, AppTab.GNSS, AppTab.NETWORK, AppTab.SETTINGS)
+        } else {
+            listOf(AppTab.CAPTURE, AppTab.RECORDS, AppTab.SETTINGS)
+        }
+    }
+
+    LaunchedEffect(appConfig.showDebugTabs) {
+        if (!appConfig.showDebugTabs && (selectedTab == AppTab.GNSS || selectedTab == AppTab.NETWORK)) {
+            selectedTab = AppTab.CAPTURE
+        }
+    }
+
+    fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        )
+    }
+    var hasCameraPermission by remember { mutableStateOf(hasPermission(Manifest.permission.CAMERA)) }
+    var hasPhoneStatePermission by remember { mutableStateOf(hasPermission(Manifest.permission.READ_PHONE_STATE)) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        hasLocationPermission = granted
+        if (granted) {
+            viewModel.ensureLocationTrackingStarted()
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("GPS konumu için konum izni gereklidir.") }
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val camGranted = results[Manifest.permission.CAMERA] == true
+        val locGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasLocationPermission
+        hasCameraPermission = camGranted
+        hasLocationPermission = locGranted
+        if (locGranted) {
+            viewModel.ensureLocationTrackingStarted()
+        }
+        if (camGranted) {
+            showCameraDialog = true
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("Saha fotoğrafı çekmek için kamera izni gereklidir.") }
+        }
+    }
+
+    val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPhoneStatePermission = granted
+    }
+
+    val startupPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val camGranted = results[Manifest.permission.CAMERA] == true || hasCameraPermission
+        val locGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasLocationPermission
+        val phoneGranted = results[Manifest.permission.READ_PHONE_STATE] == true || hasPhoneStatePermission
+
+        hasCameraPermission = camGranted
+        hasLocationPermission = locGranted
+        hasPhoneStatePermission = phoneGranted
+
+        if (locGranted) {
+            viewModel.ensureLocationTrackingStarted()
+        }
+        if (!camGranted || !locGranted) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Fotoğraf çekme ve konum takibi için Kamera ve Konum izinleri gereklidir.")
+            }
+        }
+    }
+
+    // Request Camera, Location (and legacy storage on Android 7-9) immediately on first app launch
+    LaunchedEffect(Unit) {
+        val missingAtStartup = buildList {
+            if (!hasCameraPermission) add(Manifest.permission.CAMERA)
+            if (!hasLocationPermission) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (!hasPhoneStatePermission) add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P && !hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        if (missingAtStartup.isNotEmpty()) {
+            startupPermissionLauncher.launch(missingAtStartup.toTypedArray())
+        } else {
+            viewModel.ensureLocationTrackingStarted()
+        }
+    }
+
+    LaunchedEffect(statusBanner) {
+        statusBanner?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusBanner()
+        }
+    }
+
+    LaunchedEffect(hasLocationPermission) {
+        if (hasLocationPermission) {
+            viewModel.ensureLocationTrackingStarted()
+        }
+    }
+
+    fun launchCameraFlow() {
+        val needed = buildList {
+            if (!hasCameraPermission) add(Manifest.permission.CAMERA)
+            if (!hasLocationPermission) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P && !hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        if (needed.isEmpty()) {
+            viewModel.ensureLocationTrackingStarted()
+            showCameraDialog = true
+        } else {
+            cameraPermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = {
+                    Text(
+                        text = "SİZ • ${selectedTab.titleTr}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            NavigationBar {
+                visibleTabs.forEach { tab ->
+                    val icon = when (tab) {
+                        AppTab.CAPTURE -> Icons.Rounded.AddAPhoto
+                        AppTab.RECORDS -> Icons.AutoMirrored.Rounded.ListAlt
+                        AppTab.GNSS -> Icons.Rounded.SatelliteAlt
+                        AppTab.NETWORK -> Icons.Rounded.NetworkCheck
+                        AppTab.SETTINGS -> Icons.Rounded.Tune
+                    }
+                    NavigationBarItem(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        icon = { Icon(icon, contentDescription = null) },
+                        label = { Text(tab.navLabelTr) }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { focusManager.clearFocus() })
+                }
+        ) {
+            when (selectedTab) {
+                AppTab.CAPTURE -> FieldCaptureTab(
+                    draft = draft,
+                    locationState = locationState,
+                    appConfig = appConfig,
+                    childrenForParent = viewModel::childrenForParent,
+                    onTakePhotoClick = ::launchCameraFlow,
+                    onDeletePhoto = viewModel::removeDraftPhoto,
+                    onSelectDropdown = viewModel::selectDropdownAtLevel,
+                    onClearDropdownFromLevel = viewModel::clearDropdownFromLevel,
+                    onNotesChange = viewModel::updateNotes,
+                    onCostChange = viewModel::updateEstimatedCost,
+                    onAmountTextChange = viewModel::updateAmountText,
+                    onIncrementAmount = viewModel::incrementAmount,
+                    onDecrementAmount = viewModel::decrementAmount,
+                    onManualLocationPicked = viewModel::setManualLocation,
+                    onResetManualLocation = viewModel::clearManualLocation,
+                    onSaveClick = {
+                        viewModel.saveCurrentFieldRecord { message ->
+                            scope.launch { snackbarHostState.showSnackbar(message) }
+                        }
+                    },
+                    onResetClick = viewModel::clearDraft
+                )
+
+                AppTab.RECORDS -> RecordsTab(
+                    records = savedRecords,
+                    networkState = networkState,
+                    appConfig = appConfig,
+                    isBusy = isBusy,
+                    onSyncNow = { force -> viewModel.syncPendingRecords(force) },
+                    onRefreshCatalog = viewModel::refreshFromOracleApi,
+                    onDeleteRecord = viewModel::deleteSavedRecord
+                )
+
+                AppTab.GNSS -> LocationTab(
+                    state = locationState,
+                    capturedPhotos = capturedPhotos,
+                    hasLocationPermission = hasLocationPermission,
+                    onToggleTracking = {
+                        if (hasLocationPermission) {
+                            viewModel.toggleLocationTracking()
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    onOpenCamera = ::launchCameraFlow,
+                    onRequestPermissions = {
+                        locationPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                )
+
+                AppTab.NETWORK -> NetworkTab(
+                    state = networkState,
+                    hasPhonePermission = hasPhoneStatePermission,
+                    onRequestPermissions = {
+                        phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                    }
+                )
+
+                AppTab.SETTINGS -> SettingsTab(
+                    config = appConfig,
+                    authSession = authSession,
+                    pendingOtp = pendingOtp,
+                    isBusy = isBusy,
+                    onUpdateConfig = viewModel::updateConfig,
+                    onRefreshFromApi = viewModel::refreshFromOracleApi,
+                    onCleanupPhotos = viewModel::runPhotoRetentionCleanupNow,
+                    onStartLdapLogin = viewModel::startLdapLogin,
+                    onVerifySms = viewModel::verifySmsOtp,
+                    onLogout = viewModel::logout
+                )
+            }
+        }
+    }
+
+    if (showCameraDialog) {
+        CameraCaptureDialog(
+            currentLocation = locationState.currentLocation,
+            lastFixTimeMillis = locationState.lastFixTimeMillis,
+            fallbackBreadcrumb = lastGoodBreadcrumb,
+            cacheMaxAgeMinutes = appConfig.gpsCacheMaxAgeMinutes,
+            recordGuid = draft.recordGuid,
+            sequenceNo = draft.nextPhotoSequence,
+            requiredAccuracyMeters = appConfig.gpsRequiredAccuracyMeters,
+            blockOnPoorAccuracy = appConfig.gpsBlockOnPoorAccuracy,
+            photoQualityLevel = PhotoQualityLevel.fromName(appConfig.photoQualityLevel),
+            onPhotoSaved = { record ->
+                viewModel.addCapturedPhoto(record)
+                showCameraDialog = false
+                scope.launch {
+                    snackbarHostState.showSnackbar("Fotoğraf çekildi: ${record.displayName}")
+                }
+            },
+            onError = { err ->
+                scope.launch { snackbarHostState.showSnackbar(err) }
+            },
+            onDismiss = { showCameraDialog = false }
+        )
+    }
+}

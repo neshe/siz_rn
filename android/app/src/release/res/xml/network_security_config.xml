@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release/Prod builds enforce HTTPS-only (cleartext HTTP blocked). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!--
+    Optional Certificate Pinning for your production API domain:
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">api.yourdomain.com</domain>
+        <pin-set expiration="2028-01-01">
+            <pin digest="SHA-256">YOUR_BASE64_SPKI_PIN_HASH=</pin>
+        </pin-set>
+    </domain-config>
+    -->
+</network-security-config>
