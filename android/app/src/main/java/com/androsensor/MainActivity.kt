@@ -382,13 +382,15 @@ fun InfoTrackApp(viewModel: MainViewModel = viewModel()) {
         CameraCaptureDialog(
             currentLocation = locationState.currentLocation,
             lastFixTimeMillis = locationState.lastFixTimeMillis,
-            fallbackBreadcrumb = lastGoodBreadcrumb,
+            fallbackBreadcrumb = if (appConfig.gpsCacheFallbackEnabled) lastGoodBreadcrumb else null,
             cacheMaxAgeMinutes = appConfig.gpsCacheMaxAgeMinutes,
+            liveFreshnessSeconds = appConfig.gpsLiveFreshnessSeconds,
             recordGuid = draft.recordGuid,
             sequenceNo = draft.nextPhotoSequence,
             requiredAccuracyMeters = appConfig.gpsRequiredAccuracyMeters,
             blockOnPoorAccuracy = appConfig.gpsBlockOnPoorAccuracy,
             photoQualityLevel = PhotoQualityLevel.fromName(appConfig.photoQualityLevel),
+            afTimeoutMs = appConfig.cameraAfTimeoutMs.toLong(),
             onPhotoSaved = { record ->
                 viewModel.addCapturedPhoto(record)
                 showCameraDialog = false

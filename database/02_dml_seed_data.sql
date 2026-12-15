@@ -14,18 +14,30 @@ USING (
            'Session validity period in hours before re-authentication is required.' FROM DUAL UNION ALL
     SELECT 'AUTH_SMS_OTP_EXPIRY_MINUTES', '5', 'INT', 'AUTH',
            'SMS one-time verification code validity in minutes.' FROM DUAL UNION ALL
+    SELECT 'AUTH_MAX_OTP_ATTEMPTS', '5', 'INT', 'AUTH',
+           'Maximum failed SMS OTP verification attempts before locking the OTP.' FROM DUAL UNION ALL
     SELECT 'PHOTO_RETENTION_DAYS', '30', 'INT', 'PHOTO',
            'Number of days to retain captured photos on local Android device storage.' FROM DUAL UNION ALL
     SELECT 'PHOTO_QUALITY_LEVEL', 'BALANCED', 'STRING', 'PHOTO',
            'Photo save quality level: MAXIMUM (native full-res 100%), HIGH (90%, 2560px), BALANCED (82%, 1920px), COMPACT (72%, 1280px).' FROM DUAL UNION ALL
+    SELECT 'CAMERA_AF_TIMEOUT_MS', '900', 'INT', 'PHOTO',
+           'Max wait time in ms for shutter autofocus lock on compatible devices (0 disables shutter AF wait).' FROM DUAL UNION ALL
     SELECT 'GPS_REQUIRED_ACCURACY_METERS', '15.0', 'DECIMAL', 'GPS',
            'Target horizontal GPS accuracy in meters required when capturing photos.' FROM DUAL UNION ALL
     SELECT 'GPS_BLOCK_ON_POOR_ACCURACY', 'false', 'BOOL', 'GPS',
            'If true, strictly block photo capture when accuracy exceeds threshold; if false, warn only.' FROM DUAL UNION ALL
     SELECT 'GPS_BREADCRUMB_INTERVAL_SECONDS', '10', 'INT', 'GPS',
            'Interval in seconds to cache accurate GPS fixes locally for indoor/basement fallback.' FROM DUAL UNION ALL
+    SELECT 'GPS_LIVE_FRESHNESS_SECONDS', '30', 'INT', 'GPS',
+           'Maximum age in seconds for a live GPS fix to be considered fresh before falling back to cache.' FROM DUAL UNION ALL
+    SELECT 'GPS_BREADCRUMB_RETENTION_MINUTES', '60', 'INT', 'GPS',
+           'Retention duration in minutes for local SQLite GPS breadcrumb history.' FROM DUAL UNION ALL
+    SELECT 'GPS_CACHE_FALLBACK_ENABLED', 'true', 'BOOL', 'GPS',
+           'Enable falling back to latest cached good GPS fix when live GPS is unavailable or poor.' FROM DUAL UNION ALL
     SELECT 'GPS_CACHE_MAX_AGE_MINUTES', '15', 'INT', 'GPS',
            'Maximum age in minutes of a cached last-good GPS fix eligible for no-GPS fallback.' FROM DUAL UNION ALL
+    SELECT 'GPS_RECOVERY_ENABLED', 'true', 'BOOL', 'GPS',
+           'Enable automatically attaching RECOVERY_* exit coordinates to recent offline/cached records when GPS returns.' FROM DUAL UNION ALL
     SELECT 'GPS_RECOVERY_WINDOW_MINUTES', '10', 'INT', 'GPS',
            'Window in minutes after a no-GPS/cached capture during which a recovered GPS fix is also attached.' FROM DUAL UNION ALL
     SELECT 'SYNC_MIN_NETWORK_TYPE', 'CELLULAR_4G', 'STRING', 'SYNC',
@@ -40,6 +52,18 @@ USING (
            'Minimum OS-reported upstream link bandwidth (Kbps) for background sync/upload.' FROM DUAL UNION ALL
     SELECT 'SYNC_INTERVAL_MINUTES', '15', 'INT', 'SYNC',
            'Periodic background sync interval in minutes.' FROM DUAL UNION ALL
+    SELECT 'SYNC_MIN_PERIODIC_INTERVAL_MINUTES', '15', 'INT', 'SYNC',
+           'Minimum allowed periodic background sync interval clamp in minutes (Android OS floor is 15).' FROM DUAL UNION ALL
+    SELECT 'HTTP_CONNECT_TIMEOUT_MS', '8000', 'INT', 'NETWORK',
+           'HTTP connect timeout in milliseconds for Android API requests.' FROM DUAL UNION ALL
+    SELECT 'HTTP_READ_TIMEOUT_MS', '15000', 'INT', 'NETWORK',
+           'HTTP read timeout in milliseconds for Android API requests.' FROM DUAL UNION ALL
+    SELECT 'MAP_TILE_URL_TEMPLATE', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', 'STRING', 'MAP',
+           'Slippy map XYZ tile URL template used by Records and Capture basemaps.' FROM DUAL UNION ALL
+    SELECT 'MAP_DEFAULT_CENTER_LAT', '39.9208', 'DECIMAL', 'MAP',
+           'Initial default map center latitude before any GPS fix or record is available.' FROM DUAL UNION ALL
+    SELECT 'MAP_DEFAULT_CENTER_LON', '32.8541', 'DECIMAL', 'MAP',
+           'Initial default map center longitude before any GPS fix or record is available.' FROM DUAL UNION ALL
     SELECT 'FILE_UPLOAD_ENABLED', 'false', 'BOOL', 'UPLOAD',
            'If false, only insert photo metadata to Oracle and keep files locally (first test version).' FROM DUAL UNION ALL
     SELECT 'FILE_UPLOAD_API_URL', 'https://files.example.local/api/v1/fileupload', 'STRING', 'UPLOAD',

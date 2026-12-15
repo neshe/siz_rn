@@ -29,6 +29,9 @@ import org.json.JSONObject
 fun RecordsBasemapView(
     records: List<FieldRecordEntity>,
     selectedRecordGuid: String?,
+    tileUrlTemplate: String = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    defaultCenterLat: Double = 39.9208,
+    defaultCenterLon: Double = 32.8541,
     onMarkerClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -86,7 +89,7 @@ fun RecordsBasemapView(
                 )
                 loadDataWithBaseURL(
                     "https://tile.openstreetmap.org/",
-                    buildBasemapHtml(markersJson),
+                    buildBasemapHtml(markersJson, tileUrlTemplate, defaultCenterLat, defaultCenterLon),
                     "text/html",
                     "UTF-8",
                     null
@@ -97,7 +100,12 @@ fun RecordsBasemapView(
     )
 }
 
-private fun buildBasemapHtml(initialMarkersJson: String): String = """
+private fun buildBasemapHtml(
+    initialMarkersJson: String,
+    tileUrlTemplate: String,
+    defaultCenterLat: Double,
+    defaultCenterLon: Double
+): String = """
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -129,7 +137,8 @@ const popup = document.getElementById('popup');
 const badge = document.getElementById('badge');
 
 let markers = [];
-let centerLat = 39.9208, centerLon = 32.8541, zoom = 6; // Default Turkey center
+let centerLat = $defaultCenterLat, centerLon = $defaultCenterLon, zoom = 6;
+const tileUrlTemplate = ${JSONObject.quote(tileUrlTemplate)};
 const tileCache = new Map();
 const pointers = new Map();
 let lastX = 0, lastY = 0, downX = 0, downY = 0;
@@ -173,7 +182,7 @@ function getTile(z, x, y) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => draw();
-  img.src = 'https://tile.openstreetmap.org/' + key + '.png';
+  img.src = tileUrlTemplate.replace('{z}', z).replace('{x}', wx).replace('{y}', y);
   tileCache.set(key, img);
   return img;
 }

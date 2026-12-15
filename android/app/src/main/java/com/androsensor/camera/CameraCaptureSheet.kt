@@ -1,13 +1,20 @@
 package com.androsensor.camera
 
 import android.location.Location
+import android.view.MotionEvent
 import android.view.ViewGroup
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -68,11 +75,13 @@ fun CameraCaptureDialog(
     lastFixTimeMillis: Long? = null,
     fallbackBreadcrumb: GpsBreadcrumb? = null,
     cacheMaxAgeMinutes: Int = 15,
+    liveFreshnessSeconds: Int = 30,
     recordGuid: String = UUID.randomUUID().toString(),
     sequenceNo: Int = 1,
     requiredAccuracyMeters: Double = 15.0,
     blockOnPoorAccuracy: Boolean = false,
     photoQualityLevel: PhotoQualityLevel = PhotoQualityLevel.BALANCED,
+    afTimeoutMs: Long = 900L,
     onPhotoSaved: (GeoPhotoRecord) -> Unit,
     onError: (String) -> Unit,
     onDismiss: () -> Unit
@@ -83,7 +92,9 @@ fun CameraCaptureDialog(
 
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var isSaving by remember { mutableStateOf(false) }
+    var isFocusing by remember { mutableStateOf(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
     val now = System.currentTimeMillis()
     val liveAgeSec = if (lastFixTimeMillis != null) ((now - lastFixTimeMillis) / 1000L).toInt().coerceAtLeast(0) else 0
@@ -95,7 +106,7 @@ fun CameraCaptureDialog(
     val liveIsGoodAndFresh = currentLocation != null &&
         liveAccuracy != null &&
         liveAccuracy <= requiredAccuracyMeters &&
-        liveAgeSec <= 30
+        liveAgeSec <= liveFreshnessSeconds.coerceAtLeast(1)
 
     val validCachedCrumb = fallbackBreadcrumb?.takeIf {
         (now - it.capturedAtMillis) <= cacheMaxAgeMinutes.toLong() * 60_000L
@@ -134,6 +145,22 @@ fun CameraCaptureDialog(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             scaleType = PreviewView.ScaleType.FILL_CENTER
+            setOnTouchListener { view, event ->
+                if (event.action == MotionEvent.ACTION_UP) {
+                    val cam = boundCamera
+                    if (cam != null) {
+                        val point = meteringPointFactory.createPoint(event.x, event.y)
+                        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                            .build()
+                        if (cam.cameraInfo.isFocusMeteringSupported(action)) {
+                            cam.cameraControl.startFocusAndMetering(action)
+                        }
+                    }
+                    view.performClick()
+                }
+                true
+            }
         }
     }
 
@@ -165,7 +192,7 @@ fun CameraCaptureDialog(
                     .build()
 
                 provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
             }.onFailure { err ->
                 onError("Kamera başlatılamadı: ${err.localizedMessage ?: "Bilinmeyen hata"}")
             }
@@ -341,43 +368,75 @@ fun CameraCaptureDialog(
                         if (isSaving) return@Surface
                         isSaving = true
 
-                        val tempFile = File(context.cacheDir, "temp_geo_${System.currentTimeMillis()}.jpg")
-                        val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
-                        val locationSnapshot = effectiveLocation
-                        val sourceSnapshot = effectiveSource
-                        val ageSnapshot = effectiveFixAgeSec
+                        scope.launch {
+                            // Trigger center auto-focus & auto-exposure on compatible devices before shutter fires
+                            val cam = boundCamera
+                            val clampedAfTimeout = afTimeoutMs.coerceIn(0L, 5000L)
+                            if (clampedAfTimeout > 0L && cam != null && previewView.width > 0 && previewView.height > 0) {
+                                val centerPoint = previewView.meteringPointFactory.createPoint(
+                                    previewView.width / 2f,
+                                    previewView.height / 2f
+                                )
+                                val afAction = FocusMeteringAction.Builder(
+                                    centerPoint,
+                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                )
+                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                    .build()
 
-                        capture.takePicture(
-                            outputOptions,
-                            ContextCompat.getMainExecutor(context),
-                            object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                    scope.launch {
-                                        val result = GeoPhotoManager.saveGeoTaggedPhoto(
-                                            context = context,
-                                            tempJpegFile = tempFile,
-                                            location = locationSnapshot,
-                                            recordGuid = recordGuid,
-                                            sequenceNo = sequenceNo,
-                                            locationSource = sourceSnapshot,
-                                            locationFixAgeSeconds = ageSnapshot,
-                                            photoQualityLevel = photoQualityLevel
-                                        )
-                                        isSaving = false
-                                        result.onSuccess { record ->
-                                            onPhotoSaved(record)
-                                        }.onFailure { err ->
-                                            onError("Kaydetme hatası: ${err.localizedMessage ?: "Bilinmeyen hata"}")
+                                if (cam.cameraInfo.isFocusMeteringSupported(afAction)) {
+                                    isFocusing = true
+                                    withTimeoutOrNull(clampedAfTimeout) {
+                                        suspendCancellableCoroutine<Unit> { cont ->
+                                            val future = cam.cameraControl.startFocusAndMetering(afAction)
+                                            future.addListener(
+                                                { if (cont.isActive) cont.resume(Unit) },
+                                                ContextCompat.getMainExecutor(context)
+                                            )
                                         }
                                     }
-                                }
-
-                                override fun onError(exception: ImageCaptureException) {
-                                    isSaving = false
-                                    onError("Çekim hatası: ${exception.localizedMessage ?: "Bilinmeyen hata"}")
+                                    isFocusing = false
                                 }
                             }
-                        )
+
+                            val tempFile = File(context.cacheDir, "temp_geo_${System.currentTimeMillis()}.jpg")
+                            val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
+                            val locationSnapshot = effectiveLocation
+                            val sourceSnapshot = effectiveSource
+                            val ageSnapshot = effectiveFixAgeSec
+
+                            capture.takePicture(
+                                outputOptions,
+                                ContextCompat.getMainExecutor(context),
+                                object : ImageCapture.OnImageSavedCallback {
+                                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                        scope.launch {
+                                            val result = GeoPhotoManager.saveGeoTaggedPhoto(
+                                                context = context,
+                                                tempJpegFile = tempFile,
+                                                location = locationSnapshot,
+                                                recordGuid = recordGuid,
+                                                sequenceNo = sequenceNo,
+                                                locationSource = sourceSnapshot,
+                                                locationFixAgeSeconds = ageSnapshot,
+                                                photoQualityLevel = photoQualityLevel
+                                            )
+                                            isSaving = false
+                                            result.onSuccess { record ->
+                                                onPhotoSaved(record)
+                                            }.onFailure { err ->
+                                                onError("Kaydetme hatası: ${err.localizedMessage ?: "Bilinmeyen hata"}")
+                                            }
+                                        }
+                                    }
+
+                                    override fun onError(exception: ImageCaptureException) {
+                                        isSaving = false
+                                        onError("Çekim hatası: ${exception.localizedMessage ?: "Bilinmeyen hata"}")
+                                    }
+                                }
+                            )
+                        }
                     },
                     shape = CircleShape,
                     color = Color.White,

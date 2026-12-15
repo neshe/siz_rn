@@ -128,6 +128,10 @@ public sealed class AuthWorkflowService(
         VerifySmsRequestDto request,
         CancellationToken ct = default)
     {
+        var rawConfigs = await repository.GetAppConfigEntriesAsync(ct);
+        var typedCfg = ConfigMapper.ToTypedConfig(rawConfigs, configuration);
+        var maxAttempts = Math.Max(1, typedCfg.AuthMaxOtpAttempts);
+
         var otp = await repository.GetSmsOtpAsync(request.OtpId, request.Username, ct);
         if (otp is null)
             return (false, null, "OTP session not found.");
@@ -135,7 +139,7 @@ public sealed class AuthWorkflowService(
             return (false, null, "OTP has already been used.");
         if (otp.Value.ExpiresAt < DateTimeOffset.UtcNow)
             return (false, null, "OTP has expired.");
-        if (otp.Value.AttemptCount >= 5)
+        if (otp.Value.AttemptCount >= maxAttempts)
             return (false, null, "Too many failed OTP attempts.");
 
         if (!string.Equals(otp.Value.OtpHash, HashCode(request.Code), StringComparison.Ordinal))

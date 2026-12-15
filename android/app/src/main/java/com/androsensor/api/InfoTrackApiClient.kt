@@ -45,23 +45,35 @@ data class BatchSyncResult(
 
 class InfoTrackApiClient {
 
-    suspend fun fetchBootstrap(baseUrl: String, bearerToken: String?, username: String? = null): Result<BootstrapPayload> =
+    suspend fun fetchBootstrap(
+        baseUrl: String,
+        bearerToken: String?,
+        username: String? = null,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 15000
+    ): Result<BootstrapPayload> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val query = if (!username.isNullOrBlank()) "?username=${java.net.URLEncoder.encode(username, "UTF-8")}" else ""
-                val json = getJson("${baseUrl.trimEnd('/')}/api/v1/bootstrap$query", bearerToken)
+                val json = getJson("${baseUrl.trimEnd('/')}/api/v1/bootstrap$query", bearerToken, connectTimeoutMs, readTimeoutMs)
                 val cfgObj = json.getJSONObject("config")
                 val config = AppConfig(
                     apiBaseUrl = baseUrl.trimEnd('/'),
                     authEnabled = cfgObj.optBoolean("authEnabled", false),
                     authSessionValidityHours = cfgObj.optInt("authSessionValidityHours", 16),
                     authSmsOtpExpiryMinutes = cfgObj.optInt("authSmsOtpExpiryMinutes", 5),
+                    authMaxOtpAttempts = cfgObj.optInt("authMaxOtpAttempts", 5),
                     photoRetentionDays = cfgObj.optInt("photoRetentionDays", 30),
                     photoQualityLevel = cfgObj.optString("photoQualityLevel", "BALANCED"),
+                    cameraAfTimeoutMs = cfgObj.optInt("cameraAfTimeoutMs", 900),
                     gpsRequiredAccuracyMeters = cfgObj.optDouble("gpsRequiredAccuracyMeters", 15.0),
                     gpsBlockOnPoorAccuracy = cfgObj.optBoolean("gpsBlockOnPoorAccuracy", false),
                     gpsBreadcrumbIntervalSeconds = cfgObj.optInt("gpsBreadcrumbIntervalSeconds", 10),
+                    gpsLiveFreshnessSeconds = cfgObj.optInt("gpsLiveFreshnessSeconds", 30),
+                    gpsBreadcrumbRetentionMinutes = cfgObj.optInt("gpsBreadcrumbRetentionMinutes", 60),
+                    gpsCacheFallbackEnabled = cfgObj.optBoolean("gpsCacheFallbackEnabled", true),
                     gpsCacheMaxAgeMinutes = cfgObj.optInt("gpsCacheMaxAgeMinutes", 15),
+                    gpsRecoveryEnabled = cfgObj.optBoolean("gpsRecoveryEnabled", true),
                     gpsRecoveryWindowMinutes = cfgObj.optInt("gpsRecoveryWindowMinutes", 10),
                     syncMinNetworkType = cfgObj.optString("syncMinNetworkType", "CELLULAR_4G"),
                     syncRequireValidatedInternet = cfgObj.optBoolean("syncRequireValidatedInternet", true),
@@ -69,6 +81,12 @@ class InfoTrackApiClient {
                     syncMinDownstreamKbps = cfgObj.optInt("syncMinDownstreamKbps", 500),
                     syncMinUpstreamKbps = cfgObj.optInt("syncMinUpstreamKbps", 250),
                     syncIntervalMinutes = cfgObj.optInt("syncIntervalMinutes", 15),
+                    syncMinPeriodicIntervalMinutes = cfgObj.optInt("syncMinPeriodicIntervalMinutes", 15),
+                    httpConnectTimeoutMs = cfgObj.optInt("httpConnectTimeoutMs", 8000),
+                    httpReadTimeoutMs = cfgObj.optInt("httpReadTimeoutMs", 15000),
+                    mapTileUrlTemplate = cfgObj.optString("mapTileUrlTemplate", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+                    mapDefaultCenterLat = cfgObj.optDouble("mapDefaultCenterLat", 39.9208),
+                    mapDefaultCenterLon = cfgObj.optDouble("mapDefaultCenterLon", 32.8541),
                     fileUploadEnabled = cfgObj.optBoolean("fileUploadEnabled", false),
                     fileUploadApiUrl = cfgObj.optString("fileUploadApiUrl", "https://files.example.local/api/v1/fileupload"),
                     showDebugTabs = cfgObj.optBoolean("showDebugTabs", false),
@@ -111,7 +129,9 @@ class InfoTrackApiClient {
     suspend fun uploadRecordsBatch(
         baseUrl: String,
         bearerToken: String?,
-        records: List<FieldRecordEntity>
+        records: List<FieldRecordEntity>,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 15000
     ): Result<BatchSyncResult> = withContext(Dispatchers.IO) {
         runCatching {
             val arr = JSONArray()
@@ -188,7 +208,7 @@ class InfoTrackApiClient {
             }
 
             val body = JSONObject().put("records", arr)
-            val resp = postJson("${baseUrl.trimEnd('/')}/api/v1/records/batch", body, bearerToken)
+            val resp = postJson("${baseUrl.trimEnd('/')}/api/v1/records/batch", body, bearerToken, connectTimeoutMs, readTimeoutMs)
             val syncedArr = resp.optJSONArray("syncedRecordGuids") ?: JSONArray()
             val synced = buildList {
                 for (i in 0 until syncedArr.length()) add(syncedArr.getString(i))
@@ -205,14 +225,20 @@ class InfoTrackApiClient {
         }
     }
 
-    suspend fun deleteRecord(baseUrl: String, bearerToken: String?, recordGuid: String): Result<Boolean> =
+    suspend fun deleteRecord(
+        baseUrl: String,
+        bearerToken: String?,
+        recordGuid: String,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 15000
+    ): Result<Boolean> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val urlStr = "${baseUrl.trimEnd('/')}/api/v1/records/$recordGuid"
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "DELETE"
-                    connectTimeout = 8000
-                    readTimeout = 10000
+                    connectTimeout = connectTimeoutMs.coerceIn(1000, 60000)
+                    readTimeout = readTimeoutMs.coerceIn(1000, 120000)
                     setRequestProperty("Accept", "application/json")
                     if (!bearerToken.isNullOrBlank()) {
                         setRequestProperty("Authorization", "Bearer $bearerToken")
@@ -227,7 +253,13 @@ class InfoTrackApiClient {
             }
         }
 
-    suspend fun startLdapLogin(baseUrl: String, username: String, password: String): Result<LdapLoginResult> =
+    suspend fun startLdapLogin(
+        baseUrl: String,
+        username: String,
+        password: String,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 15000
+    ): Result<LdapLoginResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject().apply {
@@ -235,7 +267,7 @@ class InfoTrackApiClient {
                     put("password", password)
                     put("deviceId", "${Build.MANUFACTURER}-${Build.MODEL}")
                 }
-                val resp = postJson("${baseUrl.trimEnd('/')}/api/v1/auth/login", body, null)
+                val resp = postJson("${baseUrl.trimEnd('/')}/api/v1/auth/login", body, null, connectTimeoutMs, readTimeoutMs)
                 LdapLoginResult(
                     otpId = resp.getString("otpId"),
                     maskedPhone = resp.optString("maskedPhone", "****"),
@@ -245,7 +277,14 @@ class InfoTrackApiClient {
             }
         }
 
-    suspend fun verifySmsOtp(baseUrl: String, otpId: String, username: String, code: String): Result<VerifySmsResult> =
+    suspend fun verifySmsOtp(
+        baseUrl: String,
+        otpId: String,
+        username: String,
+        code: String,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 15000
+    ): Result<VerifySmsResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject().apply {
@@ -254,7 +293,7 @@ class InfoTrackApiClient {
                     put("code", code)
                     put("deviceId", "${Build.MANUFACTURER}-${Build.MODEL}")
                 }
-                val resp = postJson("${baseUrl.trimEnd('/')}/api/v1/auth/verify-sms", body, null)
+                val resp = postJson("${baseUrl.trimEnd('/')}/api/v1/auth/verify-sms", body, null, connectTimeoutMs, readTimeoutMs)
                 val expiresAtStr = resp.optString("expiresAtUtc", "")
                 val expiresMillis = parseIsoUtcOrDefault(expiresAtStr, System.currentTimeMillis() + 16L * 3600_000L)
                 VerifySmsResult(
@@ -266,11 +305,11 @@ class InfoTrackApiClient {
             }
         }
 
-    private fun getJson(urlStr: String, bearerToken: String?): JSONObject {
+    private fun getJson(urlStr: String, bearerToken: String?, connectTimeoutMs: Int, readTimeoutMs: Int): JSONObject {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 10000
+            connectTimeout = connectTimeoutMs.coerceIn(1000, 60000)
+            readTimeout = readTimeoutMs.coerceIn(1000, 120000)
             setRequestProperty("Accept", "application/json")
             if (!bearerToken.isNullOrBlank()) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")
@@ -287,12 +326,12 @@ class InfoTrackApiClient {
         }
     }
 
-    private fun postJson(urlStr: String, body: JSONObject, bearerToken: String?): JSONObject {
+    private fun postJson(urlStr: String, body: JSONObject, bearerToken: String?, connectTimeoutMs: Int, readTimeoutMs: Int): JSONObject {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 8000
-            readTimeout = 15000
+            connectTimeout = connectTimeoutMs.coerceIn(1000, 60000)
+            readTimeout = readTimeoutMs.coerceIn(1000, 120000)
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
             if (!bearerToken.isNullOrBlank()) {

@@ -54,6 +54,12 @@ MERGE INTO IT_APP_CONFIG t
 USING (
     SELECT 'PHOTO_QUALITY_LEVEL' AS CONFIG_KEY, 'BALANCED' AS CONFIG_VALUE, 'STRING' AS VALUE_TYPE, 'PHOTO' AS CATEGORY,
            'Photo save quality level: MAXIMUM (native full-res 100%), HIGH (90%, 2560px), BALANCED (82%, 1920px), COMPACT (72%, 1280px).' AS DESCRIPTION FROM DUAL UNION ALL
+    SELECT 'CAMERA_AF_TIMEOUT_MS', '900', 'INT', 'PHOTO',
+           'Max wait time in ms for shutter autofocus lock on compatible devices (0 disables shutter AF wait).' FROM DUAL UNION ALL
+    SELECT 'GPS_CACHE_FALLBACK_ENABLED', 'true', 'BOOL', 'GPS',
+           'Enable falling back to latest cached good GPS fix when live GPS is unavailable or poor.' FROM DUAL UNION ALL
+    SELECT 'GPS_RECOVERY_ENABLED', 'true', 'BOOL', 'GPS',
+           'Enable automatically attaching RECOVERY_* exit coordinates to recent offline/cached records when GPS returns.' FROM DUAL UNION ALL
     SELECT 'SYNC_MIN_UPSTREAM_KBPS', '250', 'INT', 'SYNC',
            'Minimum OS-reported upstream link bandwidth (Kbps) for background sync/upload.' FROM DUAL
 ) s

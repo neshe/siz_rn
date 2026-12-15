@@ -36,6 +36,9 @@ fun CaptureLocationMapView(
     manualLat: Double?,
     manualLon: Double?,
     editMode: Boolean,
+    tileUrlTemplate: String = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    defaultCenterLat: Double = 39.9208,
+    defaultCenterLon: Double = 32.8541,
     onManualLocationPicked: (Double, Double) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -97,7 +100,7 @@ fun CaptureLocationMapView(
                 )
                 loadDataWithBaseURL(
                     "https://tile.openstreetmap.org/",
-                    buildCaptureMapHtml(stateJson),
+                    buildCaptureMapHtml(stateJson, tileUrlTemplate, defaultCenterLat, defaultCenterLon),
                     "text/html",
                     "UTF-8",
                     null
@@ -108,7 +111,12 @@ fun CaptureLocationMapView(
     )
 }
 
-private fun buildCaptureMapHtml(initialJson: String): String = """
+private fun buildCaptureMapHtml(
+    initialJson: String,
+    tileUrlTemplate: String,
+    defaultCenterLat: Double,
+    defaultCenterLon: Double
+): String = """
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -136,7 +144,8 @@ const ctx = canvas.getContext('2d');
 const hint = document.getElementById('hint');
 
 let state = {};
-let centerLat = 39.9208, centerLon = 32.8541, zoom = 16;
+let centerLat = $defaultCenterLat, centerLon = $defaultCenterLon, zoom = 16;
+const tileUrlTemplate = ${JSONObject.quote(tileUrlTemplate)};
 let hasCentered = false;
 const tiles = new Map();
 
@@ -192,7 +201,7 @@ function getTile(z, x, y) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => draw();
-  img.src = 'https://tile.openstreetmap.org/' + k + '.png';
+  img.src = tileUrlTemplate.replace('{z}', z).replace('{x}', wx).replace('{y}', y);
   tiles.set(k, img);
   return img;
 }

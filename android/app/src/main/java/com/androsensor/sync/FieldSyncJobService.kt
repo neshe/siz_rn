@@ -71,7 +71,13 @@ class FieldSyncJobService : JobService() {
                 }
 
                 val api = InfoTrackApiClient()
-                val result = api.uploadRecordsBatch(config.apiBaseUrl, session.accessToken, pending)
+                val result = api.uploadRecordsBatch(
+                    baseUrl = config.apiBaseUrl,
+                    bearerToken = session.accessToken,
+                    records = pending,
+                    connectTimeoutMs = config.httpConnectTimeoutMs,
+                    readTimeoutMs = config.httpReadTimeoutMs
+                )
                 result.onSuccess { resp ->
                     resp.syncedGuids.forEach { guid ->
                         store.updateRecordSyncStatus(guid, SyncStatus.SYNCED, null)
@@ -103,10 +109,16 @@ class FieldSyncJobService : JobService() {
     companion object {
         private const val JOB_ID = 4102
 
-        fun schedulePeriodicSync(context: Context, intervalMinutes: Int, wifiOnly: Boolean) {
+        fun schedulePeriodicSync(
+            context: Context,
+            intervalMinutes: Int,
+            wifiOnly: Boolean,
+            minPeriodicIntervalMinutes: Int = 15
+        ) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
             val component = ComponentName(context, FieldSyncJobService::class.java)
-            val periodMs = (intervalMinutes.coerceAtLeast(15).toLong()) * 60_000L
+            val effectiveFloorMin = minPeriodicIntervalMinutes.coerceAtLeast(15)
+            val periodMs = (intervalMinutes.coerceAtLeast(effectiveFloorMin).toLong()) * 60_000L
             val networkType = if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
 
             val info = JobInfo.Builder(JOB_ID, component)

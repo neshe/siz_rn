@@ -197,6 +197,9 @@ fun RecordsTab(
                 RecordsBasemapView(
                     records = filteredRecords,
                     selectedRecordGuid = selectedRecordGuid,
+                    tileUrlTemplate = appConfig.mapTileUrlTemplate,
+                    defaultCenterLat = appConfig.mapDefaultCenterLat,
+                    defaultCenterLon = appConfig.mapDefaultCenterLon,
                     onMarkerClick = { guid -> selectedRecordGuid = guid }
                 )
             }

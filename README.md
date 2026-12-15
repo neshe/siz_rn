@@ -18,7 +18,8 @@ info_track_app/
 │   ├── 06_migration_soft_delete.sql           # İdempotent migration: Soft-delete (IS_DELETED / DELETED_AT)
 │   ├── 07_migration_amount.sql                # İdempotent migration: AMOUNT (Miktar) kolonu
 │   ├── 08_migration_manual_location_and_theme.sql # İdempotent migration: MANUAL_ADJUSTED kısıt güncellemesi
-│   └── 09_migration_orig_gps_upstream_photo_quality.sql # İdempotent migration: ORIG_* GPS yedeği, UPSTREAM_KBPS, PHOTO_QUALITY_LEVEL
+│   ├── 09_migration_orig_gps_upstream_photo_quality.sql # İdempotent migration: ORIG_* GPS yedeği, UPSTREAM_KBPS, PHOTO_QUALITY_LEVEL
+│   └── 10_migration_operational_configs.sql   # İdempotent migration: OTP limit, harita URL/merkez, GPS tazelik/saklama, HTTP timeout, sync floor
 ├── backend/
 │   └── InfoTrack.Api/                         # .NET 10 ASP.NET Core Minimal REST API
 │       ├── InfoTrack.Api.csproj               # .NET 10, Dapper, Oracle.ManagedDataAccess.Core, JWT, LDAP
@@ -98,12 +99,18 @@ info_track_app/
 | `AUTH_ENABLED` | `false` | LDAP + SMS kimlik doğrulaması (ilk test sürümünde kapalı). |
 | `AUTH_SESSION_VALIDITY_HOURS` | `16` | Oturumun yeniden doğrulama gerektirmeden geçerli olacağı saat. |
 | `AUTH_SMS_OTP_EXPIRY_MINUTES` | `5` | SMS doğrulama kodunun geçerlilik süresi (dakika). |
+| `AUTH_MAX_OTP_ATTEMPTS` | `5` | Hatalı SMS OTP deneme üst limiti. |
 | `PHOTO_RETENTION_DAYS` | `30` | Senkronize edilmiş yerel fotoğrafların cihazda tutulma süresi (gün). |
 | `PHOTO_QUALITY_LEVEL` | `BALANCED` | Fotoğraf kayıt kalitesi: `MAXIMUM` (cihazın tam sensör çözünürlüğü, %100 kayıpsız yeniden sıkıştırmasız), `HIGH` (%90, 2560px), `BALANCED` (%82, 1920px), `COMPACT` (%72, 1280px). |
+| `CAMERA_AF_TIMEOUT_MS` | `900` | Deklanşör sonrası otomatik odaklanma (AF) için maks. bekleme süresi (ms, `0..5000`; `0` ise beklemeden çeker; UI'da gösterilmez, DB'den yönetilir). |
 | `GPS_REQUIRED_ACCURACY_METERS` | `15.0` | Hedef yatay GPS doğruluğu (metre). |
 | `GPS_BLOCK_ON_POOR_ACCURACY` | `false` | `true` ise düşük doğrulukta fotoğraf çekimini engeller; `false` ise uyarır. |
 | `GPS_BREADCRUMB_INTERVAL_SECONDS` | `10` | İyi GPS konumlarının yerel önbelleğe kaydedilme aralığı (sn). |
+| `GPS_LIVE_FRESHNESS_SECONDS` | `30` | Canlı GPS konumunun taze sayılacağı maks. süre (sn). |
+| `GPS_BREADCRUMB_RETENTION_MINUTES` | `60` | Yerel SQLite `gps_breadcrumbs` iz geçmişinin saklama süresi (dk). |
+| `GPS_CACHE_FALLBACK_ENABLED` | `true` | Kapalı alan/bodrumda canlı GPS yokken son iyi önbellek konumuna düşmeyi açar/kapatır. |
 | `GPS_CACHE_MAX_AGE_MINUTES` | `15` | Kapalı alan/bodrum fallback için önbellekteki konumun maks. yaşı (dk). |
+| `GPS_RECOVERY_ENABLED` | `true` | GPS geri geldiğinde son çevrimdışı kayıtlara `RECOVERY_*` çıkış konumu eklemeyi açar/kapatır. |
 | `GPS_RECOVERY_WINDOW_MINUTES` | `10` | GPS geri geldiğinde son çevrimdışı kayıtlara çıkış konumu ekleme penceresi (dk). |
 | `SYNC_MIN_NETWORK_TYPE` | `CELLULAR_4G` | Arka plan aktarımı için minimum ağ türü (`ANY`, `CELLULAR_3G`, `CELLULAR_4G`, `WIFI_ONLY`). |
 | `SYNC_REQUIRE_VALIDATED_INTERNET` | `true` | `NET_CAPABILITY_VALIDATED` zorunluluğu. |
@@ -111,6 +118,11 @@ info_track_app/
 | `SYNC_MIN_DOWNSTREAM_KBPS` | `500` | Minimum indirme bant genişliği (Kbps). |
 | `SYNC_MIN_UPSTREAM_KBPS` | `250` | Minimum yükleme (upload) bant genişliği (Kbps). |
 | `SYNC_INTERVAL_MINUTES` | `15` | Periyodik `JobScheduler` senkronizasyon aralığı (dk). |
+| `SYNC_MIN_PERIODIC_INTERVAL_MINUTES` | `15` | Periyodik senkronizasyon alt sınır sınırı (dk; Android OS alt limiti 15 dk). |
+| `HTTP_CONNECT_TIMEOUT_MS` | `8000` | Android API istekleri için HTTP bağlantı zaman aşımı (ms). |
+| `HTTP_READ_TIMEOUT_MS` | `15000` | Android API istekleri için HTTP okuma zaman aşımı (ms). |
+| `MAP_TILE_URL_TEMPLATE` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Kayıtlar ve Kayıt Al haritalarında kullanılan XYZ altlık harita URL şablonu. |
+| `MAP_DEFAULT_CENTER_LAT` / `LON` | `39.9208` / `32.8541` | GPS veya kayıt yokken haritanın açılacağı varsayılan merkez koordinatı. |
 | `FILE_UPLOAD_ENABLED` | `false` | v1 test sürümünde kapalı; fotoğraf ikili verisi yüklenmez, yalnızca üstveri Oracle'a yazılır. |
 | `FILE_UPLOAD_API_URL` | `https://files.example.local/api/v1/fileupload` | Gelecekte bağlanacak harici dosya yükleme servisi adresi. |
 | `SHOW_DEBUG_TABS` | `false` | Global varsayılan olarak GNSS/Ağ test sekmeleri gizlidir; `IT_USER_CONFIG` ile kullanıcı bazında açılır. |

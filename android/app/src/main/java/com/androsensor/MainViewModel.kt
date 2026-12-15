@@ -122,23 +122,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             provider = loc.provider,
                             capturedAtMillis = now
                         )
-                        dataStore.saveGpsBreadcrumb(crumb)
+                        val retentionMs = cfg.gpsBreadcrumbRetentionMinutes.coerceAtLeast(5).toLong() * 60_000L
+                        dataStore.saveGpsBreadcrumb(crumb, retentionMs)
                         lastBreadcrumbSavedMillis = now
                         _lastGoodBreadcrumb.value = crumb
                     }
 
-                    // If GNSS just returned after a basement/no-GPS capture, attach recovery coordinates
-                    val recoveryWindowMs = cfg.gpsRecoveryWindowMinutes.coerceAtLeast(1) * 60_000L
-                    val updatedCount = dataStore.attachRecoveryLocationToRecentRecords(
-                        nowMillis = now,
-                        windowMillis = recoveryWindowMs,
-                        latitude = lat,
-                        longitude = lon,
-                        accuracyMeters = acc
-                    )
-                    if (updatedCount > 0) {
-                        _savedRecords.value = dataStore.getAllFieldRecords()
-                        _statusBanner.value = "GPS geri geldi: $updatedCount çevrimdışı kayda çıkış konumu (±${acc.toInt()}m) eklendi."
+                    // If GNSS just returned after a basement/no-GPS capture, attach recovery coordinates (when enabled in Oracle DB)
+                    if (cfg.gpsRecoveryEnabled) {
+                        val recoveryWindowMs = cfg.gpsRecoveryWindowMinutes.coerceAtLeast(1) * 60_000L
+                        val updatedCount = dataStore.attachRecoveryLocationToRecentRecords(
+                            nowMillis = now,
+                            windowMillis = recoveryWindowMs,
+                            latitude = lat,
+                            longitude = lon,
+                            accuracyMeters = acc
+                        )
+                        if (updatedCount > 0) {
+                            _savedRecords.value = dataStore.getAllFieldRecords()
+                            _statusBanner.value = "GPS geri geldi: $updatedCount çevrimdışı kayda çıkış konumu (±${acc.toInt()}m) eklendi."
+                        }
                     }
                 }
             }
@@ -162,7 +165,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             FieldSyncJobService.schedulePeriodicSync(
                 context = getApplication(),
                 intervalMinutes = cfg.syncIntervalMinutes,
-                wifiOnly = cfg.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true)
+                wifiOnly = cfg.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true),
+                minPeriodicIntervalMinutes = cfg.syncMinPeriodicIntervalMinutes
             )
         }
     }
@@ -443,7 +447,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (record.syncStatus == SyncStatus.SYNCED) {
                 val cfg = _appConfig.value
                 val token = _authSession.value.accessToken
-                val res = apiClient.deleteRecord(cfg.apiBaseUrl, token, record.recordGuid)
+                val res = apiClient.deleteRecord(
+                    baseUrl = cfg.apiBaseUrl,
+                    bearerToken = token,
+                    recordGuid = record.recordGuid,
+                    connectTimeoutMs = cfg.httpConnectTimeoutMs,
+                    readTimeoutMs = cfg.httpReadTimeoutMs
+                )
                 remoteNote = if (res.getOrDefault(false)) " ve Oracle sunucusundan silindi" else " (sunucu silme yanıtı alınamadı)"
             }
             _statusBanner.value = "Kayıt cihazdan$remoteNote."
@@ -458,7 +468,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cfg = _appConfig.value
             val token = _authSession.value.accessToken
             val user = _authSession.value.username
-            val result = apiClient.fetchBootstrap(cfg.apiBaseUrl, token, user)
+            val result = apiClient.fetchBootstrap(
+                baseUrl = cfg.apiBaseUrl,
+                bearerToken = token,
+                username = user,
+                connectTimeoutMs = cfg.httpConnectTimeoutMs,
+                readTimeoutMs = cfg.httpReadTimeoutMs
+            )
             result.onSuccess { payload ->
                 // Preserve local appearance/theme selections when syncing server policies
                 val mergedConfig = payload.config.copy(
@@ -471,8 +487,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _appConfig.value = mergedConfig
                 FieldSyncJobService.schedulePeriodicSync(
                     context = getApplication(),
-                    intervalMinutes = payload.config.syncIntervalMinutes,
-                    wifiOnly = payload.config.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true)
+                    intervalMinutes = mergedConfig.syncIntervalMinutes,
+                    wifiOnly = mergedConfig.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true),
+                    minPeriodicIntervalMinutes = mergedConfig.syncMinPeriodicIntervalMinutes
                 )
                 _statusBanner.value = "Oracle API'den ${payload.dropdownItems.size} liste öğesi ve ayarlar yüklendi."
             }.onFailure { err ->
@@ -512,7 +529,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val result = apiClient.uploadRecordsBatch(cfg.apiBaseUrl, session.accessToken, pending)
+        val result = apiClient.uploadRecordsBatch(
+            baseUrl = cfg.apiBaseUrl,
+            bearerToken = session.accessToken,
+            records = pending,
+            connectTimeoutMs = cfg.httpConnectTimeoutMs,
+            readTimeoutMs = cfg.httpReadTimeoutMs
+        )
         result.onSuccess { resp ->
             resp.syncedGuids.forEach { guid ->
                 dataStore.updateRecordSyncStatus(guid, SyncStatus.SYNCED, null)
@@ -553,7 +576,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             FieldSyncJobService.schedulePeriodicSync(
                 context = getApplication(),
                 intervalMinutes = updated.syncIntervalMinutes,
-                wifiOnly = updated.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true)
+                wifiOnly = updated.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true),
+                minPeriodicIntervalMinutes = updated.syncMinPeriodicIntervalMinutes
             )
         }
     }
@@ -562,7 +586,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startLdapLogin(username: String, password: String) {
         viewModelScope.launch(Dispatchers.IO) {
             _isBusy.value = true
-            val res = apiClient.startLdapLogin(_appConfig.value.apiBaseUrl, username, password)
+            val cfg = _appConfig.value
+            val res = apiClient.startLdapLogin(
+                baseUrl = cfg.apiBaseUrl,
+                username = username,
+                password = password,
+                connectTimeoutMs = cfg.httpConnectTimeoutMs,
+                readTimeoutMs = cfg.httpReadTimeoutMs
+            )
             res.onSuccess { otp ->
                 _pendingOtpChallenge.value = otp
                 val hint = if (otp.debugOtpCode != null) " [Test Kodu: ${otp.debugOtpCode}]" else ""
@@ -578,7 +609,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val challenge = _pendingOtpChallenge.value ?: return
         viewModelScope.launch(Dispatchers.IO) {
             _isBusy.value = true
-            val res = apiClient.verifySmsOtp(_appConfig.value.apiBaseUrl, challenge.otpId, username, code)
+            val cfg = _appConfig.value
+            val res = apiClient.verifySmsOtp(
+                baseUrl = cfg.apiBaseUrl,
+                otpId = challenge.otpId,
+                username = username,
+                code = code,
+                connectTimeoutMs = cfg.httpConnectTimeoutMs,
+                readTimeoutMs = cfg.httpReadTimeoutMs
+            )
             res.onSuccess { verified ->
                 val session = AuthSessionState(
                     isAuthenticated = true,

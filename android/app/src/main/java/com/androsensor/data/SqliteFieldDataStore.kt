@@ -280,13 +280,19 @@ class SqliteFieldDataStore(context: Context) :
             authEnabled = prefs.getBoolean("auth_enabled", false),
             authSessionValidityHours = prefs.getInt("auth_session_hours", 16),
             authSmsOtpExpiryMinutes = prefs.getInt("auth_otp_minutes", 5),
+            authMaxOtpAttempts = prefs.getInt("auth_max_otp_attempts", 5),
             photoRetentionDays = prefs.getInt("photo_retention_days", 30),
             photoQualityLevel = prefs.getString("photo_quality_level", PhotoQualityLevel.BALANCED.name)
                 ?: PhotoQualityLevel.BALANCED.name,
+            cameraAfTimeoutMs = prefs.getInt("camera_af_timeout_ms", 900),
             gpsRequiredAccuracyMeters = prefs.getFloat("gps_req_acc", 15.0f).toDouble(),
             gpsBlockOnPoorAccuracy = prefs.getBoolean("gps_block_poor", false),
             gpsBreadcrumbIntervalSeconds = prefs.getInt("gps_crumb_sec", 10),
+            gpsLiveFreshnessSeconds = prefs.getInt("gps_live_fresh_sec", 30),
+            gpsBreadcrumbRetentionMinutes = prefs.getInt("gps_crumb_ret_min", 60),
+            gpsCacheFallbackEnabled = prefs.getBoolean("gps_cache_fallback_enabled", true),
             gpsCacheMaxAgeMinutes = prefs.getInt("gps_cache_max_min", 15),
+            gpsRecoveryEnabled = prefs.getBoolean("gps_recovery_enabled", true),
             gpsRecoveryWindowMinutes = prefs.getInt("gps_recovery_win_min", 10),
             syncMinNetworkType = prefs.getString("sync_min_net", "CELLULAR_4G") ?: "CELLULAR_4G",
             syncRequireValidatedInternet = prefs.getBoolean("sync_req_valid", true),
@@ -294,6 +300,13 @@ class SqliteFieldDataStore(context: Context) :
             syncMinDownstreamKbps = prefs.getInt("sync_min_kbps", 500),
             syncMinUpstreamKbps = prefs.getInt("sync_min_up_kbps", 250),
             syncIntervalMinutes = prefs.getInt("sync_interval_min", 15),
+            syncMinPeriodicIntervalMinutes = prefs.getInt("sync_min_periodic_min", 15),
+            httpConnectTimeoutMs = prefs.getInt("http_connect_timeout_ms", 8000),
+            httpReadTimeoutMs = prefs.getInt("http_read_timeout_ms", 15000),
+            mapTileUrlTemplate = prefs.getString("map_tile_url", "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+                ?: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            mapDefaultCenterLat = prefs.getFloat("map_center_lat", 39.9208f).toDouble(),
+            mapDefaultCenterLon = prefs.getFloat("map_center_lon", 32.8541f).toDouble(),
             fileUploadEnabled = prefs.getBoolean("file_upload_enabled", false),
             fileUploadApiUrl = prefs.getString("file_upload_url", "https://files.example.local/api/v1/fileupload")
                 ?: "https://files.example.local/api/v1/fileupload",
@@ -310,12 +323,18 @@ class SqliteFieldDataStore(context: Context) :
             .putBoolean("auth_enabled", config.authEnabled)
             .putInt("auth_session_hours", config.authSessionValidityHours)
             .putInt("auth_otp_minutes", config.authSmsOtpExpiryMinutes)
+            .putInt("auth_max_otp_attempts", config.authMaxOtpAttempts)
             .putInt("photo_retention_days", config.photoRetentionDays)
             .putString("photo_quality_level", config.photoQualityLevel)
+            .putInt("camera_af_timeout_ms", config.cameraAfTimeoutMs)
             .putFloat("gps_req_acc", config.gpsRequiredAccuracyMeters.toFloat())
             .putBoolean("gps_block_poor", config.gpsBlockOnPoorAccuracy)
             .putInt("gps_crumb_sec", config.gpsBreadcrumbIntervalSeconds)
+            .putInt("gps_live_fresh_sec", config.gpsLiveFreshnessSeconds)
+            .putInt("gps_crumb_ret_min", config.gpsBreadcrumbRetentionMinutes)
+            .putBoolean("gps_cache_fallback_enabled", config.gpsCacheFallbackEnabled)
             .putInt("gps_cache_max_min", config.gpsCacheMaxAgeMinutes)
+            .putBoolean("gps_recovery_enabled", config.gpsRecoveryEnabled)
             .putInt("gps_recovery_win_min", config.gpsRecoveryWindowMinutes)
             .putString("sync_min_net", config.syncMinNetworkType)
             .putBoolean("sync_req_valid", config.syncRequireValidatedInternet)
@@ -323,6 +342,12 @@ class SqliteFieldDataStore(context: Context) :
             .putInt("sync_min_kbps", config.syncMinDownstreamKbps)
             .putInt("sync_min_up_kbps", config.syncMinUpstreamKbps)
             .putInt("sync_interval_min", config.syncIntervalMinutes)
+            .putInt("sync_min_periodic_min", config.syncMinPeriodicIntervalMinutes)
+            .putInt("http_connect_timeout_ms", config.httpConnectTimeoutMs)
+            .putInt("http_read_timeout_ms", config.httpReadTimeoutMs)
+            .putString("map_tile_url", config.mapTileUrlTemplate)
+            .putFloat("map_center_lat", config.mapDefaultCenterLat.toFloat())
+            .putFloat("map_center_lon", config.mapDefaultCenterLon.toFloat())
             .putBoolean("file_upload_enabled", config.fileUploadEnabled)
             .putString("file_upload_url", config.fileUploadApiUrl)
             .putBoolean("show_debug_tabs", config.showDebugTabs)

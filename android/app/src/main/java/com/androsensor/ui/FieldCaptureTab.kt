@@ -310,6 +310,9 @@ fun FieldCaptureTab(
                             manualLat = displayManualLat,
                             manualLon = displayManualLon,
                             editMode = editLocationMode,
+                            tileUrlTemplate = appConfig.mapTileUrlTemplate,
+                            defaultCenterLat = appConfig.mapDefaultCenterLat,
+                            defaultCenterLon = appConfig.mapDefaultCenterLon,
                             onManualLocationPicked = { lat, lon ->
                                 pendingManualLat = lat
                                 pendingManualLon = lon
@@ -490,6 +493,9 @@ fun FieldCaptureTab(
                     manualLat = displayManualLat,
                     manualLon = displayManualLon,
                     editMode = editLocationMode,
+                    tileUrlTemplate = appConfig.mapTileUrlTemplate,
+                    defaultCenterLat = appConfig.mapDefaultCenterLat,
+                    defaultCenterLon = appConfig.mapDefaultCenterLon,
                     onManualLocationPicked = { lat, lon ->
                         pendingManualLat = lat
                         pendingManualLon = lon
