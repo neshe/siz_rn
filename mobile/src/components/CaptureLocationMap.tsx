@@ -1,0 +1,402 @@
+import { MaterialIcons } from '@expo/vector-icons';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { WebView, WebViewMessageEvent } from 'react-native-webview';
+import { GeoPhotoRecord, UnifiedMapRecord } from '../types/field';
+
+const WebViewCompat = WebView as unknown as React.ComponentType<any>;
+type WebViewHandle = { injectJavaScript: (script: string) => void } | null;
+
+interface CaptureLocationMapProps {
+  tileUrlTemplate: string;
+  defaultCenterLat: number;
+  defaultCenterLon: number;
+  liveLatitude: number | null;
+  liveLongitude: number | null;
+  liveAccuracyMeters: number | null;
+  showLiveLocation?: boolean;
+  photos: GeoPhotoRecord[];
+  manualLatitude: number | null;
+  manualLongitude: number | null;
+  records: UnifiedMapRecord[];
+  selectedRecordGuid: string | null;
+  editMode: boolean;
+  /** Fraction of height occluded at the bottom by the floating sheet (0..0.75) */
+  bottomOcclusionFraction?: number;
+  /** Pixels occluded on the right by the tablet floating panel */
+  rightOcclusionPx?: number;
+  /** Bottom offset for zoom/recenter buttons */
+  zoomButtonsBottomOffset?: number;
+  onManualLocationPicked: (lat: number, lon: number) => void;
+  onSelectRecord: (recordGuid: string) => void;
+}
+
+function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number): string {
+  const safeTile = tileUrl.replace(/'/g, "\\'");
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#0f172a; overflow:hidden; }
+  .grid-bg {
+    background-image: linear-gradient(rgba(148,163,184,0.16) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(148,163,184,0.16) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+  .leaflet-control-attribution { font-size:9px !important; opacity:0.65; }
+</style>
+</head>
+<body class="grid-bg">
+<div id="map" class="grid-bg"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  var map = L.map('map', { zoomControl: false, attributionControl: true }).setView([${initLat}, ${initLon}], 16);
+  L.tileLayer('${safeTile}', { maxZoom: 19, attribution: 'OSM' }).addTo(map);
+
+  // Dedicated top pane so the user's main live GPS pointer ALWAYS renders above all markers/pins
+  map.createPane('liveGpsTopPane');
+  map.getPane('liveGpsTopPane').style.zIndex = 750;
+  map.getPane('liveGpsTopPane').style.pointerEvents = 'none';
+
+  var recordsLayer = L.layerGroup().addTo(map);
+  var draftLayer = L.layerGroup().addTo(map);
+  var liveGpsLayer = L.layerGroup().addTo(map);
+  var editMode = false;
+  var lastFocus = [${initLat}, ${initLon}];
+  var lastBottomOcc = 0;
+  var lastRightOcc = 0;
+
+  function makeDraftPin(color, label) {
+    return L.divIcon({
+      className: 'custom-pin',
+      html: '<div style="width:26px;height:26px;border-radius:13px;background:' + color + ';border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:700;">' + label + '</div>',
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+  }
+
+  function makeRecordPin(color, selected, isDb) {
+    var sz = selected ? 28 : 20;
+    var ring = selected ? '3px solid #fff' : '2px solid #fff';
+    var inner = isDb ? '<div style="width:6px;height:6px;border-radius:3px;background:#fff;"></div>' : '';
+    return L.divIcon({
+      className: 'record-pin',
+      html: '<div style="width:' + sz + 'px;height:' + sz + 'px;border-radius:' + (sz/2) + 'px;background:' + color + ';border:' + ring + ';box-shadow:0 2px 7px rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;">' + inner + '</div>',
+      iconSize: [sz, sz],
+      iconAnchor: [sz/2, sz/2]
+    });
+  }
+
+  function centerWithOcclusion(latlng, zoom) {
+    var z = zoom != null ? zoom : map.getZoom();
+    var targetPt = map.project(latlng, z);
+    var size = map.getSize();
+    var offsetY = (size.y * (lastBottomOcc || 0)) / 2;
+    var offsetX = (lastRightOcc || 0) / 2;
+    var shifted = map.unproject(L.point(targetPt.x + offsetX, targetPt.y + offsetY), z);
+    map.setView(shifted, z, { animate: true });
+  }
+
+  window.updateMapState = function(payload) {
+    editMode = !!payload.editMode;
+    lastBottomOcc = payload.bottomOcc || 0;
+    lastRightOcc = payload.rightOcc || 0;
+
+    recordsLayer.clearLayers();
+    draftLayer.clearLayers();
+    liveGpsLayer.clearLayers();
+
+    var selectedCoord = null;
+
+    // 1. Previously recorded DB & local records
+    (payload.records || []).forEach(function(r) {
+      if (r.lat == null || r.lon == null) return;
+      var isSel = r.guid === payload.selectedGuid;
+      if (isSel) selectedCoord = [r.lat, r.lon];
+
+      // Distinct colors:
+      // Selected = Red (#EF4444)
+      // DB Other User = Purple (#8B5CF6)
+      // DB Own (Synced) = Cyan/Teal (#06B6D4)
+      // Local Pending / Failed = Amber (#F59E0B)
+      var color = isSel
+        ? '#EF4444'
+        : r.origin === 'DB_OTHER'
+          ? '#8B5CF6'
+          : r.origin === 'DB_OWN'
+            ? '#06B6D4'
+            : '#F59E0B';
+      var isDb = r.origin === 'DB_OTHER' || r.origin === 'DB_OWN';
+
+      var marker = L.marker([r.lat, r.lon], {
+        icon: makeRecordPin(color, isSel, isDb),
+        zIndexOffset: isSel ? 900 : (isDb ? 200 : 300)
+      }).addTo(recordsLayer);
+
+      marker.on('click', function(ev) {
+        if (editMode) return;
+        L.DomEvent.stopPropagation(ev);
+        window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'selectRecord',
+          guid: r.guid
+        }));
+      });
+
+      if (r.recLat != null && r.recLon != null) {
+        L.polyline([[r.lat, r.lon], [r.recLat, r.recLon]], {
+          color: '#38BDF8',
+          weight: 2,
+          dashArray: '5, 6'
+        }).addTo(recordsLayer);
+        L.circleMarker([r.recLat, r.recLon], {
+          radius: 4.5,
+          color: '#fff',
+          weight: 1.5,
+          fillColor: '#38BDF8',
+          fillOpacity: 0.9
+        }).addTo(recordsLayer);
+      }
+    });
+
+    // 2. Live GPS dot & accuracy circle (pointer rendered in top pane above all other markers)
+    if (payload.showLiveLocation !== false && payload.liveLat != null && payload.liveLon != null) {
+      if (payload.liveAcc && payload.liveAcc > 0) {
+        L.circle([payload.liveLat, payload.liveLon], {
+          radius: payload.liveAcc,
+          color: '#38BDF8',
+          fillColor: '#38BDF8',
+          fillOpacity: 0.16,
+          weight: 1.5
+        }).addTo(liveGpsLayer);
+      }
+      L.circleMarker([payload.liveLat, payload.liveLon], {
+        pane: 'liveGpsTopPane',
+        radius: 8,
+        color: '#fff',
+        weight: 3,
+        fillColor: '#0284C7',
+        fillOpacity: 1
+      }).addTo(liveGpsLayer);
+    }
+
+    // 3. Draft photo pins
+    (payload.photos || []).forEach(function(p, idx) {
+      if (p.lat != null && p.lon != null) {
+        var color = idx === 0 ? '#10B981' : '#F59E0B';
+        L.marker([p.lat, p.lon], { icon: makeDraftPin(color, String(p.seq)), zIndexOffset: 700 }).addTo(draftLayer);
+      }
+    });
+
+    // 4. Manual pin
+    if (payload.manualLat != null && payload.manualLon != null) {
+      L.marker([payload.manualLat, payload.manualLon], { icon: makeDraftPin('#EF4444', 'M'), zIndexOffset: 1000 }).addTo(draftLayer);
+    }
+
+    if (selectedCoord && payload.focusSelected) {
+      lastFocus = selectedCoord;
+      centerWithOcclusion(selectedCoord, Math.max(map.getZoom(), 16));
+    } else if (payload.focusLat != null && payload.focusLon != null) {
+      lastFocus = [payload.focusLat, payload.focusLon];
+      if (payload.recenter) {
+        centerWithOcclusion(lastFocus, Math.max(map.getZoom(), 16));
+      }
+    }
+  };
+
+  window.zoomInMap = function() { map.zoomIn(); };
+  window.zoomOutMap = function() { map.zoomOut(); };
+  window.recenterMap = function() { centerWithOcclusion(lastFocus, 17); };
+
+  map.on('click', function(e) {
+    if (!editMode) return;
+    window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+      type: 'pick',
+      lat: e.latlng.lat,
+      lon: e.latlng.lng
+    }));
+  });
+</script>
+</body>
+</html>`;
+}
+
+export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
+  tileUrlTemplate,
+  defaultCenterLat,
+  defaultCenterLon,
+  liveLatitude,
+  liveLongitude,
+  liveAccuracyMeters,
+  showLiveLocation = true,
+  photos,
+  manualLatitude,
+  manualLongitude,
+  records,
+  selectedRecordGuid,
+  editMode,
+  bottomOcclusionFraction = 0,
+  rightOcclusionPx = 0,
+  zoomButtonsBottomOffset = 20,
+  onManualLocationPicked,
+  onSelectRecord,
+}) => {
+  const webRef = useRef<WebViewHandle>(null);
+  const didInitialCenter = useRef(false);
+  const prevOccRef = useRef(`${bottomOcclusionFraction}:${rightOcclusionPx}`);
+  const prevSelectedRef = useRef<string | null>(null);
+
+  const primaryPhoto = photos[0] ?? null;
+  const focusLat =
+    manualLatitude ?? primaryPhoto?.latitude ?? liveLatitude ?? defaultCenterLat;
+  const focusLon =
+    manualLongitude ?? primaryPhoto?.longitude ?? liveLongitude ?? defaultCenterLon;
+
+  const html = useMemo(
+    () => buildCaptureMapHtml(tileUrlTemplate, focusLat, focusLon),
+    [tileUrlTemplate],
+  );
+
+  const pushState = (recenter: boolean, focusSelected: boolean) => {
+    const payload = {
+      editMode,
+      bottomOcc: bottomOcclusionFraction,
+      rightOcc: rightOcclusionPx,
+      liveLat: liveLatitude,
+      liveLon: liveLongitude,
+      liveAcc: liveAccuracyMeters,
+      showLiveLocation,
+      photos: photos.map((p) => ({ lat: p.latitude, lon: p.longitude, seq: p.sequenceNo })),
+      manualLat: manualLatitude,
+      manualLon: manualLongitude,
+      selectedGuid: selectedRecordGuid,
+      records: records.map((r) => ({
+        guid: r.recordGuid,
+        lat: r.latitude,
+        lon: r.longitude,
+        recLat: r.recoveryLatitude,
+        recLon: r.recoveryLongitude,
+        origin: r.origin,
+      })),
+      focusLat,
+      focusLon,
+      recenter,
+      focusSelected,
+    };
+    webRef.current?.injectJavaScript(
+      `window.updateMapState && window.updateMapState(${JSON.stringify(payload)}); true;`,
+    );
+  };
+
+  useEffect(() => {
+    const occKey = `${bottomOcclusionFraction}:${rightOcclusionPx}`;
+    const occChanged = occKey !== prevOccRef.current;
+    prevOccRef.current = occKey;
+
+    const selectionChanged =
+      selectedRecordGuid != null && selectedRecordGuid !== prevSelectedRef.current;
+    prevSelectedRef.current = selectedRecordGuid;
+
+    const shouldRecenter =
+      occChanged ||
+      (!didInitialCenter.current && (liveLatitude != null || primaryPhoto?.latitude != null));
+    if (liveLatitude != null || primaryPhoto?.latitude != null) {
+      didInitialCenter.current = true;
+    }
+    pushState(shouldRecenter, selectionChanged);
+  }, [
+    editMode,
+    bottomOcclusionFraction,
+    rightOcclusionPx,
+    liveLatitude,
+    liveLongitude,
+    liveAccuracyMeters,
+    showLiveLocation,
+    photos,
+    manualLatitude,
+    manualLongitude,
+    records,
+    selectedRecordGuid,
+  ]);
+
+  const handleMessage = (event: WebViewMessageEvent) => {
+    try {
+      const msg = JSON.parse(event.nativeEvent.data);
+      if (msg.type === 'pick' && typeof msg.lat === 'number' && typeof msg.lon === 'number') {
+        onManualLocationPicked(msg.lat, msg.lon);
+      } else if (msg.type === 'selectRecord' && typeof msg.guid === 'string') {
+        onSelectRecord(msg.guid);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <View style={styles.root}>
+      <WebViewCompat
+        ref={webRef}
+        originWhitelist={['*']}
+        source={{ html }}
+        onLoadEnd={() => pushState(true, Boolean(selectedRecordGuid))}
+        onMessage={handleMessage}
+        javaScriptEnabled
+        domStorageEnabled
+        scrollEnabled={false}
+        style={styles.webview}
+      />
+
+      {/* Floating Zoom & Recenter Controls */}
+      <View style={[styles.zoomCol, { bottom: zoomButtonsBottomOffset }]}>
+        <TouchableOpacity
+          style={styles.squareBtn}
+          onPress={() => webRef.current?.injectJavaScript('window.zoomInMap && window.zoomInMap(); true;')}
+        >
+          <MaterialIcons name="add" size={20} color="#fff" />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.squareBtn}
+          onPress={() => webRef.current?.injectJavaScript('window.zoomOutMap && window.zoomOutMap(); true;')}
+        >
+          <MaterialIcons name="remove" size={20} color="#fff" />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.squareBtn}
+          onPress={() => webRef.current?.injectJavaScript('window.recenterMap && window.recenterMap(); true;')}
+        >
+          <MaterialIcons name="gps-fixed" size={18} color="#fff" />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+  },
+  webview: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  zoomCol: {
+    position: 'absolute',
+    left: 14,
+    gap: 8,
+  },
+  squareBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 11,
+    backgroundColor: 'rgba(15,23,42,0.82)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+});

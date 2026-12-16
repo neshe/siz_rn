@@ -1,0 +1,1321 @@
+import { Camera } from 'expo-camera';
+import * as Crypto from 'expo-crypto';
+import * as Location from 'expo-location';
+import * as MediaLibrary from 'expo-media-library';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { AppState, AppStateStatus } from 'react-native';
+import { apiClient } from '../api/infoTrackApiClient';
+import { isFieldVisible } from '../components/DynamicTaskForm';
+import { DEFAULT_TASK_TYPES, DEFAULT_TASKS, DEFAULT_USER_ACCESS } from '../data/seedTasks';
+import { localStore } from '../data/sqliteStore';
+import { deleteLocalPhoto } from '../services/geoPhotoService';
+import { locationService } from '../services/locationService';
+import { networkService } from '../services/networkService';
+import { evaluateNetworkQuality } from '../sync/networkQualityEvaluator';
+import { telemetryManager } from '../telemetry/telemetryManager';
+import {
+  AppConfig,
+  AuthSessionState,
+  DEFAULT_APP_CONFIG,
+  DropdownItem,
+  DynamicFieldValueItem,
+  FieldCaptureDraftState,
+  FieldPhotoEntity,
+  FieldRecordEntity,
+  GeoPhotoRecord,
+  GpsBreadcrumb,
+  isAuthSessionValid,
+  LdapLoginResult,
+  RemoteFieldRecord,
+  TaskDefinition,
+  TaskType,
+  UnifiedMapRecord,
+  UserAccessProfile,
+} from '../types/field';
+import { INITIAL_LOCATION_STATE, LocationUiState } from '../types/location';
+import {
+  CONNECTION_TRANSPORT_LABELS,
+  INITIAL_NETWORK_STATE,
+  NetworkUiState,
+} from '../types/network';
+
+function buildDefaultDynamicValues(task: TaskDefinition | null): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!task) return map;
+  for (const f of task.fields) {
+    if (f.defaultValue != null && f.defaultValue !== '') {
+      map[f.code] = f.defaultValue;
+    }
+  }
+  return map;
+}
+
+function createEmptyDraft(task: TaskDefinition | null = null): FieldCaptureDraftState {
+  return {
+    recordGuid: Crypto.randomUUID(),
+    startedAtMillis: Date.now(),
+    nextPhotoSequence: 1,
+    selectedTaskId: task?.id ?? null,
+    photos: [],
+    selectedChain: [],
+    dynamicValues: buildDefaultDynamicValues(task),
+    notes: '',
+    amount: 1,
+    amountText: '1',
+    unitCostFromDropdown: null,
+    estimatedCostText: '',
+    costAutoFilledFrom: null,
+    manualLatitude: null,
+    manualLongitude: null,
+  };
+}
+
+interface AppContextValue {
+  locationState: LocationUiState;
+  networkState: NetworkUiState;
+  dropdownItems: DropdownItem[];
+  taskTypes: TaskType[];
+  tasks: TaskDefinition[];
+  activeTask: TaskDefinition | null;
+  userAccess: UserAccessProfile;
+  appConfig: AppConfig;
+  draft: FieldCaptureDraftState;
+  savedRecords: FieldRecordEntity[];
+  remoteRecords: RemoteFieldRecord[];
+  unifiedRecords: UnifiedMapRecord[];
+  currentUsername: string;
+  isLoadingNearby: boolean;
+  capturedPhotos: GeoPhotoRecord[];
+  authSession: AuthSessionState;
+  pendingOtp: LdapLoginResult | null;
+  isBusy: boolean;
+  statusBanner: string | null;
+  lastGoodBreadcrumb: GpsBreadcrumb | null;
+  hasLocationPermission: boolean;
+
+  clearStatusBanner: () => void;
+  showStatusMessage: (msg: string) => void;
+  requestLocationPermissionAndStart: () => Promise<boolean>;
+  toggleLocationTracking: () => void;
+
+  // Draft actions
+  selectTask: (taskId: number) => void;
+  updateDynamicField: (fieldCode: string, value: string) => void;
+  addCapturedPhoto: (photo: GeoPhotoRecord) => void;
+  removeDraftPhoto: (photoGuid: string) => void;
+  childrenForParent: (parentId: number | null) => DropdownItem[];
+  selectDropdownAtLevel: (levelIndex: number, item: DropdownItem) => void;
+  clearDropdownFromLevel: (levelIndex: number) => void;
+  updateNotes: (notes: string) => void;
+  updateAmountText: (text: string) => void;
+  incrementAmount: () => void;
+  decrementAmount: () => void;
+  updateEstimatedCost: (text: string) => void;
+  setManualLocation: (lat: number, lon: number) => void;
+  clearManualLocation: () => void;
+  clearDraft: () => void;
+  saveCurrentFieldRecord: () => Promise<void>;
+
+  // Records & Sync actions
+  deleteSavedRecord: (record: FieldRecordEntity) => Promise<void>;
+  deleteUnifiedRecord: (record: UnifiedMapRecord) => Promise<void>;
+  refreshNearbyRecords: (silent?: boolean) => Promise<void>;
+  refreshFromOracleApi: () => Promise<void>;
+  syncPendingRecords: (force?: boolean) => Promise<void>;
+  runPhotoRetentionCleanupNow: () => Promise<void>;
+
+  // Settings & Auth actions
+  updateConfig: (transform: (prev: AppConfig) => AppConfig) => void;
+  startLdapLogin: (username: string, password: string) => Promise<void>;
+  verifySmsOtp: (username: string, code: string) => Promise<void>;
+  logout: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [locationState, setLocationState] = useState<LocationUiState>(INITIAL_LOCATION_STATE);
+  const [networkState, setNetworkState] = useState<NetworkUiState>(INITIAL_NETWORK_STATE);
+  const [dropdownItems, setDropdownItems] = useState<DropdownItem[]>([]);
+  const [taskTypes, setTaskTypes] = useState<TaskType[]>(DEFAULT_TASK_TYPES);
+  const [tasks, setTasks] = useState<TaskDefinition[]>(DEFAULT_TASKS);
+  const [userAccess, setUserAccess] = useState<UserAccessProfile>(DEFAULT_USER_ACCESS);
+  const [appConfig, setAppConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
+  const [draft, setDraft] = useState<FieldCaptureDraftState>(() =>
+    createEmptyDraft(DEFAULT_TASKS[0] ?? null),
+  );
+  const [savedRecords, setSavedRecords] = useState<FieldRecordEntity[]>([]);
+  const [remoteRecords, setRemoteRecords] = useState<RemoteFieldRecord[]>([]);
+  const [isLoadingNearby, setIsLoadingNearby] = useState(false);
+  const [capturedPhotos, setCapturedPhotos] = useState<GeoPhotoRecord[]>([]);
+  const lastNearbyFetchRef = useRef<{ lat: number | null; lon: number | null; at: number }>({
+    lat: null,
+    lon: null,
+    at: 0,
+  });
+  const [authSession, setAuthSession] = useState<AuthSessionState>({
+    isAuthenticated: false,
+    username: null,
+    accessToken: null,
+    sessionGuid: null,
+    expiresAtMillis: null,
+  });
+  const [pendingOtp, setPendingOtp] = useState<LdapLoginResult | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [lastGoodBreadcrumb, setLastGoodBreadcrumb] = useState<GpsBreadcrumb | null>(null);
+  const [hasLocationPermission, setHasLocationPermission] = useState(false);
+
+  const configRef = useRef(appConfig);
+  const sessionRef = useRef(authSession);
+  const networkRef = useRef(networkState);
+  const locationRef = useRef(locationState);
+  const lastBreadcrumbSavedRef = useRef(0);
+  const userPausedTrackingRef = useRef(false);
+  const hasLocPermRef = useRef(false);
+
+  configRef.current = appConfig;
+  sessionRef.current = authSession;
+  networkRef.current = networkState;
+  locationRef.current = locationState;
+  hasLocPermRef.current = hasLocationPermission;
+
+  const clearStatusBanner = useCallback(() => setStatusBanner(null), []);
+  const showStatusMessage = useCallback((msg: string) => setStatusBanner(msg), []);
+
+  const currentUsername = authSession.username || 'TEST_USER';
+
+  const refreshNearbyRecords = useCallback(async (silent: boolean = false) => {
+    const cfg = configRef.current;
+    const loc = locationRef.current;
+    const lat = loc.latitude ?? cfg.mapDefaultCenterLat;
+    const lon = loc.longitude ?? cfg.mapDefaultCenterLon;
+    setIsLoadingNearby(true);
+    try {
+      const resp = await apiClient.fetchNearbyRecords(
+        cfg.apiBaseUrl,
+        sessionRef.current.accessToken,
+        lat,
+        lon,
+        cfg.mapNearbyRadiusMeters,
+        cfg.mapNearbyMaxRecords,
+        cfg.httpReadTimeoutMs,
+      );
+      setRemoteRecords(resp.records);
+      lastNearbyFetchRef.current = { lat, lon, at: Date.now() };
+      if (!silent) {
+        setStatusBanner(
+          `Çevredeki ${resp.records.length} veritabanı kaydı yüklendi (yarıçap: ${resp.radiusMeters}m).`,
+        );
+      }
+    } catch (err: any) {
+      if (!silent) {
+        setStatusBanner(`Yakın kayıtlar alınamadı: ${err?.message ?? 'Ağ hatası'}`);
+      }
+    } finally {
+      setIsLoadingNearby(false);
+    }
+  }, []);
+
+  const syncPendingRecordsInternal = useCallback(async (force: boolean) => {
+    const cfg = configRef.current;
+    const session = sessionRef.current;
+
+    if (cfg.authEnabled && !isAuthSessionValid(session)) {
+      setStatusBanner(
+        `Senkronizasyon duraklatıldı: ${cfg.authSessionValidityHours} saatlik oturum süresi doldu. Lütfen tekrar giriş yapın.`,
+      );
+      return;
+    }
+
+    const pending = await localStore.getPendingFieldRecords();
+    if (pending.length === 0) {
+      if (force) {
+        setStatusBanner('Tüm kayıtlar zaten senkronize edilmiş.');
+      }
+      return;
+    }
+
+    if (!force) {
+      const eligibility = evaluateNetworkQuality(networkRef.current, cfg);
+      if (!eligibility.isEligible) {
+        setStatusBanner(`Senkronizasyon ertelendi: ${eligibility.reason}`);
+        return;
+      }
+    }
+
+    const startMs = Date.now();
+    try {
+      const resp = await apiClient.uploadRecordsBatch(
+        cfg.apiBaseUrl,
+        session.accessToken,
+        pending,
+        cfg.httpReadTimeoutMs,
+      );
+      const durationMs = Date.now() - startMs;
+      for (const guid of resp.syncedGuids) {
+        await localStore.updateRecordSyncStatus(guid, 'SYNCED', null);
+      }
+      const refreshed = await localStore.getAllFieldRecords();
+      setSavedRecords(refreshed);
+      setStatusBanner(
+        `${resp.acceptedCount} kayıt Oracle API'ye aktarıldı (fotoğraflar cihazda saklandı).`,
+      );
+      void telemetryManager.logOperational({
+        level: 'INFO',
+        category: 'HTTP_SYNC',
+        eventName: 'records_batch_synced',
+        message: `Synced ${resp.acceptedCount} record(s)`,
+        durationMs,
+        httpMethod: 'POST',
+        httpPath: '/api/v1/records/batch',
+        httpStatusCode: 200,
+        extras: { acceptedCount: resp.acceptedCount, forced: force },
+      });
+      void telemetryManager.flushQueuedTelemetry(networkRef.current);
+    } catch (err: any) {
+      const durationMs = Date.now() - startMs;
+      const errMsg = err?.message || 'Ağ hatası';
+      for (const rec of pending) {
+        await localStore.updateRecordSyncStatus(rec.recordGuid, 'FAILED', errMsg);
+      }
+      const refreshed = await localStore.getAllFieldRecords();
+      setSavedRecords(refreshed);
+      setStatusBanner(`Senkronizasyon başarısız: ${errMsg}`);
+      void telemetryManager.logOperational({
+        level: 'ERROR',
+        category: 'HTTP_SYNC',
+        eventName: 'records_batch_failed',
+        message: errMsg,
+        durationMs,
+        httpMethod: 'POST',
+        httpPath: '/api/v1/records/batch',
+        extras: { pendingCount: pending.length },
+      });
+    }
+  }, []);
+
+  const requestLocationPermissionAndStart = useCallback(async (): Promise<boolean> => {
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      const granted = status === 'granted';
+      setHasLocationPermission(granted);
+      if (granted) {
+        userPausedTrackingRef.current = false;
+        await locationService.startTracking();
+      } else {
+        setStatusBanner('GPS konumu için konum izni gereklidir.');
+      }
+      return granted;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Boot local state, permissions, telemetry, and services
+  useEffect(() => {
+    telemetryManager.initialize();
+    networkService.startMonitoring();
+
+    const unsubLoc = locationService.subscribe((loc) => {
+      setLocationState(loc);
+
+      // Breadcrumb caching + recovery backfill
+      if (
+        loc.latitude != null &&
+        loc.longitude != null &&
+        loc.horizontalAccuracyMeters != null
+      ) {
+        const cfg = configRef.current;
+        const acc = loc.horizontalAccuracyMeters;
+        if (acc <= cfg.gpsRequiredAccuracyMeters) {
+          const now = Date.now();
+          const intervalMs = Math.max(3, cfg.gpsBreadcrumbIntervalSeconds) * 1000;
+          if (now - lastBreadcrumbSavedRef.current >= intervalMs) {
+            lastBreadcrumbSavedRef.current = now;
+            const crumb: GpsBreadcrumb = {
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+              altitudeMeters: loc.altitudeMeters,
+              accuracyMeters: acc,
+              provider: loc.provider,
+              capturedAtMillis: now,
+            };
+            const retentionMs = Math.max(5, cfg.gpsBreadcrumbRetentionMinutes) * 60_000;
+            void localStore.saveGpsBreadcrumb(crumb, retentionMs);
+            setLastGoodBreadcrumb(crumb);
+          }
+
+          if (cfg.gpsRecoveryEnabled) {
+            const winMs = Math.max(1, cfg.gpsRecoveryWindowMinutes) * 60_000;
+            void localStore
+              .attachRecoveryLocationToRecentRecords(now, winMs, loc.latitude, loc.longitude, acc)
+              .then(async (updatedCount) => {
+                if (updatedCount > 0) {
+                  const all = await localStore.getAllFieldRecords();
+                  setSavedRecords(all);
+                  setStatusBanner(
+                    `GPS geri geldi: ${updatedCount} çevrimdışı kayda çıkış konumu (±${Math.round(acc)}m) eklendi.`,
+                  );
+                  void telemetryManager.logOperational({
+                    level: 'INFO',
+                    category: 'GPS',
+                    eventName: 'gps_recovery_backfill',
+                    message: `Attached recovery GPS to ${updatedCount} recent record(s)`,
+                    extras: { updatedCount, accuracyMeters: acc },
+                  });
+                }
+              });
+          }
+        }
+      }
+    });
+
+    const unsubNet = networkService.subscribe((net) => {
+      setNetworkState(net);
+    });
+
+    void (async () => {
+      const [cfg, items, records, session, storedTasks, storedTypes, storedAccess, lastTaskId] =
+        await Promise.all([
+          localStore.getAppConfig(),
+          localStore.getAllDropdownItems(),
+          localStore.getAllFieldRecords(),
+          localStore.getAuthSession(),
+          localStore.getTaskDefinitions(),
+          localStore.getTaskTypes(),
+          localStore.getUserAccess(),
+          localStore.getLastSelectedTaskId(),
+        ]);
+      const cachedCrumb = await localStore.getLatestGoodBreadcrumb(
+        cfg.gpsCacheMaxAgeMinutes * 60_000,
+      );
+      setAppConfig(cfg);
+      setDropdownItems(items);
+      setSavedRecords(records);
+      setAuthSession(session);
+      setLastGoodBreadcrumb(cachedCrumb);
+      setTasks(storedTasks);
+      setTaskTypes(storedTypes);
+      setUserAccess(storedAccess);
+
+      const initialTask =
+        storedTasks.find((t) => t.id === lastTaskId) ?? storedTasks[0] ?? null;
+      if (initialTask) {
+        setDraft((prev) => ({
+          ...prev,
+          selectedTaskId: initialTask.id,
+          dynamicValues:
+            Object.keys(prev.dynamicValues).length > 0
+              ? prev.dynamicValues
+              : buildDefaultDynamicValues(initialTask),
+        }));
+      }
+
+      // Request missing Location, Camera, and Media Library permissions on first launch
+      // (sequentially so Android/iOS system dialogs never collide)
+      let locGranted = false;
+      let camGranted = false;
+
+      try {
+        const locPerm = await Location.getForegroundPermissionsAsync();
+        if (locPerm.granted) {
+          locGranted = true;
+          setHasLocationPermission(true);
+          userPausedTrackingRef.current = false;
+          await locationService.startTracking();
+        } else {
+          locGranted = await requestLocationPermissionAndStart();
+        }
+      } catch {
+        locGranted = false;
+      }
+
+      try {
+        const camPerm = await Camera.getCameraPermissionsAsync();
+        if (camPerm.granted) {
+          camGranted = true;
+        } else {
+          const res = await Camera.requestCameraPermissionsAsync();
+          camGranted = res.granted;
+        }
+      } catch {
+        camGranted = false;
+      }
+
+      try {
+        const mediaPerm = await MediaLibrary.getPermissionsAsync(true);
+        if (!mediaPerm.granted && mediaPerm.canAskAgain) {
+          await MediaLibrary.requestPermissionsAsync(true);
+        }
+      } catch {
+        // Optional: app-local photo storage still works without gallery permission
+      }
+
+      if (!locGranted || !camGranted) {
+        setStatusBanner(
+          'Fotoğraf çekme ve konum takibi için Kamera ve Konum izinleri gereklidir.',
+        );
+      }
+
+      void telemetryManager.flushCrashLogsImmediately();
+    })();
+
+    // Lifecycle-aware GNSS pause/resume + foreground auto-sync
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        networkService.startMonitoring();
+        if (hasLocPermRef.current && !userPausedTrackingRef.current) {
+          void locationService.restartTracking();
+        }
+        void (async () => {
+          const pending = await localStore.getPendingFieldRecords();
+          if (pending.length > 0) {
+            const elig = evaluateNetworkQuality(networkRef.current, configRef.current);
+            if (elig.isEligible) {
+              await syncPendingRecordsInternal(false);
+            }
+          }
+          await telemetryManager.flushQueuedTelemetry(networkRef.current);
+        })();
+      } else if (nextState === 'background') {
+        locationService.stopTracking();
+      }
+    });
+
+    return () => {
+      unsubLoc();
+      unsubNet();
+      appStateSub.remove();
+      locationService.stopTracking();
+      networkService.stopMonitoring();
+    };
+  }, [requestLocationPermissionAndStart, syncPendingRecordsInternal]);
+
+  const toggleLocationTracking = useCallback(() => {
+    if (locationRef.current.isTracking) {
+      userPausedTrackingRef.current = true;
+      locationService.stopTracking();
+    } else {
+      userPausedTrackingRef.current = false;
+      void locationService.restartTracking();
+    }
+  }, []);
+
+  const addCapturedPhoto = useCallback((photo: GeoPhotoRecord) => {
+    setCapturedPhotos((prev) => [photo, ...prev]);
+    setDraft((prev) => ({
+      ...prev,
+      photos: [...prev.photos, photo],
+      nextPhotoSequence: prev.nextPhotoSequence + 1,
+    }));
+  }, []);
+
+  const removeDraftPhoto = useCallback((photoGuid: string) => {
+    setDraft((prev) => {
+      const target = prev.photos.find((p) => p.photoGuid === photoGuid);
+      const remaining = prev.photos.filter((p) => p.photoGuid !== photoGuid);
+      if (target) {
+        void telemetryManager.logAnalytics({
+          eventName: 'photo_deleted',
+          screenName: 'CAPTURE',
+          extras: { sequenceNo: target.sequenceNo, remainingPhotos: remaining.length },
+        });
+        void deleteLocalPhoto(target.uri);
+      }
+      return { ...prev, photos: remaining };
+    });
+  }, []);
+
+  const childrenForParent = useCallback(
+    (parentId: number | null) =>
+      dropdownItems
+        .filter((item) => item.parentId === parentId)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+    [dropdownItems],
+  );
+
+  const selectDropdownAtLevel = useCallback((levelIndex: number, item: DropdownItem) => {
+    setDraft((prev) => {
+      const prefix = prev.selectedChain.slice(0, levelIndex);
+      const newChain = [...prefix, item];
+      const suggestedCost = item.defaultUnitCost ?? null;
+      const updatedCostText =
+        suggestedCost != null ? (suggestedCost * prev.amount).toFixed(2) : prev.estimatedCostText;
+      return {
+        ...prev,
+        selectedChain: newChain,
+        unitCostFromDropdown: suggestedCost ?? prev.unitCostFromDropdown,
+        estimatedCostText: updatedCostText,
+        costAutoFilledFrom: suggestedCost != null ? item.name : prev.costAutoFilledFrom,
+      };
+    });
+  }, []);
+
+  const clearDropdownFromLevel = useCallback((levelIndex: number) => {
+    void telemetryManager.logAnalytics({
+      eventName: 'dropdown_cleared',
+      screenName: 'CAPTURE',
+      extras: { clearedLevel: levelIndex + 1 },
+    });
+    setDraft((prev) => {
+      const kept = prev.selectedChain.slice(0, levelIndex);
+      const fallbackItem = [...kept].reverse().find((x) => x.defaultUnitCost != null);
+      const fallbackUnitCost = fallbackItem?.defaultUnitCost ?? null;
+      const fallbackName = fallbackItem?.name ?? null;
+      let updatedCostText = prev.estimatedCostText;
+      if (prev.costAutoFilledFrom != null) {
+        updatedCostText =
+          fallbackUnitCost != null ? (fallbackUnitCost * prev.amount).toFixed(2) : '';
+      }
+      return {
+        ...prev,
+        selectedChain: kept,
+        unitCostFromDropdown: fallbackUnitCost,
+        estimatedCostText: updatedCostText,
+        costAutoFilledFrom: prev.costAutoFilledFrom != null ? fallbackName : null,
+      };
+    });
+  }, []);
+
+  const updateNotes = useCallback((notes: string) => {
+    setDraft((prev) => ({ ...prev, notes }));
+  }, []);
+
+  const updateAmountText = useCallback((value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, 4);
+    const parsed = Math.min(9999, Math.max(1, parseInt(digits || '1', 10) || 1));
+    setDraft((prev) => {
+      const newCost =
+        prev.unitCostFromDropdown != null && prev.costAutoFilledFrom != null
+          ? (prev.unitCostFromDropdown * parsed).toFixed(2)
+          : prev.estimatedCostText;
+      return { ...prev, amount: parsed, amountText: digits, estimatedCostText: newCost };
+    });
+  }, []);
+
+  const incrementAmount = useCallback(() => {
+    setDraft((prev) => {
+      const next = Math.min(9999, prev.amount + 1);
+      const newCost =
+        prev.unitCostFromDropdown != null && prev.costAutoFilledFrom != null
+          ? (prev.unitCostFromDropdown * next).toFixed(2)
+          : prev.estimatedCostText;
+      return { ...prev, amount: next, amountText: String(next), estimatedCostText: newCost };
+    });
+  }, []);
+
+  const decrementAmount = useCallback(() => {
+    setDraft((prev) => {
+      const next = Math.max(1, prev.amount - 1);
+      const newCost =
+        prev.unitCostFromDropdown != null && prev.costAutoFilledFrom != null
+          ? (prev.unitCostFromDropdown * next).toFixed(2)
+          : prev.estimatedCostText;
+      return { ...prev, amount: next, amountText: String(next), estimatedCostText: newCost };
+    });
+  }, []);
+
+  const updateEstimatedCost = useCallback((value: string) => {
+    const filtered = value.replace(/[^0-9.]/g, '');
+    setDraft((prev) => ({ ...prev, estimatedCostText: filtered, costAutoFilledFrom: null }));
+  }, []);
+
+  const setManualLocation = useCallback((lat: number, lon: number) => {
+    setDraft((prev) => {
+      const orig = prev.photos[0];
+      const dragMeters =
+        orig?.latitude != null && orig.longitude != null
+          ? telemetryManager.haversineMeters(orig.latitude, orig.longitude, lat, lon)
+          : -1;
+      void telemetryManager.logAnalytics({
+        eventName: 'gps_pin_adjusted',
+        screenName: 'CAPTURE',
+        extras: { dragDistanceMeters: Math.round(dragMeters * 10) / 10 },
+      });
+      return { ...prev, manualLatitude: lat, manualLongitude: lon };
+    });
+  }, []);
+
+  const clearManualLocation = useCallback(() => {
+    setDraft((prev) => ({ ...prev, manualLatitude: null, manualLongitude: null }));
+  }, []);
+
+  const activeTask = useMemo(
+    () => tasks.find((t) => t.id === draft.selectedTaskId) ?? tasks[0] ?? null,
+    [tasks, draft.selectedTaskId],
+  );
+
+  const selectTask = useCallback(
+    (taskId: number) => {
+      const chosen = tasks.find((t) => t.id === taskId) ?? null;
+      if (!chosen) return;
+      void localStore.saveLastSelectedTaskId(chosen.id);
+      setDraft((prev) => ({
+        ...prev,
+        selectedTaskId: chosen.id,
+        selectedChain: [],
+        dynamicValues: buildDefaultDynamicValues(chosen),
+        unitCostFromDropdown: null,
+        estimatedCostText: '',
+        costAutoFilledFrom: null,
+      }));
+    },
+    [tasks],
+  );
+
+  const updateDynamicField = useCallback((fieldCode: string, value: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      dynamicValues: { ...prev.dynamicValues, [fieldCode]: value },
+    }));
+  }, []);
+
+  const clearDraft = useCallback(() => {
+    setDraft(createEmptyDraft(activeTask));
+  }, [activeTask]);
+
+  const saveCurrentFieldRecord = useCallback(async () => {
+    const d = draft;
+    const task = activeTask;
+    const minPhotos = task?.minPhotoCount ?? 1;
+    const primary = d.photos[0] ?? null;
+
+    if (d.photos.length < minPhotos) {
+      setStatusBanner(
+        `Bu görev için en az ${minPhotos} fotoğraf gereklidir (mevcut: ${d.photos.length}).`,
+      );
+      return;
+    }
+
+    // Validate visible required dynamic fields for active task
+    const dynamicValueItems: DynamicFieldValueItem[] = [];
+    if (task) {
+      const visibleFields = [...task.fields]
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .filter((f) => isFieldVisible(f, task.fields, d.dynamicValues, d.selectedChain));
+
+      for (const f of visibleFields) {
+        if (f.fieldType === 'CASCADING_DROPDOWN') {
+          if (f.isRequired && d.selectedChain.length === 0) {
+            setStatusBanner(`Lütfen "${f.label}" için en az 1. seviye seçimi yapın.`);
+            return;
+          }
+          if (d.selectedChain.length > 0) {
+            const deepestItem = d.selectedChain[d.selectedChain.length - 1];
+            dynamicValueItems.push({
+              fieldId: f.id,
+              fieldCode: f.code,
+              fieldLabel: f.label,
+              fieldType: f.fieldType,
+              valueText: d.selectedChain.map((x) => x.name).join(' > '),
+              selectedItemId: deepestItem.id,
+            });
+          }
+        } else {
+          const rawVal = (d.dynamicValues[f.code] ?? f.defaultValue ?? '').trim();
+          if (f.isRequired && rawVal.length === 0) {
+            setStatusBanner(`Lütfen zorunlu alanı doldurun: "${f.label}".`);
+            return;
+          }
+          if (rawVal.length > 0) {
+            const numVal =
+              f.fieldType === 'NUMBER' ? parseFloat(rawVal.replace(',', '.')) : NaN;
+            dynamicValueItems.push({
+              fieldId: f.id,
+              fieldCode: f.code,
+              fieldLabel: f.label,
+              fieldType: f.fieldType,
+              valueText: rawVal,
+              valueNum: Number.isFinite(numVal) ? numVal : null,
+              valueDate: f.fieldType === 'DATE' ? rawVal : null,
+            });
+          }
+        }
+      }
+    } else if (d.selectedChain.length === 0) {
+      setStatusBanner('Lütfen en az 1. seviye seçimi yapın.');
+      return;
+    }
+
+    const level1 = d.selectedChain[0] ?? null;
+    const deepest = d.selectedChain[d.selectedChain.length - 1] ?? null;
+    const loc = locationRef.current;
+    const net = networkRef.current;
+    const now = Date.now();
+
+    const firstTextSummary = dynamicValueItems.find(
+      (v) => v.fieldType !== 'CASCADING_DROPDOWN' && v.valueText,
+    )?.valueText;
+
+    const pathLabel =
+      d.selectedChain.length > 0
+        ? d.selectedChain.map((x) => x.name).join(' > ')
+        : task
+          ? firstTextSummary
+            ? `${task.name} • ${firstTextSummary}`
+            : task.name
+          : 'Saha Kaydı';
+
+    const pathJson = JSON.stringify(
+      d.selectedChain.map((x) => ({
+        id: x.id,
+        levelNo: x.levelNo,
+        code: x.code,
+        name: x.name,
+      })),
+    );
+
+    const photoEntities: FieldPhotoEntity[] = d.photos.map((p, idx) => ({
+      photoGuid: p.photoGuid,
+      recordGuid: d.recordGuid,
+      sequenceNo: p.sequenceNo,
+      fileName: p.displayName,
+      localUri: p.uri,
+      fileSizeBytes: p.fileSizeBytes,
+      latitude: p.latitude,
+      longitude: p.longitude,
+      altitudeMeters: p.altitudeMeters,
+      accuracyMeters: p.accuracyMeters,
+      locationProvider: p.provider,
+      locationSource: p.locationSource,
+      locationFixAgeSeconds: p.locationFixAgeSeconds,
+      isPrimaryLocation: idx === 0,
+      uploadStatus: 'LOCAL_ONLY',
+      capturedAtMillis: p.timestampMillis,
+    }));
+
+    const hasManual = d.manualLatitude != null && d.manualLongitude != null;
+    const parsedCost = parseFloat(d.estimatedCostText);
+    const signalDbm = net.transport === 'WIFI' ? net.wifiRssiDbm : net.cellularDbm;
+    const signalLevel = net.transport === 'WIFI' ? net.wifiSignalLevel : net.cellularLevel;
+
+    const record: FieldRecordEntity = {
+      recordGuid: d.recordGuid,
+      taskId: task?.id ?? null,
+      taskTypeCode: task?.taskTypeCode ?? null,
+      taskName: task?.name ?? null,
+      orgUnitId: userAccess.orgUnitId ?? null,
+      dynamicValuesJson:
+        dynamicValueItems.length > 0 ? JSON.stringify(dynamicValueItems) : null,
+      level1ItemId: level1?.id ?? null,
+      level2ItemId: d.selectedChain[1]?.id ?? null,
+      level3ItemId: d.selectedChain[2]?.id ?? null,
+      selectedItemId: deepest?.id ?? null,
+      dropdownPathLabel: pathLabel,
+      dropdownPathJson: pathJson,
+      notes: d.notes.trim(),
+      amount: d.amount,
+      estimatedCost: Number.isFinite(parsedCost) ? parsedCost : null,
+      currencyCode: deepest?.currencyCode || 'USD',
+      latitude: hasManual ? d.manualLatitude : primary?.latitude ?? loc.latitude,
+      longitude: hasManual ? d.manualLongitude : primary?.longitude ?? loc.longitude,
+      altitudeMeters: primary?.altitudeMeters ?? loc.altitudeMeters,
+      accuracyMeters: primary?.accuracyMeters ?? loc.horizontalAccuracyMeters,
+      locationProvider: hasManual ? 'MANUAL_MAP' : primary?.provider ?? loc.provider,
+      locationSource: hasManual
+        ? 'MANUAL_ADJUSTED'
+        : primary?.locationSource ?? (loc.latitude != null ? 'LIVE_GPS' : 'NONE'),
+      locationFixAgeSeconds: hasManual ? 0 : primary?.locationFixAgeSeconds ?? 0,
+      origLatitude: hasManual ? primary?.latitude ?? loc.latitude : null,
+      origLongitude: hasManual ? primary?.longitude ?? loc.longitude : null,
+      origAccuracyMeters: hasManual
+        ? primary?.accuracyMeters ?? loc.horizontalAccuracyMeters
+        : null,
+      origLocationProvider: hasManual ? primary?.provider ?? loc.provider : null,
+      origLocationSource: hasManual ? primary?.locationSource ?? 'LIVE_GPS' : null,
+      usedSatellites: loc.usedSatelliteCount,
+      totalSatellites: loc.totalSatelliteCount,
+      recoveryLatitude: null,
+      recoveryLongitude: null,
+      recoveryAccuracyMeters: null,
+      recoveryCapturedAtMillis: null,
+      networkTransport: CONNECTION_TRANSPORT_LABELS[net.transport],
+      networkQualityLabel: net.cellularQualityLabel,
+      cellularType: net.cellularNetworkType,
+      signalDbm,
+      signalLevel,
+      downstreamKbps: net.downstreamBandwidthKbps,
+      upstreamKbps: net.upstreamBandwidthKbps,
+      capturedAtMillis: now,
+      syncStatus: 'PENDING',
+      syncError: null,
+      photos: photoEntities,
+    };
+
+    try {
+      const formDurationMs = Math.max(0, now - d.startedAtMillis);
+      await localStore.saveFieldRecord(record);
+      const all = await localStore.getAllFieldRecords();
+      setSavedRecords(all);
+      setDraft(createEmptyDraft(task));
+
+      void telemetryManager.logAnalytics({
+        eventName: 'record_saved',
+        screenName: 'CAPTURE',
+        durationMs: formDurationMs,
+        extras: {
+          photoCount: record.photos.length,
+          dropdownDepth: d.selectedChain.length,
+          amount: record.amount,
+          locationSource: record.locationSource,
+          accuracyMeters: record.accuracyMeters ?? -1,
+        },
+      });
+
+      const elig = evaluateNetworkQuality(networkRef.current, configRef.current);
+      if (elig.isEligible) {
+        await syncPendingRecordsInternal(false);
+      } else {
+        setStatusBanner(
+          `Yerel olarak kaydedildi (${record.photos.length} fotoğraf). Senkronizasyon kuyruğunda: ${elig.reason}`,
+        );
+      }
+    } catch (err: any) {
+      setStatusBanner(`Kayıt kaydedilemedi: ${err?.message ?? 'Yerel veritabanı hatası'}`);
+    }
+  }, [draft, activeTask, userAccess.orgUnitId, syncPendingRecordsInternal]);
+
+  // Unified deduplicated list of local + nearby DB records with ownership flags
+  const unifiedRecords = useMemo<UnifiedMapRecord[]>(() => {
+    const me = currentUsername.toUpperCase();
+    const localMap = new Map<string, FieldRecordEntity>();
+    savedRecords.forEach((r) => localMap.set(r.recordGuid, r));
+
+    const out: UnifiedMapRecord[] = [];
+    const seen = new Set<string>();
+
+    // 1. Local records (always owned by this device's user)
+    for (const loc of savedRecords) {
+      seen.add(loc.recordGuid);
+      const remoteMatch = remoteRecords.find((r) => r.recordGuid === loc.recordGuid);
+      const owner = remoteMatch?.username || currentUsername;
+      const isMine = owner.toUpperCase() === me;
+      const origin: UnifiedMapRecord['origin'] =
+        loc.syncStatus === 'SYNCED'
+          ? isMine
+            ? 'DB_OWN'
+            : 'DB_OTHER'
+          : loc.syncStatus === 'FAILED'
+            ? 'LOCAL_FAILED'
+            : 'LOCAL_PENDING';
+
+      out.push({
+        recordGuid: loc.recordGuid,
+        origin,
+        createdBy: owner,
+        canDelete: isMine,
+        taskId: loc.taskId,
+        taskTypeCode: loc.taskTypeCode,
+        taskName: loc.taskName,
+        dynamicValuesJson: loc.dynamicValuesJson,
+        dropdownPathLabel: loc.dropdownPathLabel,
+        notes: loc.notes,
+        amount: loc.amount,
+        estimatedCost: loc.estimatedCost,
+        currencyCode: loc.currencyCode,
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        accuracyMeters: loc.accuracyMeters,
+        locationSource: loc.locationSource,
+        origLatitude: loc.origLatitude,
+        origLongitude: loc.origLongitude,
+        origAccuracyMeters: loc.origAccuracyMeters,
+        recoveryLatitude: loc.recoveryLatitude,
+        recoveryLongitude: loc.recoveryLongitude,
+        recoveryAccuracyMeters: loc.recoveryAccuracyMeters,
+        capturedAtMillis: loc.capturedAtMillis,
+        syncStatus: loc.syncStatus,
+        syncError: loc.syncError,
+        photoCount: Math.max(loc.photos.length, remoteMatch?.photoCount ?? 0),
+        photos: loc.photos,
+        distanceMeters: remoteMatch?.distanceMeters ?? null,
+        localRecord: loc,
+      });
+    }
+
+    // 2. Remote DB records not already in local SQLite
+    for (const rem of remoteRecords) {
+      if (seen.has(rem.recordGuid)) continue;
+      seen.add(rem.recordGuid);
+      const isMine = rem.username.toUpperCase() === me;
+      out.push({
+        recordGuid: rem.recordGuid,
+        origin: isMine ? 'DB_OWN' : 'DB_OTHER',
+        createdBy: rem.username,
+        canDelete: isMine,
+        taskId: rem.taskId,
+        taskTypeCode: rem.taskTypeCode,
+        taskName: rem.taskName,
+        dynamicValuesJson: rem.dynamicValuesJson,
+        dropdownPathLabel: rem.dropdownPathLabel,
+        notes: rem.notes,
+        amount: rem.amount,
+        estimatedCost: rem.estimatedCost,
+        currencyCode: rem.currencyCode,
+        latitude: rem.latitude,
+        longitude: rem.longitude,
+        accuracyMeters: rem.accuracyMeters,
+        locationSource: rem.locationSource,
+        origLatitude: null,
+        origLongitude: null,
+        origAccuracyMeters: null,
+        recoveryLatitude: rem.recoveryLatitude,
+        recoveryLongitude: rem.recoveryLongitude,
+        recoveryAccuracyMeters: rem.recoveryAccuracyMeters,
+        capturedAtMillis: rem.capturedAtMillis,
+        syncStatus: 'SYNCED',
+        syncError: null,
+        photoCount: rem.photoCount,
+        photos: [],
+        distanceMeters: rem.distanceMeters,
+      });
+    }
+
+    return out.sort((a, b) => b.capturedAtMillis - a.capturedAtMillis);
+  }, [savedRecords, remoteRecords, currentUsername]);
+
+  const deleteSavedRecord = useCallback(async (record: FieldRecordEntity) => {
+    setIsBusy(true);
+    try {
+      if (record.syncStatus === 'SYNCED') {
+        const cfg = configRef.current;
+        const res = await apiClient.deleteRecord(
+          cfg.apiBaseUrl,
+          sessionRef.current.accessToken,
+          record.recordGuid,
+          cfg.httpReadTimeoutMs,
+        );
+        if (res.forbidden) {
+          setStatusBanner(res.error || 'Bu kaydı yalnızca oluşturan kullanıcı silebilir.');
+          return;
+        }
+      }
+      for (const p of record.photos) {
+        await deleteLocalPhoto(p.localUri);
+      }
+      await localStore.deleteFieldRecord(record.recordGuid);
+      const all = await localStore.getAllFieldRecords();
+      setSavedRecords(all);
+      setRemoteRecords((prev) => prev.filter((r) => r.recordGuid !== record.recordGuid));
+      setStatusBanner(
+        record.syncStatus === 'SYNCED'
+          ? 'Kayıt cihazdan ve Oracle sunucusundan silindi.'
+          : 'Kayıt cihazdan silindi.',
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const deleteUnifiedRecord = useCallback(
+    async (record: UnifiedMapRecord) => {
+      if (!record.canDelete) {
+        setStatusBanner('Bu kaydı yalnızca oluşturan kullanıcı silebilir.');
+        return;
+      }
+      if (record.localRecord) {
+        await deleteSavedRecord(record.localRecord);
+        return;
+      }
+      // Remote-only record owned by current user
+      setIsBusy(true);
+      try {
+        const cfg = configRef.current;
+        const res = await apiClient.deleteRecord(
+          cfg.apiBaseUrl,
+          sessionRef.current.accessToken,
+          record.recordGuid,
+          cfg.httpReadTimeoutMs,
+        );
+        if (res.forbidden) {
+          setStatusBanner(res.error || 'Bu kaydı yalnızca oluşturan kullanıcı silebilir.');
+          return;
+        }
+        if (res.ok) {
+          setRemoteRecords((prev) => prev.filter((r) => r.recordGuid !== record.recordGuid));
+          setStatusBanner('Kayıt Oracle sunucusundan silindi.');
+        } else {
+          setStatusBanner('Sunucudan silme işlemi başarısız oldu.');
+        }
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [deleteSavedRecord],
+  );
+
+  const refreshFromOracleApi = useCallback(async () => {
+    setIsBusy(true);
+    try {
+      const cfg = configRef.current;
+      const payload = await apiClient.fetchBootstrap(
+        cfg.apiBaseUrl,
+        sessionRef.current.accessToken,
+        sessionRef.current.username,
+        cfg.httpReadTimeoutMs,
+      );
+      const merged: AppConfig = {
+        ...payload.config,
+        themeMode: cfg.themeMode,
+        colorScheme: cfg.colorScheme,
+      };
+      await localStore.replaceDropdownItems(payload.dropdownItems);
+      await localStore.saveAppConfig(merged);
+      if (payload.tasks.length > 0) {
+        await localStore.saveTaskDefinitions(payload.tasks);
+        setTasks(payload.tasks);
+      }
+      if (payload.taskTypes.length > 0) {
+        await localStore.saveTaskTypes(payload.taskTypes);
+        setTaskTypes(payload.taskTypes);
+      }
+      if (payload.userAccess) {
+        await localStore.saveUserAccess(payload.userAccess);
+        setUserAccess(payload.userAccess);
+      }
+      const items = await localStore.getAllDropdownItems();
+      setDropdownItems(items);
+      setAppConfig(merged);
+      setStatusBanner(
+        `Oracle API'den ${payload.dropdownItems.length} liste öğesi, ${payload.tasks.length} görev ve ayarlar yüklendi.`,
+      );
+    } catch (err: any) {
+      setStatusBanner(
+        `Bağlantı hatası: ${err?.message ?? 'Sunucuya ulaşılamadı'} (yerel önbellek kullanılıyor)`,
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const syncPendingRecords = useCallback(
+    async (force: boolean = false) => {
+      setIsBusy(true);
+      try {
+        await syncPendingRecordsInternal(force);
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [syncPendingRecordsInternal],
+  );
+
+  const runPhotoRetentionCleanupNow = useCallback(async () => {
+    const days = configRef.current.photoRetentionDays;
+    const cutoff = Date.now() - days * 24 * 3600_000;
+    const expired = await localStore.getExpiredSyncedPhotos(cutoff);
+    let deleted = 0;
+    for (const p of expired) {
+      if (await deleteLocalPhoto(p.localUri)) {
+        deleted++;
+      }
+      await localStore.markPhotoLocalFileDeleted(p.photoGuid);
+    }
+    setStatusBanner(
+      `Temizlik tamamlandı: ${deleted} eski yerel fotoğraf silindi (saklama süresi: ${days} gün).`,
+    );
+  }, []);
+
+  const updateConfig = useCallback((transform: (prev: AppConfig) => AppConfig) => {
+    setAppConfig((prev) => {
+      const updated = transform(prev);
+      configRef.current = updated;
+      void localStore.saveAppConfig(updated);
+      return updated;
+    });
+  }, []);
+
+  const startLdapLogin = useCallback(async (username: string, password: string) => {
+    setIsBusy(true);
+    try {
+      const cfg = configRef.current;
+      const otp = await apiClient.startLdapLogin(
+        cfg.apiBaseUrl,
+        username,
+        password,
+        cfg.httpReadTimeoutMs,
+      );
+      setPendingOtp(otp);
+      const hint = otp.debugOtpCode ? ` [Test Kodu: ${otp.debugOtpCode}]` : '';
+      setStatusBanner(`SMS doğrulama kodu ${otp.maskedPhone} numarasına gönderildi.${hint}`);
+    } catch (err: any) {
+      setStatusBanner(`LDAP girişi başarısız: ${err?.message ?? 'Bilinmeyen hata'}`);
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const verifySmsOtp = useCallback(
+    async (username: string, code: string) => {
+      if (!pendingOtp) return;
+      setIsBusy(true);
+      try {
+        const cfg = configRef.current;
+        const verified = await apiClient.verifySmsOtp(
+          cfg.apiBaseUrl,
+          pendingOtp.otpId,
+          username,
+          code,
+          cfg.httpReadTimeoutMs,
+        );
+        const session: AuthSessionState = {
+          isAuthenticated: true,
+          username: verified.username,
+          accessToken: verified.accessToken,
+          sessionGuid: verified.sessionGuid,
+          expiresAtMillis: verified.expiresAtMillis,
+        };
+        await localStore.saveAuthSession(session);
+        setAuthSession(session);
+        setPendingOtp(null);
+        setStatusBanner(
+          `${verified.username} olarak giriş yapıldı (${cfg.authSessionValidityHours} saat geçerli).`,
+        );
+      } catch (err: any) {
+        setStatusBanner(`SMS doğrulama başarısız: ${err?.message ?? 'Bilinmeyen hata'}`);
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [pendingOtp],
+  );
+
+  const logout = useCallback(async () => {
+    await localStore.clearAuthSession();
+    setAuthSession({
+      isAuthenticated: false,
+      username: null,
+      accessToken: null,
+      sessionGuid: null,
+      expiresAtMillis: null,
+    });
+    setPendingOtp(null);
+    setStatusBanner('Oturum kapatıldı.');
+  }, []);
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      locationState,
+      networkState,
+      dropdownItems,
+      taskTypes,
+      tasks,
+      activeTask,
+      userAccess,
+      appConfig,
+      draft,
+      savedRecords,
+      remoteRecords,
+      unifiedRecords,
+      currentUsername,
+      isLoadingNearby,
+      capturedPhotos,
+      authSession,
+      pendingOtp,
+      isBusy,
+      statusBanner,
+      lastGoodBreadcrumb,
+      hasLocationPermission,
+      clearStatusBanner,
+      showStatusMessage,
+      requestLocationPermissionAndStart,
+      toggleLocationTracking,
+      selectTask,
+      updateDynamicField,
+      addCapturedPhoto,
+      removeDraftPhoto,
+      childrenForParent,
+      selectDropdownAtLevel,
+      clearDropdownFromLevel,
+      updateNotes,
+      updateAmountText,
+      incrementAmount,
+      decrementAmount,
+      updateEstimatedCost,
+      setManualLocation,
+      clearManualLocation,
+      clearDraft,
+      saveCurrentFieldRecord,
+      deleteSavedRecord,
+      deleteUnifiedRecord,
+      refreshNearbyRecords,
+      refreshFromOracleApi,
+      syncPendingRecords,
+      runPhotoRetentionCleanupNow,
+      updateConfig,
+      startLdapLogin,
+      verifySmsOtp,
+      logout,
+    }),
+    [
+      locationState,
+      networkState,
+      dropdownItems,
+      taskTypes,
+      tasks,
+      activeTask,
+      userAccess,
+      appConfig,
+      draft,
+      savedRecords,
+      remoteRecords,
+      unifiedRecords,
+      currentUsername,
+      isLoadingNearby,
+      capturedPhotos,
+      authSession,
+      pendingOtp,
+      isBusy,
+      statusBanner,
+      lastGoodBreadcrumb,
+      hasLocationPermission,
+      clearStatusBanner,
+      showStatusMessage,
+      requestLocationPermissionAndStart,
+      toggleLocationTracking,
+      selectTask,
+      updateDynamicField,
+      addCapturedPhoto,
+      removeDraftPhoto,
+      childrenForParent,
+      selectDropdownAtLevel,
+      clearDropdownFromLevel,
+      updateNotes,
+      updateAmountText,
+      incrementAmount,
+      decrementAmount,
+      updateEstimatedCost,
+      setManualLocation,
+      clearManualLocation,
+      clearDraft,
+      saveCurrentFieldRecord,
+      deleteSavedRecord,
+      deleteUnifiedRecord,
+      refreshNearbyRecords,
+      refreshFromOracleApi,
+      syncPendingRecords,
+      runPhotoRetentionCleanupNow,
+      updateConfig,
+      startLdapLogin,
+      verifySmsOtp,
+      logout,
+    ],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+};
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

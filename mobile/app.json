@@ -1,0 +1,70 @@
+{
+  "expo": {
+    "name": "SİZ",
+    "slug": "siz-saha-iz",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/siz-icon.jpeg",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/siz-splash.jpeg",
+      "resizeMode": "cover",
+      "backgroundColor": "#0B1220"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.androsensor.siz",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Saha kayıtları için geo-etiketli fotoğraf çekmek amacıyla kamera izni gereklidir.",
+        "NSLocationWhenInUseUsageDescription": "Fotoğraflara ve saha kayıtlarına hassas GPS konumu eklemek için konum izni gereklidir.",
+        "NSPhotoLibraryAddUsageDescription": "Çekilen saha fotoğraflarını cihaz galerisine (SIZ albümü) kaydetmek için izin gereklidir.",
+        "NSPhotoLibraryUsageDescription": "Kaydedilen saha fotoğraflarını görüntülemek için fotoğraf arşivi izni gereklidir.",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      }
+    },
+    "android": {
+      "package": "com.androsensor.siz",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B1220",
+        "foregroundImage": "./assets/siz-icon.jpeg"
+      },
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_WIFI_STATE",
+        "READ_MEDIA_IMAGES",
+        "WRITE_EXTERNAL_STORAGE"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Saha kayıtları için geo-etiketli fotoğraf çekmek amacıyla kamera izni gereklidir."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Fotoğraflara ve saha kayıtlarına hassas GPS konumu eklemek için konum izni gereklidir."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Kaydedilen saha fotoğraflarını görüntülemek için izin gereklidir.",
+          "savePhotosPermission": "Çekilen saha fotoğraflarını cihaz galerisine kaydetmek için izin gereklidir."
+        }
+      ]
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

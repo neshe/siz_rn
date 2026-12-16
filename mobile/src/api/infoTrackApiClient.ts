@@ -1,0 +1,594 @@
+import * as Application from 'expo-application';
+import * as Device from 'expo-device';
+import { Platform } from 'react-native';
+import {
+  AppConfig,
+  BatchSyncResult,
+  DEFAULT_APP_CONFIG,
+  DropdownItem,
+  FieldRecordEntity,
+  LdapLoginResult,
+  PhotoQualityLevelName,
+  RemoteFieldRecord,
+  TaskDefinition,
+  TaskType,
+  TelemetryLogEntity,
+  UserAccessProfile,
+  VerifySmsResult,
+} from '../types/field';
+
+export interface BootstrapPayload {
+  config: AppConfig;
+  dropdownItems: DropdownItem[];
+  taskTypes: TaskType[];
+  tasks: TaskDefinition[];
+  userAccess: UserAccessProfile | null;
+}
+
+export function getDeviceIdLabel(): string {
+  const brand = Device.manufacturer || Device.brand || Platform.OS;
+  const model = Device.modelName || Device.designName || 'Device';
+  return `${brand}-${model}`;
+}
+
+export function getAppVersionLabel(): string {
+  const ver = Application.nativeApplicationVersion || '1.0.0';
+  const build = Application.nativeBuildVersion || '1';
+  return `v${ver} (${build})`;
+}
+
+export function getOsVersionLabel(): string {
+  const osName = Platform.OS === 'ios' ? 'iOS' : 'Android';
+  const ver = Device.osVersion || String(Platform.Version);
+  return `${osName} ${ver}`;
+}
+
+function getClientHeaders(bearerToken?: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-App-Version': getAppVersionLabel(),
+    'X-Device-Id': getDeviceIdLabel(),
+    'X-Os-Version': getOsVersionLabel(),
+  };
+  if (bearerToken && bearerToken.trim().length > 0) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  return headers;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const clamped = Math.min(120000, Math.max(1000, timeoutMs));
+  const timer = setTimeout(() => controller.abort(), clamped);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function trimBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '');
+}
+
+function toIsoUtc(millis: number): string {
+  return new Date(millis).toISOString();
+}
+
+export class InfoTrackApiClient {
+  async fetchBootstrap(
+    baseUrl: string,
+    bearerToken: string | null,
+    username?: string | null,
+    timeoutMs: number = 15000,
+  ): Promise<BootstrapPayload> {
+    const query =
+      username && username.trim().length > 0
+        ? `?username=${encodeURIComponent(username.trim())}`
+        : '';
+    const url = `${trimBaseUrl(baseUrl)}/api/v1/bootstrap${query}`;
+    const res = await fetchWithTimeout(
+      url,
+      { method: 'GET', headers: getClientHeaders(bearerToken) },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const json = JSON.parse(text);
+    const cfg = json.config ?? {};
+
+    const config: AppConfig = {
+      ...DEFAULT_APP_CONFIG,
+      apiBaseUrl: trimBaseUrl(baseUrl),
+      authEnabled: Boolean(cfg.authEnabled ?? false),
+      authSessionValidityHours: Number(cfg.authSessionValidityHours ?? 16),
+      authSmsOtpExpiryMinutes: Number(cfg.authSmsOtpExpiryMinutes ?? 5),
+      authMaxOtpAttempts: Number(cfg.authMaxOtpAttempts ?? 5),
+      photoRetentionDays: Number(cfg.photoRetentionDays ?? 30),
+      photoQualityLevel: (cfg.photoQualityLevel ?? 'BALANCED') as PhotoQualityLevelName,
+      cameraAfTimeoutMs: Number(cfg.cameraAfTimeoutMs ?? 900),
+      gpsRequiredAccuracyMeters: Number(cfg.gpsRequiredAccuracyMeters ?? 15.0),
+      gpsBlockOnPoorAccuracy: Boolean(cfg.gpsBlockOnPoorAccuracy ?? false),
+      gpsBreadcrumbIntervalSeconds: Number(cfg.gpsBreadcrumbIntervalSeconds ?? 10),
+      gpsLiveFreshnessSeconds: Number(cfg.gpsLiveFreshnessSeconds ?? 30),
+      gpsBreadcrumbRetentionMinutes: Number(cfg.gpsBreadcrumbRetentionMinutes ?? 60),
+      gpsCacheFallbackEnabled: Boolean(cfg.gpsCacheFallbackEnabled ?? true),
+      gpsCacheMaxAgeMinutes: Number(cfg.gpsCacheMaxAgeMinutes ?? 15),
+      gpsRecoveryEnabled: Boolean(cfg.gpsRecoveryEnabled ?? true),
+      gpsRecoveryWindowMinutes: Number(cfg.gpsRecoveryWindowMinutes ?? 10),
+      syncMinNetworkType: String(cfg.syncMinNetworkType ?? 'CELLULAR_4G'),
+      syncRequireValidatedInternet: Boolean(cfg.syncRequireValidatedInternet ?? true),
+      syncMinSignalLevel: Number(cfg.syncMinSignalLevel ?? 2),
+      syncMinDownstreamKbps: Number(cfg.syncMinDownstreamKbps ?? 500),
+      syncMinUpstreamKbps: Number(cfg.syncMinUpstreamKbps ?? 250),
+      syncIntervalMinutes: Number(cfg.syncIntervalMinutes ?? 15),
+      syncMinPeriodicIntervalMinutes: Number(cfg.syncMinPeriodicIntervalMinutes ?? 15),
+      httpConnectTimeoutMs: Number(cfg.httpConnectTimeoutMs ?? 8000),
+      httpReadTimeoutMs: Number(cfg.httpReadTimeoutMs ?? 15000),
+      mapTileUrlTemplate: String(
+        cfg.mapTileUrlTemplate ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      ),
+      mapDefaultCenterLat: Number(cfg.mapDefaultCenterLat ?? 39.9208),
+      mapDefaultCenterLon: Number(cfg.mapDefaultCenterLon ?? 32.8541),
+      mapNearbyRadiusMeters: Number(cfg.mapNearbyRadiusMeters ?? 5000),
+      mapNearbyMaxRecords: Number(cfg.mapNearbyMaxRecords ?? 200),
+      fileUploadEnabled: Boolean(cfg.fileUploadEnabled ?? false),
+      fileUploadApiUrl: String(
+        cfg.fileUploadApiUrl ?? 'https://files.example.local/api/v1/fileupload',
+      ),
+      showDebugTabs: Boolean(cfg.showDebugTabs ?? false),
+      telemetryEnabled: Boolean(cfg.telemetryEnabled ?? true),
+      telemetryMinLogLevel: String(cfg.telemetryMinLogLevel ?? 'INFO'),
+      telemetryAnalyticsEnabled: Boolean(cfg.telemetryAnalyticsEnabled ?? true),
+      telemetryBatchSize: Number(cfg.telemetryBatchSize ?? 100),
+      telemetryLocalMaxRows: Number(cfg.telemetryLocalMaxRows ?? 2000),
+      apiLogEnabled: Boolean(cfg.apiLogEnabled ?? true),
+      lastBootstrapSyncMillis: Date.now(),
+    };
+
+    const itemsArr: any[] = Array.isArray(json.dropdownItems) ? json.dropdownItems : [];
+    const dropdownItems: DropdownItem[] = itemsArr.map((o) => ({
+      id: Number(o.id),
+      parentId: o.parentId == null ? null : Number(o.parentId),
+      levelNo: Number(o.levelNo),
+      code: String(o.code),
+      name: String(o.name),
+      description: o.description || null,
+      sortOrder: Number(o.sortOrder ?? 0),
+      isActive: Boolean(o.isActive ?? true),
+      defaultUnitCost: o.defaultUnitCost == null ? null : Number(o.defaultUnitCost),
+      currencyCode: String(o.currencyCode ?? 'USD'),
+      spareStr1: o.spareStr1 || null,
+      spareStr2: o.spareStr2 || null,
+      spareStr3: o.spareStr3 || null,
+      spareNum1: o.spareNum1 == null ? null : Number(o.spareNum1),
+      spareNum2: o.spareNum2 == null ? null : Number(o.spareNum2),
+      spareNum3: o.spareNum3 == null ? null : Number(o.spareNum3),
+      spareFlag1: o.spareFlag1 == null ? null : Boolean(o.spareFlag1),
+      spareFlag2: o.spareFlag2 == null ? null : Boolean(o.spareFlag2),
+      extraJson: o.extraJson || null,
+    }));
+
+    const taskTypes: TaskType[] = Array.isArray(json.taskTypes)
+      ? json.taskTypes.map((t: any) => ({
+          id: Number(t.id),
+          code: String(t.code),
+          name: String(t.name),
+          colorHex: String(t.colorHex || '#0284C7'),
+          sortOrder: Number(t.sortOrder ?? 0),
+        }))
+      : [];
+
+    const tasks: TaskDefinition[] = Array.isArray(json.tasks)
+      ? json.tasks.map((t: any) => ({
+          id: Number(t.id),
+          taskTypeId: Number(t.taskTypeId),
+          taskTypeCode: String(t.taskTypeCode || ''),
+          taskTypeName: String(t.taskTypeName || ''),
+          taskTypeColorHex: String(t.taskTypeColorHex || '#0284C7'),
+          code: String(t.code),
+          name: String(t.name),
+          description: t.description ?? null,
+          minPhotoCount: Number(t.minPhotoCount ?? 1),
+          showAmountCost: Boolean(t.showAmountCost ?? true),
+          sortOrder: Number(t.sortOrder ?? 0),
+          canCreate: Boolean(t.canCreate ?? true),
+          canView: Boolean(t.canView ?? true),
+          fields: Array.isArray(t.fields)
+            ? t.fields.map((f: any) => ({
+                id: Number(f.id),
+                taskId: Number(f.taskId),
+                code: String(f.code),
+                label: String(f.label),
+                fieldType: f.fieldType || 'TEXT',
+                sortOrder: Number(f.sortOrder ?? 0),
+                isRequired: Boolean(f.isRequired ?? false),
+                placeholder: f.placeholder ?? null,
+                defaultValue: f.defaultValue ?? null,
+                unitLabel: f.unitLabel ?? null,
+                dropdownRootId: f.dropdownRootId == null ? null : Number(f.dropdownRootId),
+                optionsJson: f.optionsJson ?? null,
+                parentFieldId: f.parentFieldId == null ? null : Number(f.parentFieldId),
+                visibleWhenValue: f.visibleWhenValue ?? null,
+                minValue: f.minValue == null ? null : Number(f.minValue),
+                maxValue: f.maxValue == null ? null : Number(f.maxValue),
+              }))
+            : [],
+        }))
+      : [];
+
+    const userAccess: UserAccessProfile | null = json.userAccess
+      ? {
+          username: String(json.userAccess.username || 'TEST_USER'),
+          roleCode: String(json.userAccess.roleCode || 'NORMAL_USER'),
+          roleName: String(json.userAccess.roleName || 'Saha Kullanıcısı'),
+          orgUnitId: Number(json.userAccess.orgUnitId ?? 1),
+          orgUnitScopeType: String(json.userAccess.orgUnitScopeType || 'GENEL'),
+          orgUnitName: String(json.userAccess.orgUnitName || 'Genel Merkez'),
+          canViewAllInScope: Boolean(json.userAccess.canViewAllInScope ?? true),
+          canDeleteAnyInScope: Boolean(json.userAccess.canDeleteAnyInScope ?? false),
+          allowedOrgUnitIds: Array.isArray(json.userAccess.allowedOrgUnitIds)
+            ? json.userAccess.allowedOrgUnitIds.map(Number)
+            : [],
+          allowedViewTaskIds: Array.isArray(json.userAccess.allowedViewTaskIds)
+            ? json.userAccess.allowedViewTaskIds.map(Number)
+            : [],
+        }
+      : null;
+
+    return { config, dropdownItems, taskTypes, tasks, userAccess };
+  }
+
+  async uploadRecordsBatch(
+    baseUrl: string,
+    bearerToken: string | null,
+    records: FieldRecordEntity[],
+    timeoutMs: number = 15000,
+  ): Promise<BatchSyncResult> {
+    const deviceId = getDeviceIdLabel();
+    const payload = {
+      records: records.map((rec) => ({
+        recordGuid: rec.recordGuid,
+        deviceId,
+        taskId: rec.taskId,
+        taskTypeCode: rec.taskTypeCode,
+        taskName: rec.taskName,
+        orgUnitId: rec.orgUnitId,
+        dynamicValuesJson: rec.dynamicValuesJson,
+        dynamicValues: (() => {
+          if (!rec.dynamicValuesJson) return [];
+          try {
+            const parsed = JSON.parse(rec.dynamicValuesJson);
+            if (!Array.isArray(parsed)) return [];
+            return parsed.map((v: any) => ({
+              ...v,
+              valueDate:
+                typeof v.valueDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v.valueDate)
+                  ? v.valueDate
+                  : null,
+            }));
+          } catch {
+            return [];
+          }
+        })(),
+        level1ItemId: rec.level1ItemId,
+        level2ItemId: rec.level2ItemId,
+        level3ItemId: rec.level3ItemId,
+        selectedItemId: rec.selectedItemId,
+        dropdownPathJson: rec.dropdownPathJson,
+        notes: rec.notes,
+        amount: rec.amount,
+        estimatedCost: rec.estimatedCost,
+        currencyCode: rec.currencyCode,
+        latitude: rec.latitude,
+        longitude: rec.longitude,
+        altitudeMeters: rec.altitudeMeters,
+        accuracyMeters: rec.accuracyMeters,
+        locationProvider: rec.locationProvider,
+        locationSource: rec.locationSource,
+        locationFixAgeSeconds: rec.locationFixAgeSeconds,
+        origLatitude: rec.origLatitude,
+        origLongitude: rec.origLongitude,
+        origAccuracyMeters: rec.origAccuracyMeters,
+        origLocationProvider: rec.origLocationProvider,
+        origLocationSource: rec.origLocationSource,
+        usedSatellites: rec.usedSatellites,
+        totalSatellites: rec.totalSatellites,
+        recoveryLatitude: rec.recoveryLatitude,
+        recoveryLongitude: rec.recoveryLongitude,
+        recoveryAccuracyMeters: rec.recoveryAccuracyMeters,
+        recoveryCapturedAt: rec.recoveryCapturedAtMillis
+          ? toIsoUtc(rec.recoveryCapturedAtMillis)
+          : null,
+        networkTransport: rec.networkTransport,
+        networkQualityLabel: rec.networkQualityLabel,
+        cellularType: rec.cellularType,
+        signalDbm: rec.signalDbm,
+        signalLevel: rec.signalLevel,
+        downstreamKbps: rec.downstreamKbps,
+        upstreamKbps: rec.upstreamKbps,
+        capturedAt: toIsoUtc(rec.capturedAtMillis),
+        photos: rec.photos.map((p) => ({
+          photoGuid: p.photoGuid,
+          sequenceNo: p.sequenceNo,
+          fileName: p.fileName,
+          localDevicePath: p.localUri,
+          fileSizeBytes: p.fileSizeBytes,
+          mimeType: 'image/jpeg',
+          latitude: p.latitude,
+          longitude: p.longitude,
+          altitudeMeters: p.altitudeMeters,
+          accuracyMeters: p.accuracyMeters,
+          locationProvider: p.locationProvider,
+          locationSource: p.locationSource,
+          locationFixAgeSeconds: p.locationFixAgeSeconds,
+          isPrimaryLocation: p.isPrimaryLocation,
+          uploadStatus: 'LOCAL_ONLY',
+          capturedAt: toIsoUtc(p.capturedAtMillis),
+        })),
+      })),
+    };
+
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/records/batch`,
+      {
+        method: 'POST',
+        headers: {
+          ...getClientHeaders(bearerToken),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const resp = JSON.parse(text);
+    const syncedGuids: string[] = Array.isArray(resp.syncedRecordGuids)
+      ? resp.syncedRecordGuids
+      : [];
+    const errors: string[] = Array.isArray(resp.errors) ? resp.errors : [];
+    return {
+      acceptedCount: Number(resp.acceptedCount ?? syncedGuids.length),
+      syncedGuids,
+      errors,
+    };
+  }
+
+  async uploadTelemetryBatch(
+    baseUrl: string,
+    bearerToken: string | null,
+    logs: TelemetryLogEntity[],
+    timeoutMs: number = 15000,
+  ): Promise<string[]> {
+    const source = Platform.OS === 'ios' ? 'IOS' : 'ANDROID';
+    const bodyJson = JSON.stringify({
+      logs: logs.map((log) => ({
+        logGuid: log.logGuid,
+        source,
+        layer: log.layer,
+        logLevel: log.logLevel,
+        category: log.category,
+        eventName: log.eventName,
+        message: log.message,
+        stackTrace: log.stackTrace,
+        payloadJson: log.payloadJson,
+        username: log.username,
+        deviceId: log.deviceId,
+        appVersion: log.appVersion,
+        osVersion: log.osVersion,
+        screenName: log.screenName,
+        httpMethod: log.httpMethod,
+        httpPath: log.httpPath,
+        httpStatusCode: log.httpStatusCode,
+        durationMs: log.durationMs,
+        occurredAt: toIsoUtc(log.occurredAtMillis),
+      })),
+    });
+
+    const url = `${trimBaseUrl(baseUrl)}/api/v1/telemetry/batch`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          ...getClientHeaders(bearerToken),
+          'Content-Type': 'application/json',
+        },
+        body: bodyJson,
+      },
+      timeoutMs,
+    );
+
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const resp = JSON.parse(text);
+    return Array.isArray(resp.acceptedGuids) ? resp.acceptedGuids : [];
+  }
+
+  async fetchNearbyRecords(
+    baseUrl: string,
+    bearerToken: string | null,
+    latitude: number | null,
+    longitude: number | null,
+    radiusMeters: number,
+    limit: number = 200,
+    timeoutMs: number = 15000,
+  ): Promise<{ radiusMeters: number; records: RemoteFieldRecord[] }> {
+    const params: string[] = [
+      `radiusMeters=${encodeURIComponent(String(radiusMeters))}`,
+      `limit=${encodeURIComponent(String(limit))}`,
+    ];
+    if (latitude != null && longitude != null) {
+      params.push(`lat=${encodeURIComponent(String(latitude))}`);
+      params.push(`lon=${encodeURIComponent(String(longitude))}`);
+    }
+    const url = `${trimBaseUrl(baseUrl)}/api/v1/records/nearby?${params.join('&')}`;
+    const res = await fetchWithTimeout(
+      url,
+      { method: 'GET', headers: getClientHeaders(bearerToken) },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const json = JSON.parse(text);
+    const arr: any[] = Array.isArray(json.records) ? json.records : [];
+    const records: RemoteFieldRecord[] = arr.map((r) => ({
+      recordGuid: String(r.recordGuid),
+      username: String(r.username || 'Bilinmiyor'),
+      taskId: r.taskId == null ? null : Number(r.taskId),
+      taskTypeCode: r.taskTypeCode ?? null,
+      taskName: r.taskName ?? null,
+      orgUnitId: r.orgUnitId == null ? null : Number(r.orgUnitId),
+      level1ItemId: r.level1ItemId == null ? null : Number(r.level1ItemId),
+      level2ItemId: r.level2ItemId == null ? null : Number(r.level2ItemId),
+      level3ItemId: r.level3ItemId == null ? null : Number(r.level3ItemId),
+      selectedItemId: r.selectedItemId == null ? null : Number(r.selectedItemId),
+      dropdownPathLabel: String(r.dropdownPathLabel || r.taskName || 'Kayıt'),
+      dropdownPathJson: r.dropdownPathJson ?? null,
+      dynamicValuesJson: r.dynamicValuesJson ?? null,
+      notes: String(r.notes ?? ''),
+      amount: Number(r.amount ?? 1),
+      estimatedCost: r.estimatedCost == null ? null : Number(r.estimatedCost),
+      currencyCode: String(r.currencyCode || 'USD'),
+      latitude: r.latitude == null ? null : Number(r.latitude),
+      longitude: r.longitude == null ? null : Number(r.longitude),
+      accuracyMeters: r.accuracyMeters == null ? null : Number(r.accuracyMeters),
+      locationSource: String(r.locationSource || 'LIVE_GPS'),
+      recoveryLatitude: r.recoveryLatitude == null ? null : Number(r.recoveryLatitude),
+      recoveryLongitude: r.recoveryLongitude == null ? null : Number(r.recoveryLongitude),
+      recoveryAccuracyMeters:
+        r.recoveryAccuracyMeters == null ? null : Number(r.recoveryAccuracyMeters),
+      capturedAtMillis: r.capturedAt ? Date.parse(r.capturedAt) || Date.now() : Date.now(),
+      syncedAtMillis: r.syncedAtUtc ? Date.parse(r.syncedAtUtc) || null : null,
+      status: String(r.status || 'SUBMITTED'),
+      photoCount: Number(r.photoCount ?? 0),
+      distanceMeters: r.distanceMeters == null ? null : Number(r.distanceMeters),
+    }));
+    return {
+      radiusMeters: Number(json.radiusMeters ?? radiusMeters),
+      records,
+    };
+  }
+
+  async deleteRecord(
+    baseUrl: string,
+    bearerToken: string | null,
+    recordGuid: string,
+    timeoutMs: number = 15000,
+  ): Promise<{ ok: boolean; forbidden?: boolean; error?: string }> {
+    try {
+      const res = await fetchWithTimeout(
+        `${trimBaseUrl(baseUrl)}/api/v1/records/${encodeURIComponent(recordGuid)}`,
+        {
+          method: 'DELETE',
+          headers: getClientHeaders(bearerToken),
+        },
+        timeoutMs,
+      );
+      if (res.status === 403) {
+        const text = await res.text().catch(() => '');
+        let msg = 'Bu kaydı yalnızca oluşturan kullanıcı silebilir.';
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed?.error) msg = parsed.error;
+        } catch {}
+        return { ok: false, forbidden: true, error: msg };
+      }
+      return { ok: res.ok };
+    } catch (err: any) {
+      return { ok: false, error: err?.message };
+    }
+  }
+
+  async startLdapLogin(
+    baseUrl: string,
+    username: string,
+    password: string,
+    timeoutMs: number = 15000,
+  ): Promise<LdapLoginResult> {
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/auth/login`,
+      {
+        method: 'POST',
+        headers: {
+          ...getClientHeaders(null),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          username,
+          password,
+          deviceId: getDeviceIdLabel(),
+        }),
+      },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const resp = JSON.parse(text);
+    return {
+      otpId: String(resp.otpId),
+      maskedPhone: String(resp.maskedPhone ?? '****'),
+      expiresInSeconds: Number(resp.expiresInSeconds ?? 300),
+      debugOtpCode: resp.debugOtpCode || null,
+    };
+  }
+
+  async verifySmsOtp(
+    baseUrl: string,
+    otpId: string,
+    username: string,
+    code: string,
+    timeoutMs: number = 15000,
+  ): Promise<VerifySmsResult> {
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/auth/verify-sms`,
+      {
+        method: 'POST',
+        headers: {
+          ...getClientHeaders(null),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          otpId,
+          username,
+          code,
+          deviceId: getDeviceIdLabel(),
+        }),
+      },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const resp = JSON.parse(text);
+    const parsedExpires = resp.expiresAtUtc ? Date.parse(resp.expiresAtUtc) : NaN;
+    const expiresAtMillis = Number.isFinite(parsedExpires)
+      ? parsedExpires
+      : Date.now() + 16 * 3600_000;
+
+    return {
+      accessToken: String(resp.accessToken),
+      sessionGuid: String(resp.sessionGuid),
+      username: String(resp.username),
+      expiresAtMillis,
+    };
+  }
+}
+
+export const apiClient = new InfoTrackApiClient();
