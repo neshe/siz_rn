@@ -228,7 +228,14 @@ info_track_app/
 1. **10 Saniyelik Önbellekleme (`MainViewModel.observeLocationForBreadcrumbsAndRecovery`)**: GNSS doğruluğu hedef eşiğin altındayken her `10` saniyede bir SQLite `gps_breadcrumbs` tablosuna konum kaydedilir (60 dk'dan eski izler otomatik temizlenir).
 2. **Bodrum / GPS Yokken Çekim**: Canlı GPS yoksa veya 30 saniyeden eskiyse/düşük doğruluktaysa, kamera otomatik olarak son 15 dakika içindeki en güncel iyi önbellek konumunu (`CACHED_LAST_GOOD` + kaç saniye önce alındığı bilgisiyle) fotoğrafa ve kayda ekler.
 3. **Dışarı Çıkınca GPS Geri Gelmesi**: Kullanıcı binadan çıkıp iyi bir GNSS konumu yakalandığında, son `10` dakika içinde `CACHED_LAST_GOOD` veya `NONE` olarak kaydedilmiş kayıtlara otomatik olarak `RECOVERY_LATITUDE / RECOVERY_LONGITUDE / RECOVERY_ACCURACY_METERS / RECOVERY_CAPTURED_AT` eklenir ve kayıt yeniden `PENDING` işaretlenerek Oracle'a güncellenir.
-4. **Arka Plan Senkronizasyonu (`FieldSyncJobService`)**: Android `JobScheduler` (API 24+ uyumlu) periyodik olarak çalışır, önce saklama süresini (`PHOTO_RETENTION_DAYS`) doldurmuş ve senkronize edilmiş fotoğrafları temizler, ardından `NetworkQualityEvaluator` ağ kalitesini onaylarsa bekleyen kayıtları topluca Oracle API'ye aktarır.
+4. **Yaşam Döngüsü Uyumlu GNSS & Ağ Kurtarma (`MainActivity` + `LocationTelemetryManager`)**:
+   - Uygulama arka plana geçtiğinde (`ON_STOP`) GNSS dinleyicileri temiz şekilde durdurulur (gece boyunca Android Doze'un dinleyiciyi askıda/zombi bırakmasını ve pil tüketimini önler).
+   - Uygulama tekrar öne geldiğinde (`ON_RESUME`) `restartTracking()` ile `GPS_PROVIDER`, `NETWORK_PROVIDER` ve Android 12+ `FUSED_PROVIDER` taze olarak yeniden kaydedilir, ağ telemetrisi yenilenir ve bekleyen çevrimdışı kayıtlar uygunsa otomatik aktarılır.
+   - `onProviderEnabled()` konum servisi sonradan açıldığında takibi otomatik yeniden başlatır; kaba ağ konumlarının taze (<10 sn) ve daha hassas GPS konumunu ezmesi engellenir.
+5. **Arka Plan Senkronizasyonu (`FieldSyncJobService` — `JobScheduler`)**:
+   - **Periyodik Görev (`JOB_ID_PERIODIC = 4102`)** ve çevrimdışı kayıt alındığında tetiklenen **Anlık Ağ-Bağımlı Görev (`JOB_ID_IMMEDIATE = 4103`, üstel backoff)** birlikte çalışır.
+   - Her iki görev de `RECEIVE_BOOT_COMPLETED` + `setPersisted(true)` ile cihaz yeniden başlatılsa bile korunur.
+   - Çalıştığında önce saklama süresini (`PHOTO_RETENTION_DAYS`) doldurmuş senkronize fotoğrafları temizler, ardından `NetworkQualityEvaluator` (indirme + yükleme bant genişliği, sinyal çubuğu, ağ türü ve doğrulanmış internet) onay verirse bekleyen kayıtları Oracle API'ye aktarır.
 
 ---
 

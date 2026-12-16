@@ -95,6 +95,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val lastGoodBreadcrumb: StateFlow<GpsBreadcrumb?> = _lastGoodBreadcrumb.asStateFlow()
 
     private var lastBreadcrumbSavedMillis: Long = 0L
+    private var userPausedTracking: Boolean = false
 
     init {
         networkManager.startMonitoring()
@@ -176,16 +177,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun ensureLocationTrackingStarted() {
+        userPausedTracking = false
         if (!locationState.value.isTracking) {
             locationManager.startTracking()
         }
     }
 
-    fun toggleLocationTracking() {
+    fun onAppForegrounded(hasLocationPermission: Boolean) {
+        networkManager.startMonitoring()
+        if (hasLocationPermission && !userPausedTracking) {
+            // Always re-register location & GNSS listeners after background/overnight Doze
+            locationManager.restartTracking()
+        }
+        // Automatically retry any pending offline records when returning to foreground with good network
+        viewModelScope.launch(Dispatchers.IO) {
+            val cfg = _appConfig.value
+            val pending = dataStore.getPendingFieldRecords()
+            if (pending.isNotEmpty()) {
+                val eligibility = NetworkQualityEvaluator.evaluate(networkState.value, cfg)
+                if (eligibility.isEligible) {
+                    syncPendingRecordsInternal(force = false)
+                } else {
+                    FieldSyncJobService.scheduleImmediateSync(
+                        context = getApplication(),
+                        wifiOnly = cfg.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true)
+                    )
+                }
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        // Release GNSS cleanly in background so Android Doze cannot leave listeners in a zombie state
         if (locationState.value.isTracking) {
             locationManager.stopTracking()
+        }
+    }
+
+    fun toggleLocationTracking() {
+        if (locationState.value.isTracking) {
+            userPausedTracking = true
+            locationManager.stopTracking()
         } else {
-            locationManager.startTracking()
+            userPausedTracking = false
+            locationManager.restartTracking()
         }
     }
 
@@ -421,11 +456,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _savedRecords.value = dataStore.getAllFieldRecords()
             _draft.value = FieldCaptureDraftState()
 
-            val eligibility = NetworkQualityEvaluator.evaluate(networkState.value, _appConfig.value)
+            val cfg = _appConfig.value
+            val eligibility = NetworkQualityEvaluator.evaluate(networkState.value, cfg)
             if (eligibility.isEligible) {
                 syncPendingRecordsInternal(force = false)
                 onSaved("Yerel olarak kaydedildi ve sunucuya aktarıldı (${record.photos.size} fotoğraf).")
             } else {
+                FieldSyncJobService.scheduleImmediateSync(
+                    context = getApplication(),
+                    wifiOnly = cfg.syncMinNetworkType.equals("WIFI_ONLY", ignoreCase = true)
+                )
                 onSaved("Yerel olarak kaydedildi (${record.photos.size} fotoğraf). Senkronizasyon kuyruğunda: ${eligibility.reason}")
             }
         }

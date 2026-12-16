@@ -40,6 +40,9 @@ class LocationTelemetryManager(context: Context) {
 
         override fun onProviderEnabled(provider: String) {
             refreshProviderStatus()
+            if (_state.value.isTracking) {
+                restartTracking()
+            }
         }
 
         override fun onProviderDisabled(provider: String) {
@@ -100,6 +103,24 @@ class LocationTelemetryManager(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    fun restartTracking() {
+        // Force-clean any Doze-throttled / overnight zombie listeners and re-register fresh ones.
+        try {
+            locationManager.removeUpdates(locationListener)
+        } catch (_: Exception) {
+        }
+        if (gnssRegistered) {
+            try {
+                locationManager.unregisterGnssStatusCallback(gnssCallback)
+            } catch (_: Exception) {
+            }
+            gnssRegistered = false
+        }
+        _state.update { it.copy(isTracking = false, gnssActive = false) }
+        startTracking()
+    }
+
+    @SuppressLint("MissingPermission")
     fun startTracking() {
         if (_state.value.isTracking) return
 
@@ -129,6 +150,21 @@ class LocationTelemetryManager(context: Context) {
                 )
             }
         } catch (_: Exception) {
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                if (locationManager.allProviders.contains(LocationManager.FUSED_PROVIDER)) {
+                    locationManager.requestLocationUpdates(
+                        LocationManager.FUSED_PROVIDER,
+                        2000L,
+                        0f,
+                        locationListener,
+                        Looper.getMainLooper()
+                    )
+                }
+            } catch (_: Exception) {
+            }
         }
 
         // Seed with last known location if available so UI shows immediate context
@@ -211,6 +247,18 @@ class LocationTelemetryManager(context: Context) {
     }
 
     private fun updateLocation(location: Location) {
+        // Prevent a coarse NETWORK fix from overwriting a fresh, accurate GPS fix (within 10s)
+        val existing = _state.value.currentLocation
+        if (existing != null &&
+            existing.provider == LocationManager.GPS_PROVIDER &&
+            location.provider == LocationManager.NETWORK_PROVIDER &&
+            (location.time - existing.time) < 10_000L &&
+            existing.hasAccuracy() && location.hasAccuracy() &&
+            location.accuracy > existing.accuracy
+        ) {
+            return
+        }
+
         val verticalAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && location.hasVerticalAccuracy()) {
             location.verticalAccuracyMeters
         } else null

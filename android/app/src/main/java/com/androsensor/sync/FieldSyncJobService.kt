@@ -107,7 +107,8 @@ class FieldSyncJobService : JobService() {
     }
 
     companion object {
-        private const val JOB_ID = 4102
+        private const val JOB_ID_PERIODIC = 4102
+        private const val JOB_ID_IMMEDIATE = 4103
 
         fun schedulePeriodicSync(
             context: Context,
@@ -121,10 +122,28 @@ class FieldSyncJobService : JobService() {
             val periodMs = (intervalMinutes.coerceAtLeast(effectiveFloorMin).toLong()) * 60_000L
             val networkType = if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
 
-            val info = JobInfo.Builder(JOB_ID, component)
+            val info = JobInfo.Builder(JOB_ID_PERIODIC, component)
                 .setRequiredNetworkType(networkType)
                 .setPeriodic(periodMs)
-                .setPersisted(false)
+                .setPersisted(true)
+                .build()
+
+            scheduler.schedule(info)
+        }
+
+        /**
+         * One-shot network-triggered sync job scheduled whenever a record is saved offline.
+         * Fires automatically as soon as connectivity returns (survives device reboots).
+         */
+        fun scheduleImmediateSync(context: Context, wifiOnly: Boolean) {
+            val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+            val component = ComponentName(context, FieldSyncJobService::class.java)
+            val networkType = if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
+
+            val info = JobInfo.Builder(JOB_ID_IMMEDIATE, component)
+                .setRequiredNetworkType(networkType)
+                .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+                .setPersisted(true)
                 .build()
 
             scheduler.schedule(info)
