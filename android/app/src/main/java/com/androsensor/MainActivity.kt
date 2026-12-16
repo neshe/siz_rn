@@ -13,14 +13,17 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
@@ -36,6 +39,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -76,6 +80,10 @@ import com.androsensor.ui.NetworkTab
 import com.androsensor.ui.RecordsTab
 import com.androsensor.ui.SettingsTab
 import com.androsensor.ui.theme.AndroSensorTheme
+import com.androsensor.ui.theme.SignalAmber
+import com.androsensor.ui.theme.SignalGreen
+import com.androsensor.ui.theme.SignalRed
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -357,6 +365,54 @@ fun InfoTrackApp(viewModel: MainViewModel = viewModel()) {
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                },
+                actions = {
+                    val liveAcc = locationState.horizontalAccuracyMeters?.toDouble()
+                    val gnssColor = when {
+                        liveAcc == null -> SignalRed
+                        liveAcc <= appConfig.gpsRequiredAccuracyMeters -> SignalGreen
+                        else -> SignalAmber
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .border(
+                                1.dp,
+                                gnssColor.copy(alpha = 0.55f),
+                                RoundedCornerShape(12.dp)
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(gnssColor)
+                            )
+                            Column {
+                                Text(
+                                    text = if (liveAcc != null) {
+                                        String.format(Locale.US, "±%.1fm", liveAcc)
+                                    } else {
+                                        "GPS Yok"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Uydu ${locationState.usedSatelliteCount}/${locationState.totalSatelliteCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

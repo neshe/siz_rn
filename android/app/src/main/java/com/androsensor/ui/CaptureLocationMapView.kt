@@ -36,6 +36,7 @@ fun CaptureLocationMapView(
     manualLat: Double?,
     manualLon: Double?,
     editMode: Boolean,
+    bottomOcclusionFraction: Float = 0f,
     tileUrlTemplate: String = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     defaultCenterLat: Double = 39.9208,
     defaultCenterLon: Double = 32.8541,
@@ -44,7 +45,7 @@ fun CaptureLocationMapView(
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    val stateJson = remember(liveLat, liveLon, liveAccuracyMeters, photos, manualLat, manualLon, editMode) {
+    val stateJson = remember(liveLat, liveLon, liveAccuracyMeters, photos, manualLat, manualLon, editMode, bottomOcclusionFraction) {
         val photosArr = JSONArray()
         photos.forEachIndexed { idx, p ->
             if (p.latitude != null && p.longitude != null) {
@@ -70,6 +71,7 @@ fun CaptureLocationMapView(
                 put("manualLon", manualLon)
             }
             put("editMode", editMode)
+            put("bottomOcclusion", bottomOcclusionFraction.toDouble())
             put("photos", photosArr)
         }.toString()
     }
@@ -125,7 +127,7 @@ private fun buildCaptureMapHtml(
 <style>
   html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#0f172a; font-family:sans-serif; }
   canvas { display:block; width:100%; height:100%; touch-action:none; }
-  .controls { position:absolute; right:10px; bottom:46px; display:flex; flex-direction:column; gap:6px; z-index:10; }
+  .controls { position:absolute; right:12px; bottom:92px; display:flex; flex-direction:column; gap:6px; z-index:10; }
   .btn { width:34px; height:34px; border-radius:9px; border:1px solid rgba(255,255,255,0.28); background:rgba(15,23,42,0.88); color:#fff; font-size:17px; font-weight:bold; }
   .hint { position:absolute; left:10px; bottom:10px; background:rgba(15,23,42,0.88); color:#e2e8f0; padding:5px 9px; border-radius:8px; font-size:11px; max-width:74%; }
 </style>
@@ -147,6 +149,7 @@ let state = {};
 let centerLat = $defaultCenterLat, centerLon = $defaultCenterLon, zoom = 16;
 const tileUrlTemplate = ${JSONObject.quote(tileUrlTemplate)};
 let hasCentered = false;
+let lastOcclusion = 0;
 const tiles = new Map();
 
 // Multi-touch pointer state for drag-pan + pinch-to-zoom
@@ -174,17 +177,25 @@ function t2lat(y, z) {
   return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
 }
 
+function anchorY() {
+  const h = window.innerHeight;
+  const occ = Number(state.bottomOcclusion || 0);
+  return (h * (1 - Math.max(0, Math.min(0.8, occ)))) / 2;
+}
+
 function toScreen(lat, lon) {
-  const w = window.innerWidth, h = window.innerHeight;
+  const w = window.innerWidth;
+  const ay = anchorY();
   const cx = lon2t(centerLon, zoom) * 256;
   const cy = lat2t(centerLat, zoom) * 256;
-  return { x: w / 2 + (lon2t(lon, zoom) * 256 - cx), y: h / 2 + (lat2t(lat, zoom) * 256 - cy) };
+  return { x: w / 2 + (lon2t(lon, zoom) * 256 - cx), y: ay + (lat2t(lat, zoom) * 256 - cy) };
 }
 
 function fromScreen(sx, sy) {
-  const w = window.innerWidth, h = window.innerHeight;
+  const w = window.innerWidth;
+  const ay = anchorY();
   const cx = lon2t(centerLon, zoom) * 256 + (sx - w / 2);
-  const cy = lat2t(centerLat, zoom) * 256 + (sy - h / 2);
+  const cy = lat2t(centerLat, zoom) * 256 + (sy - ay);
   return { lat: Math.max(-85, Math.min(85, t2lat(cy / 256, zoom))), lon: t2lon(cx / 256, zoom) };
 }
 
@@ -214,15 +225,16 @@ function draw() {
   const zInt = Math.max(2, Math.min(18, Math.floor(zoom)));
   const scale = Math.pow(2, zoom - zInt);
   const tileSize = 256 * scale;
+  const ay = anchorY();
   const cx = lon2t(centerLon, zInt) * tileSize;
   const cy = lat2t(centerLat, zInt) * tileSize;
   const sx0 = Math.floor((cx - w / 2) / tileSize), sx1 = Math.floor((cx + w / 2) / tileSize);
-  const sy0 = Math.floor((cy - h / 2) / tileSize), sy1 = Math.floor((cy + h / 2) / tileSize);
+  const sy0 = Math.floor((cy - ay) / tileSize), sy1 = Math.floor((cy + (h - ay)) / tileSize);
 
   for (let tx = sx0; tx <= sx1; tx++) {
     for (let ty = sy0; ty <= sy1; ty++) {
       const dx = Math.round(w / 2 + tx * tileSize - cx);
-      const dy = Math.round(h / 2 + ty * tileSize - cy);
+      const dy = Math.round(ay + ty * tileSize - cy);
       const img = getTile(zInt, tx, ty);
       if (img && img.complete && img.naturalWidth > 0) {
         ctx.drawImage(img, dx, dy, Math.ceil(tileSize), Math.ceil(tileSize));
@@ -291,11 +303,17 @@ function recenter() {
 window.updateCaptureMap = function(jsonStr) {
   try {
     state = JSON.parse(jsonStr) || {};
-    if (!hasCentered) {
+    const occ = Number(state.bottomOcclusion || 0);
+    const controlsEl = document.querySelector('.controls');
+    if (controlsEl) {
+      controlsEl.style.display = occ > 0.1 ? 'none' : 'flex';
+    }
+    if (!hasCentered || Math.abs(occ - lastOcclusion) > 0.05) {
       if (state.manualLat !== undefined || (state.photos && state.photos.length > 0) || state.liveLat !== undefined) {
         recenter();
         hasCentered = true;
       }
+      lastOcclusion = occ;
     }
     if (state.editMode) {
       hint.textContent = 'Yeni konum için haritaya dokunun, sonra Tamam/Vazgeç seçin';
