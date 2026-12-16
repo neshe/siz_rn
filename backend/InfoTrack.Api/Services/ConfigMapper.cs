@@ -58,7 +58,13 @@ public static class ConfigMapper
             MapDefaultCenterLon = GetDouble("MAP_DEFAULT_CENTER_LON", 32.8541),
             FileUploadEnabled = GetBool("FILE_UPLOAD_ENABLED", fallback.GetValue<bool>("FileUpload:Enabled")),
             FileUploadApiUrl = GetString("FILE_UPLOAD_API_URL", fallback["FileUpload:ExternalUploadUrl"] ?? "https://files.example.local/api/v1/fileupload"),
-            ShowDebugTabs = userShowDebugTabsOverride ?? globalShowDebug
+            ShowDebugTabs = userShowDebugTabsOverride ?? globalShowDebug,
+            TelemetryEnabled = GetBool("TELEMETRY_ENABLED", true),
+            TelemetryMinLogLevel = GetString("TELEMETRY_MIN_LOG_LEVEL", "INFO"),
+            TelemetryAnalyticsEnabled = GetBool("TELEMETRY_ANALYTICS_ENABLED", true),
+            TelemetryBatchSize = GetInt("TELEMETRY_BATCH_SIZE", 100),
+            TelemetryLocalMaxRows = GetInt("TELEMETRY_LOCAL_MAX_ROWS", 2000),
+            ApiLogEnabled = GetBool("API_LOG_ENABLED", true)
         };
     }
 }

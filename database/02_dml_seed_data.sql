@@ -69,7 +69,19 @@ USING (
     SELECT 'FILE_UPLOAD_API_URL', 'https://files.example.local/api/v1/fileupload', 'STRING', 'UPLOAD',
            'External fileupload API endpoint URL for future binary photo uploads.' FROM DUAL UNION ALL
     SELECT 'SHOW_DEBUG_TABS', 'false', 'BOOL', 'DEBUG',
-           'Global default for showing GNSS & Network telemetry tabs (can be overridden per user in IT_USER_CONFIG).' FROM DUAL
+           'Global default for showing GNSS & Network telemetry tabs (can be overridden per user in IT_USER_CONFIG).' FROM DUAL UNION ALL
+    SELECT 'TELEMETRY_ENABLED', 'true', 'BOOL', 'TELEMETRY',
+           'Master switch for Android operational and crash telemetry collection.' FROM DUAL UNION ALL
+    SELECT 'TELEMETRY_MIN_LOG_LEVEL', 'INFO', 'STRING', 'TELEMETRY',
+           'Minimum Android operational log level to record: DEBUG, INFO, WARN, ERROR.' FROM DUAL UNION ALL
+    SELECT 'TELEMETRY_ANALYTICS_ENABLED', 'true', 'BOOL', 'TELEMETRY',
+           'Enable Layer 3 user behavior & input analytics events (screen flow, form timing, pin drag distance).' FROM DUAL UNION ALL
+    SELECT 'TELEMETRY_BATCH_SIZE', '100', 'INT', 'TELEMETRY',
+           'Maximum number of telemetry records sent per GZIP batch upload.' FROM DUAL UNION ALL
+    SELECT 'TELEMETRY_LOCAL_MAX_ROWS', '2000', 'INT', 'TELEMETRY',
+           'Ring-buffer cap for local Android SQLite app_telemetry_logs table.' FROM DUAL UNION ALL
+    SELECT 'API_LOG_ENABLED', 'true', 'BOOL', 'TELEMETRY',
+           'Enable asynchronous .NET 10 backend HTTP request & exception logging into IT_SYSTEM_LOG.' FROM DUAL
 ) s
 ON (t.CONFIG_KEY = s.CONFIG_KEY)
 WHEN MATCHED THEN

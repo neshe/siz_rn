@@ -17,4 +17,8 @@ public interface IFieldRepository
     Task MarkSmsOtpVerifiedAsync(string otpId, CancellationToken ct = default);
     Task IncrementOtpAttemptAsync(string otpId, CancellationToken ct = default);
     Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default);
+
+    // Unified Telemetry & API Logging (IT_SYSTEM_LOG)
+    Task<List<string>> InsertSystemLogsAsync(IEnumerable<SystemLogItemDto> logs, CancellationToken ct = default);
+    Task<List<SystemLogItemDto>> GetRecentSystemLogsAsync(string? layer = null, string? level = null, int limit = 100, CancellationToken ct = default);
 }

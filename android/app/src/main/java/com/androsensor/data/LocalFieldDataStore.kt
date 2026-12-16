@@ -36,4 +36,9 @@ interface LocalFieldDataStore {
     fun getAuthSession(): AuthSessionState
     fun saveAuthSession(session: AuthSessionState)
     fun clearAuthSession()
+
+    // Three-layer telemetry local queue (app_telemetry_logs)
+    fun insertTelemetryLog(entry: TelemetryLogEntity, maxRows: Int = 2000)
+    fun getPendingTelemetryLogs(layers: List<String>, limit: Int = 100): List<TelemetryLogEntity>
+    fun deleteTelemetryLogsByGuids(guids: List<String>)
 }

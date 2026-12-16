@@ -385,4 +385,130 @@ public sealed class OracleFieldRepository : IFieldRepository
             ExpiresAt = expiresAt.UtcDateTime
         }, cancellationToken: ct));
     }
+
+    public async Task<List<string>> InsertSystemLogsAsync(IEnumerable<SystemLogItemDto> logs, CancellationToken ct = default)
+    {
+        var items = logs.Where(l => !string.IsNullOrWhiteSpace(l.LogGuid)).ToList();
+        if (items.Count == 0) return [];
+
+        const string mergeSql = """
+            MERGE INTO IT_SYSTEM_LOG t
+            USING (SELECT :LogGuid AS LOG_GUID FROM DUAL) s
+            ON (t.LOG_GUID = s.LOG_GUID)
+            WHEN NOT MATCHED THEN
+                INSERT (
+                    LOG_GUID, SOURCE, LAYER, LOG_LEVEL, CATEGORY, EVENT_NAME,
+                    MESSAGE, STACK_TRACE, PAYLOAD_JSON,
+                    USERNAME, DEVICE_ID, APP_VERSION, OS_VERSION, SCREEN_NAME,
+                    CORRELATION_ID, HTTP_METHOD, HTTP_PATH, HTTP_STATUS_CODE, DURATION_MS,
+                    OCCURRED_AT, RECEIVED_AT
+                ) VALUES (
+                    :LogGuid, :Source, :Layer, :LogLevel, :Category, :EventName,
+                    :Message, :StackTrace, :PayloadJson,
+                    :Username, :DeviceId, :AppVersion, :OsVersion, :ScreenName,
+                    :CorrelationId, :HttpMethod, :HttpPath, :HttpStatusCode, :DurationMs,
+                    :OccurredAt, SYSTIMESTAMP
+                )
+            """;
+
+        var accepted = new List<string>(items.Count);
+        try
+        {
+            await using var conn = CreateConnection();
+            await conn.OpenAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
+
+            foreach (var item in items)
+            {
+                var safeSource = item.Source?.ToUpperInvariant() is "ANDROID" or "API" ? item.Source.ToUpperInvariant() : "ANDROID";
+                var safeLayer = item.Layer?.ToUpperInvariant() is "CRASH" or "OPERATIONAL" or "ANALYTICS" or "API" ? item.Layer.ToUpperInvariant() : "OPERATIONAL";
+                var safeLevel = item.LogLevel?.ToUpperInvariant() is "TRACE" or "DEBUG" or "INFO" or "WARN" or "ERROR" or "FATAL" ? item.LogLevel.ToUpperInvariant() : "INFO";
+
+                await conn.ExecuteAsync(new CommandDefinition(mergeSql, new
+                {
+                    item.LogGuid,
+                    Source = safeSource,
+                    Layer = safeLayer,
+                    LogLevel = safeLevel,
+                    Category = Truncate(item.Category, 64),
+                    EventName = Truncate(item.EventName, 120),
+                    Message = Truncate(item.Message, 2000),
+                    item.StackTrace,
+                    item.PayloadJson,
+                    Username = Truncate(item.Username, 100),
+                    DeviceId = Truncate(item.DeviceId, 128),
+                    AppVersion = Truncate(item.AppVersion, 32),
+                    OsVersion = Truncate(item.OsVersion, 64),
+                    ScreenName = Truncate(item.ScreenName, 64),
+                    CorrelationId = Truncate(item.CorrelationId, 64),
+                    HttpMethod = Truncate(item.HttpMethod, 12),
+                    HttpPath = Truncate(item.HttpPath, 300),
+                    item.HttpStatusCode,
+                    item.DurationMs,
+                    OccurredAt = item.OccurredAt.UtcDateTime
+                }, transaction: tx, cancellationToken: ct));
+
+                accepted.Add(item.LogGuid);
+            }
+
+            await tx.CommitAsync(ct);
+        }
+        catch (OracleException ex) when (ex.Number == 942) // IT_SYSTEM_LOG not migrated yet
+        {
+            return [];
+        }
+
+        return accepted;
+    }
+
+    public async Task<List<SystemLogItemDto>> GetRecentSystemLogsAsync(string? layer = null, string? level = null, int limit = 100, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT
+                LOG_GUID         AS LogGuid,
+                SOURCE           AS Source,
+                LAYER            AS Layer,
+                LOG_LEVEL        AS LogLevel,
+                CATEGORY         AS Category,
+                EVENT_NAME       AS EventName,
+                MESSAGE          AS Message,
+                STACK_TRACE      AS StackTrace,
+                PAYLOAD_JSON     AS PayloadJson,
+                USERNAME         AS Username,
+                DEVICE_ID        AS DeviceId,
+                APP_VERSION      AS AppVersion,
+                OS_VERSION       AS OsVersion,
+                SCREEN_NAME      AS ScreenName,
+                CORRELATION_ID   AS CorrelationId,
+                HTTP_METHOD      AS HttpMethod,
+                HTTP_PATH        AS HttpPath,
+                HTTP_STATUS_CODE AS HttpStatusCode,
+                DURATION_MS      AS DurationMs,
+                OCCURRED_AT      AS OccurredAt
+            FROM IT_SYSTEM_LOG
+            WHERE (:Layer IS NULL OR LAYER = UPPER(:Layer))
+              AND (:LogLevel IS NULL OR LOG_LEVEL = UPPER(:LogLevel))
+            ORDER BY OCCURRED_AT DESC
+            FETCH FIRST :Limit ROWS ONLY
+            """;
+
+        try
+        {
+            await using var conn = CreateConnection();
+            var rows = await conn.QueryAsync<SystemLogItemDto>(new CommandDefinition(sql, new
+            {
+                Layer = string.IsNullOrWhiteSpace(layer) ? null : layer,
+                LogLevel = string.IsNullOrWhiteSpace(level) ? null : level,
+                Limit = Math.Clamp(limit, 1, 500)
+            }, cancellationToken: ct));
+            return rows.ToList();
+        }
+        catch (OracleException ex) when (ex.Number == 942)
+        {
+            return [];
+        }
+    }
+
+    private static string? Truncate(string? value, int maxLen)
+        => string.IsNullOrEmpty(value) || value.Length <= maxLen ? value : value[..maxLen];
 }

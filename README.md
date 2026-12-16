@@ -19,7 +19,8 @@ info_track_app/
 │   ├── 07_migration_amount.sql                # İdempotent migration: AMOUNT (Miktar) kolonu
 │   ├── 08_migration_manual_location_and_theme.sql # İdempotent migration: MANUAL_ADJUSTED kısıt güncellemesi
 │   ├── 09_migration_orig_gps_upstream_photo_quality.sql # İdempotent migration: ORIG_* GPS yedeği, UPSTREAM_KBPS, PHOTO_QUALITY_LEVEL
-│   └── 10_migration_operational_configs.sql   # İdempotent migration: OTP limit, harita URL/merkez, GPS tazelik/saklama, HTTP timeout, sync floor
+│   ├── 10_migration_operational_configs.sql   # İdempotent migration: OTP limit, harita URL/merkez, GPS tazelik/saklama, HTTP timeout, sync floor
+│   └── 11_migration_system_log.sql            # İdempotent migration: Birleşik IT_SYSTEM_LOG tablosu ve telemetri ayarları
 ├── backend/
 │   └── InfoTrack.Api/                         # .NET 10 ASP.NET Core Minimal REST API
 │       ├── InfoTrack.Api.csproj               # .NET 10, Dapper, Oracle.ManagedDataAccess.Core, JWT, LDAP
@@ -92,6 +93,7 @@ info_track_app/
 | **`IT_FIELD_PHOTO`** | Kayda bağlı fotoğraf üstverileri | `PHOTO_GUID` (PK), `RECORD_GUID` (FK), `SEQUENCE_NO`, `FILE_NAME` (`<recordGuid>_<seq>.jpg`), `LOCAL_DEVICE_PATH`, fotoğrafın kendi GPS/doğruluk/kaynak bilgileri, `IS_PRIMARY_LOCATION`, `UPLOAD_STATUS` (`LOCAL_ONLY`), `IS_DELETED`. `(RECORD_GUID, SEQUENCE_NO)` üzerinde `UK_IT_PHOTO_REC_SEQ` benzersiz indeksi vardır. |
 | **`IT_SMS_OTP`** | LDAP sonrası SMS doğrulama kodları | `OTP_ID`, `USERNAME`, `PHONE_NUMBER`, `OTP_HASH` (SHA-256), `EXPIRES_AT`, `VERIFIED_AT`, `ATTEMPT_COUNT`. |
 | **`IT_AUTH_SESSION`** | 16 saatlik oturum denetim tablosu | `SESSION_GUID`, `USERNAME`, `PHONE_NUMBER`, `DEVICE_ID`, `ISSUED_AT`, `EXPIRES_AT`, `REVOKED_AT`. |
+| **`IT_SYSTEM_LOG`** | Birleşik 3 katmanlı Android telemetri + .NET 10 API log tablosu | `LOG_GUID` (PK), `SOURCE` (`ANDROID`/`API`), `LAYER` (`CRASH`/`OPERATIONAL`/`ANALYTICS`/`API`), `LOG_LEVEL`, `CATEGORY`, `EVENT_NAME`, `MESSAGE`, `STACK_TRACE`, `PAYLOAD_JSON`, `USERNAME`, `DEVICE_ID`, `APP_VERSION`, `OS_VERSION`, `SCREEN_NAME`, `CORRELATION_ID`, `HTTP_METHOD`, `HTTP_PATH`, `HTTP_STATUS_CODE`, `DURATION_MS`, `OCCURRED_AT`, `RECEIVED_AT`. |
 
 ### `IT_APP_CONFIG` Varsayılan Politikaları
 | Anahtar | Varsayılan | Açıklama |
@@ -126,6 +128,12 @@ info_track_app/
 | `FILE_UPLOAD_ENABLED` | `false` | v1 test sürümünde kapalı; fotoğraf ikili verisi yüklenmez, yalnızca üstveri Oracle'a yazılır. |
 | `FILE_UPLOAD_API_URL` | `https://files.example.local/api/v1/fileupload` | Gelecekte bağlanacak harici dosya yükleme servisi adresi. |
 | `SHOW_DEBUG_TABS` | `false` | Global varsayılan olarak GNSS/Ağ test sekmeleri gizlidir; `IT_USER_CONFIG` ile kullanıcı bazında açılır. |
+| `TELEMETRY_ENABLED` | `true` | Android çökme ve operasyonel telemetri toplama ana anahtarı. |
+| `TELEMETRY_MIN_LOG_LEVEL` | `INFO` | Kaydedilecek minimum operasyonel log seviyesi (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
+| `TELEMETRY_ANALYTICS_ENABLED` | `true` | Katman 3 kullanıcı davranış analitiği (ekran geçişi, form süresi, GPS pin sürükleme mesafesi). |
+| `TELEMETRY_BATCH_SIZE` | `100` | GZIP toplu aktarımda tek seferde gönderilecek maks. log satırı. |
+| `TELEMETRY_LOCAL_MAX_ROWS` | `2000` | Yerel SQLite `app_telemetry_logs` tablosu halka tampon (ring-buffer) sınırı. |
+| `API_LOG_ENABLED` | `true` | .NET 10 arka uç HTTP istek ve hata loglarının `IT_SYSTEM_LOG` tablosuna asenkron yazımı. |
 
 ### Görünüm & Migration Sırası
 - Yeni kurulumda sırasıyla: `01_ddl_schema.sql` → `02_dml_seed_data.sql` → `03_views.sql` (ve test kullanıcısına debug sekmesi için `05_migration_user_debug_tabs.sql`).
@@ -154,6 +162,8 @@ info_track_app/
 | `POST /api/v1/records/batch` | Android çevrimdışı kuyruğundan gelen toplu kayıtları tek tek işler, başarılı `syncedRecordGuids` listesini ve varsa hataları döner. |
 | `GET /api/v1/records?limit=50` | `IS_DELETED = 0` olan son kayıtları fotoğraf sayılarıyla listeler. |
 | `DELETE /api/v1/records/{recordGuid}` | **Soft-Delete**: Transaction içinde `IT_FIELD_RECORD.IS_DELETED = 1, DELETED_AT = SYSTIMESTAMP` ve `IT_FIELD_PHOTO.IS_DELETED = 1` olarak günceller. |
+| `POST /api/v1/telemetry/batch` | GZIP sıkıştırmalı (`Content-Encoding: gzip`) Android 3 katmanlı telemetri (`CRASH`, `OPERATIONAL`, `ANALYTICS`) kayıtlarını idempotent olarak `IT_SYSTEM_LOG` tablosuna yazar. |
+| `GET /api/v1/telemetry/recent?layer=&level=&limit=` | `IT_SYSTEM_LOG` tablosundan son Android ve API loglarını katman/seviye filtresiyle listeler. |
 | `POST /api/v1/fileupload/stub` | İleride bağlanacak harici `fileupload` API için varsayılan/stub uç. |
 
 ---
@@ -235,7 +245,11 @@ info_track_app/
 5. **Arka Plan Senkronizasyonu (`FieldSyncJobService` — `JobScheduler`)**:
    - **Periyodik Görev (`JOB_ID_PERIODIC = 4102`)** ve çevrimdışı kayıt alındığında tetiklenen **Anlık Ağ-Bağımlı Görev (`JOB_ID_IMMEDIATE = 4103`, üstel backoff)** birlikte çalışır.
    - Her iki görev de `RECEIVE_BOOT_COMPLETED` + `setPersisted(true)` ile cihaz yeniden başlatılsa bile korunur.
-   - Çalıştığında önce saklama süresini (`PHOTO_RETENTION_DAYS`) doldurmuş senkronize fotoğrafları temizler, ardından `NetworkQualityEvaluator` (indirme + yükleme bant genişliği, sinyal çubuğu, ağ türü ve doğrulanmış internet) onay verirse bekleyen kayıtları Oracle API'ye aktarır.
+6. **Üç Katmanlı Telemetri ve Birleşik Loglama (`TelemetryManager.kt` + `ApiLogBackgroundQueue.cs` → `IT_SYSTEM_LOG`)**:
+   - **Katman 1 — Çökmeler ve Sistem Hataları (`CRASH`)**: `UncaughtExceptionHandler` çökme anında son 25 eylem izini (breadcrumb) ve stack trace'i `filesDir/crashes/` içine yazar; Android 11+ (API 30+) cihazlarda `ActivityManager.getHistoricalProcessExitReasons` ile **ANR**, **Native JNI çökmesi** ve **Low-Memory Kill** olayları da yakalanır. Çökme logları herhangi bir internet bağlantısında **anında** Oracle'a gönderilir.
+   - **Katman 2 — Operasyonel ve Senkronizasyon Logları (`OPERATIONAL`)**: HTTP durum/süreleri, arka plan `JobScheduler` sonuçları ve GPS kurtarma olayları yerel SQLite `app_telemetry_logs` tablosunda tutulur ve ağ kalitesi uygun olduğunda **GZIP sıkıştırmalı** toplu paketle aktarılır.
+   - **Katman 3 — Kullanıcı Davranışı Analitiği (`ANALYTICS`)**: Ekran geçişleri (`screen_view`), form tamamlama süresi (`record_saved`), liste temizleme (`dropdown_cleared`), fotoğraf silme (`photo_deleted`) ve manuel GPS düzeltme mesafesi (`gps_pin_adjusted`, Haversine metre) yapılandırılmış JSON olarak kuyruklanır ve GZIP ile aktarılır.
+   - **Katman 4 — .NET 10 Arka Uç API Logları (`API`)**: `ApiRequestLoggingMiddleware` ve sınırlı `Channel<SystemLogItemDto>` kullanan `ApiLogBackgroundQueue`, API yanıt süresini etkilemeden her HTTP isteğini ve yakalanmayan sunucu hatasını `IT_SYSTEM_LOG` tablosuna asenkron yazar.
 
 ---
 

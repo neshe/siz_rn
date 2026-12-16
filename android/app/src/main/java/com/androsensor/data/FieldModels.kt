@@ -1,5 +1,7 @@
 package com.androsensor.data
 
+import com.androsensor.BuildConfig
+
 data class DropdownItem(
     val id: Long,
     val parentId: Long?,
@@ -85,7 +87,13 @@ data class AppConfig(
     val mapDefaultCenterLon: Double = 32.8541,
     val fileUploadEnabled: Boolean = false,
     val fileUploadApiUrl: String = "https://files.example.local/api/v1/fileupload",
-    val showDebugTabs: Boolean = true,
+    val showDebugTabs: Boolean = BuildConfig.DEFAULT_SHOW_DEBUG_TABS,
+    val telemetryEnabled: Boolean = true,
+    val telemetryMinLogLevel: String = "INFO",
+    val telemetryAnalyticsEnabled: Boolean = true,
+    val telemetryBatchSize: Int = 100,
+    val telemetryLocalMaxRows: Int = 2000,
+    val apiLogEnabled: Boolean = true,
     val themeMode: String = ThemeMode.SYSTEM.name,
     val colorScheme: String = AppColorScheme.OCEAN.name,
     val lastBootstrapSyncMillis: Long? = null
@@ -191,3 +199,43 @@ data class AuthSessionState(
         return isAuthenticated && !accessToken.isNullOrBlank() && (expiresAtMillis ?: 0L) > nowMillis
     }
 }
+
+enum class TelemetryLayer {
+    CRASH,
+    OPERATIONAL,
+    ANALYTICS
+}
+
+enum class TelemetryLevel(val rank: Int) {
+    DEBUG(1),
+    INFO(2),
+    WARN(3),
+    ERROR(4),
+    FATAL(5);
+
+    companion object {
+        fun fromName(name: String?): TelemetryLevel =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: INFO
+    }
+}
+
+data class TelemetryLogEntity(
+    val logGuid: String,
+    val layer: String,
+    val logLevel: String,
+    val category: String?,
+    val eventName: String?,
+    val message: String?,
+    val stackTrace: String?,
+    val payloadJson: String?,
+    val username: String?,
+    val deviceId: String?,
+    val appVersion: String?,
+    val osVersion: String?,
+    val screenName: String?,
+    val httpMethod: String?,
+    val httpPath: String?,
+    val httpStatusCode: Int?,
+    val durationMs: Long?,
+    val occurredAtMillis: Long
+)

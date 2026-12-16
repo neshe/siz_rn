@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using InfoTrack.Api.Models;
 using InfoTrack.Api.Repositories;
 using InfoTrack.Api.Services;
@@ -9,6 +11,7 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
+builder.Services.AddRequestDecompression();
 builder.Services.AddCors(opt => opt.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
 // Repository selection: In-Memory fallback for easy local testing, or real Oracle DB
@@ -25,6 +28,8 @@ else
 builder.Services.AddScoped<ILdapAuthService, LdapAuthService>();
 builder.Services.AddScoped<ISmsSender, LoggingSmsSender>();
 builder.Services.AddScoped<AuthWorkflowService>();
+builder.Services.AddSingleton<ApiLogBackgroundQueue>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ApiLogBackgroundQueue>());
 
 // JWT Auth (16-hour token validity; enforced only when Auth:Enabled = true)
 var jwtKey = builder.Configuration["Auth:JwtSigningKey"] ?? "CHANGE_THIS_TO_A_SECURE_32_BYTE_MINIMUM_SECRET_KEY_FOR_PROD!";
@@ -57,7 +62,68 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors();
+app.UseRequestDecompression();
 app.UseAuthentication();
+
+// Asynchronous Backend API Request & Unhandled Exception Logging into IT_SYSTEM_LOG
+app.Use(async (context, next) =>
+{
+    var sw = Stopwatch.StartNew();
+    var correlationId = context.TraceIdentifier;
+    Exception? unhandled = null;
+
+    try
+    {
+        await next();
+    }
+    catch (Exception ex)
+    {
+        unhandled = ex;
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        throw;
+    }
+    finally
+    {
+        sw.Stop();
+        var path = context.Request.Path.Value ?? "/";
+        var statusCode = context.Response.StatusCode;
+        var skipSelfLog = path.StartsWith("/health", StringComparison.OrdinalIgnoreCase)
+            || (path.StartsWith("/api/v1/telemetry", StringComparison.OrdinalIgnoreCase) && statusCode < 400);
+
+        if (!skipSelfLog)
+        {
+            var queue = context.RequestServices.GetRequiredService<ApiLogBackgroundQueue>();
+            var level = unhandled != null || statusCode >= 500
+                ? "ERROR"
+                : statusCode >= 400 ? "WARN" : "INFO";
+
+            queue.Enqueue(new SystemLogItemDto
+            {
+                LogGuid = Guid.NewGuid().ToString("D"),
+                Source = "API",
+                Layer = "API",
+                LogLevel = level,
+                Category = unhandled != null ? "API_EXCEPTION" : "API_REQUEST",
+                EventName = $"{context.Request.Method} {path}",
+                Message = unhandled?.Message ?? $"HTTP {statusCode} in {sw.ElapsedMilliseconds}ms",
+                StackTrace = unhandled?.ToString(),
+                PayloadJson = JsonSerializer.Serialize(new
+                {
+                    remoteIp = context.Connection.RemoteIpAddress?.ToString(),
+                    query = context.Request.QueryString.Value,
+                    userAgent = context.Request.Headers.UserAgent.ToString()
+                }),
+                Username = context.User.Identity?.Name ?? "TEST_USER",
+                CorrelationId = correlationId,
+                HttpMethod = context.Request.Method,
+                HttpPath = path,
+                HttpStatusCode = statusCode,
+                DurationMs = sw.ElapsedMilliseconds,
+                OccurredAt = DateTimeOffset.UtcNow
+            });
+        }
+    }
+});
 
 // Conditional Auth Middleware:
 // When Auth:Enabled = false (first test version), injects a TEST_USER identity so all endpoints work seamlessly.
@@ -213,6 +279,31 @@ api.MapDelete("/records/{recordGuid}", async (string recordGuid, IFieldRepositor
     var deleted = await repo.DeleteFieldRecordAsync(recordGuid, ct);
     return Results.Ok(new { recordGuid, deleted });
 });
+
+// --- Unified Three-Layer Telemetry Ingestion & Query Endpoints (IT_SYSTEM_LOG) ---
+api.MapPost("/telemetry/batch", async (TelemetryBatchRequestDto batch, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    var fallbackUser = http.User.Identity?.Name ?? "TEST_USER";
+    foreach (var log in batch.Logs)
+    {
+        if (string.IsNullOrWhiteSpace(log.LogGuid))
+            log.LogGuid = Guid.NewGuid().ToString("D");
+        if (string.IsNullOrWhiteSpace(log.Username))
+            log.Username = fallbackUser;
+        if (string.IsNullOrWhiteSpace(log.Source))
+            log.Source = "ANDROID";
+    }
+
+    var accepted = await repo.InsertSystemLogsAsync(batch.Logs, ct);
+    return Results.Ok(new TelemetryBatchResponseDto
+    {
+        AcceptedCount = accepted.Count,
+        AcceptedGuids = accepted
+    });
+});
+
+api.MapGet("/telemetry/recent", async (string? layer, string? level, int? limit, IFieldRepository repo, CancellationToken ct) =>
+    Results.Ok(await repo.GetRecentSystemLogsAsync(layer, level, limit ?? 100, ct)));
 
 // --- Assumed / Stubbed External FileUpload API (First Test Version: not invoked when FILE_UPLOAD_ENABLED=false) ---
 api.MapPost("/fileupload/stub", (string? photoGuid, string? fileName) =>

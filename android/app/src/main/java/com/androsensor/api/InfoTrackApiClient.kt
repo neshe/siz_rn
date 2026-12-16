@@ -4,11 +4,13 @@ import android.os.Build
 import com.androsensor.data.AppConfig
 import com.androsensor.data.DropdownItem
 import com.androsensor.data.FieldRecordEntity
+import com.androsensor.data.TelemetryLogEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -17,6 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.zip.GZIPOutputStream
 
 data class BootstrapPayload(
     val config: AppConfig,
@@ -90,6 +93,12 @@ class InfoTrackApiClient {
                     fileUploadEnabled = cfgObj.optBoolean("fileUploadEnabled", false),
                     fileUploadApiUrl = cfgObj.optString("fileUploadApiUrl", "https://files.example.local/api/v1/fileupload"),
                     showDebugTabs = cfgObj.optBoolean("showDebugTabs", false),
+                    telemetryEnabled = cfgObj.optBoolean("telemetryEnabled", true),
+                    telemetryMinLogLevel = cfgObj.optString("telemetryMinLogLevel", "INFO"),
+                    telemetryAnalyticsEnabled = cfgObj.optBoolean("telemetryAnalyticsEnabled", true),
+                    telemetryBatchSize = cfgObj.optInt("telemetryBatchSize", 100),
+                    telemetryLocalMaxRows = cfgObj.optInt("telemetryLocalMaxRows", 2000),
+                    apiLogEnabled = cfgObj.optBoolean("apiLogEnabled", true),
                     lastBootstrapSyncMillis = System.currentTimeMillis()
                 )
 
@@ -222,6 +231,79 @@ class InfoTrackApiClient {
                 syncedGuids = synced,
                 errors = errors
             )
+        }
+    }
+
+    /**
+     * Uploads a GZIP-compressed batch of Android telemetry logs (CRASH / OPERATIONAL / ANALYTICS)
+     * into Oracle IT_SYSTEM_LOG via POST /api/v1/telemetry/batch.
+     */
+    suspend fun uploadTelemetryBatch(
+        baseUrl: String,
+        bearerToken: String?,
+        logs: List<TelemetryLogEntity>,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 15000
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val arr = JSONArray()
+            logs.forEach { log ->
+                arr.put(
+                    JSONObject().apply {
+                        put("logGuid", log.logGuid)
+                        put("source", "ANDROID")
+                        put("layer", log.layer)
+                        put("logLevel", log.logLevel)
+                        putOpt("category", log.category)
+                        putOpt("eventName", log.eventName)
+                        putOpt("message", log.message)
+                        putOpt("stackTrace", log.stackTrace)
+                        putOpt("payloadJson", log.payloadJson)
+                        putOpt("username", log.username)
+                        putOpt("deviceId", log.deviceId)
+                        putOpt("appVersion", log.appVersion)
+                        putOpt("osVersion", log.osVersion)
+                        putOpt("screenName", log.screenName)
+                        putOpt("httpMethod", log.httpMethod)
+                        putOpt("httpPath", log.httpPath)
+                        putOpt("httpStatusCode", log.httpStatusCode)
+                        putOpt("durationMs", log.durationMs)
+                        put("occurredAt", formatIsoUtc(log.occurredAtMillis))
+                    }
+                )
+            }
+            val bodyBytes = JSONObject().put("logs", arr).toString().toByteArray(Charsets.UTF_8)
+            val gzipBytes = ByteArrayOutputStream().use { bos ->
+                GZIPOutputStream(bos).use { gzip -> gzip.write(bodyBytes) }
+                bos.toByteArray()
+            }
+
+            val conn = (URL("${baseUrl.trimEnd('/')}/api/v1/telemetry/batch").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = connectTimeoutMs.coerceIn(1000, 60000)
+                readTimeout = readTimeoutMs.coerceIn(1000, 120000)
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Content-Encoding", "gzip")
+                setRequestProperty("Accept", "application/json")
+                if (!bearerToken.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
+            }
+            try {
+                conn.outputStream.use { it.write(gzipBytes) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = if (stream != null) BufferedReader(InputStreamReader(stream)).use { it.readText() } else ""
+                if (code !in 200..299) error("HTTP $code: $text")
+                val resp = JSONObject(text)
+                val acceptedArr = resp.optJSONArray("acceptedGuids") ?: JSONArray()
+                buildList {
+                    for (i in 0 until acceptedArr.length()) add(acceptedArr.getString(i))
+                }
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 

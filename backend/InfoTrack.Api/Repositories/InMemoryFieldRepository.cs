@@ -83,7 +83,15 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         new() { ConfigKey = "FILE_UPLOAD_ENABLED", ConfigValue = "false", ValueType = "BOOL", Category = "UPLOAD", Description = "Upload photo binaries to fileupload API (disabled in v1)." },
         new() { ConfigKey = "FILE_UPLOAD_API_URL", ConfigValue = "https://files.example.local/api/v1/fileupload", ValueType = "STRING", Category = "UPLOAD", Description = "External fileupload API endpoint URL." },
         new() { ConfigKey = "SHOW_DEBUG_TABS", ConfigValue = "false", ValueType = "BOOL", Category = "DEBUG", Description = "Global default for GNSS & Network telemetry tabs." },
+        new() { ConfigKey = "TELEMETRY_ENABLED", ConfigValue = "true", ValueType = "BOOL", Category = "TELEMETRY", Description = "Enable Android telemetry." },
+        new() { ConfigKey = "TELEMETRY_MIN_LOG_LEVEL", ConfigValue = "INFO", ValueType = "STRING", Category = "TELEMETRY", Description = "Minimum operational log level." },
+        new() { ConfigKey = "TELEMETRY_ANALYTICS_ENABLED", ConfigValue = "true", ValueType = "BOOL", Category = "TELEMETRY", Description = "Enable Layer 3 analytics." },
+        new() { ConfigKey = "TELEMETRY_BATCH_SIZE", ConfigValue = "100", ValueType = "INT", Category = "TELEMETRY", Description = "Telemetry batch size." },
+        new() { ConfigKey = "TELEMETRY_LOCAL_MAX_ROWS", ConfigValue = "2000", ValueType = "INT", Category = "TELEMETRY", Description = "Local SQLite telemetry ring-buffer cap." },
+        new() { ConfigKey = "API_LOG_ENABLED", ConfigValue = "true", ValueType = "BOOL", Category = "TELEMETRY", Description = "Enable backend API logging." },
     ];
+
+    private readonly ConcurrentDictionary<string, SystemLogItemDto> _systemLogs = new();
 
     private readonly ConcurrentDictionary<string, (FieldRecordRequestDto Request, FieldRecordResponseDto Response, bool IsDeleted)> _records = new();
     private readonly ConcurrentDictionary<string, (string Username, string Phone, string Hash, DateTimeOffset ExpiresAt, DateTimeOffset? VerifiedAt, int Attempts)> _otps = new();
@@ -159,4 +167,26 @@ public sealed class InMemoryFieldRepository : IFieldRepository
 
     public Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default)
         => Task.CompletedTask;
+
+    public Task<List<string>> InsertSystemLogsAsync(IEnumerable<SystemLogItemDto> logs, CancellationToken ct = default)
+    {
+        var accepted = new List<string>();
+        foreach (var log in logs)
+        {
+            if (string.IsNullOrWhiteSpace(log.LogGuid)) continue;
+            _systemLogs.TryAdd(log.LogGuid, log);
+            accepted.Add(log.LogGuid);
+        }
+        return Task.FromResult(accepted);
+    }
+
+    public Task<List<SystemLogItemDto>> GetRecentSystemLogsAsync(string? layer = null, string? level = null, int limit = 100, CancellationToken ct = default)
+    {
+        var query = _systemLogs.Values.AsEnumerable();
+        if (!string.IsNullOrWhiteSpace(layer))
+            query = query.Where(l => l.Layer.Equals(layer, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(level))
+            query = query.Where(l => l.LogLevel.Equals(level, StringComparison.OrdinalIgnoreCase));
+        return Task.FromResult(query.OrderByDescending(l => l.OccurredAt).Take(Math.Clamp(limit, 1, 500)).ToList());
+    }
 }

@@ -52,6 +52,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.androsensor.camera.CameraCaptureDialog
 import com.androsensor.data.PhotoQualityLevel
+import com.androsensor.telemetry.TelemetryManager
 import com.androsensor.ui.FieldCaptureTab
 import com.androsensor.ui.LocationTab
 import com.androsensor.ui.NetworkTab
@@ -71,6 +72,7 @@ private enum class AppTab(val titleTr: String, val navLabelTr: String) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TelemetryManager.initialize(applicationContext)
         enableEdgeToEdge()
         setContent {
             InfoTrackRoot()
@@ -119,6 +121,11 @@ fun InfoTrackApp(viewModel: MainViewModel = viewModel()) {
         } else {
             listOf(AppTab.CAPTURE, AppTab.RECORDS, AppTab.SETTINGS)
         }
+    }
+
+    LaunchedEffect(selectedTab) {
+        TelemetryManager.setCurrentScreen(selectedTab.name)
+        TelemetryManager.logAnalytics("screen_view", screenName = selectedTab.name)
     }
 
     LaunchedEffect(appConfig.showDebugTabs) {

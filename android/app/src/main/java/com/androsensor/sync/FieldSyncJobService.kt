@@ -10,7 +10,9 @@ import com.androsensor.api.InfoTrackApiClient
 import com.androsensor.camera.GeoPhotoManager
 import com.androsensor.data.SqliteFieldDataStore
 import com.androsensor.data.SyncStatus
+import com.androsensor.data.TelemetryLevel
 import com.androsensor.network.NetworkTelemetryManager
+import com.androsensor.telemetry.TelemetryManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,20 +54,29 @@ class FieldSyncJobService : JobService() {
                 }
 
                 // 3. Evaluate live network quality
-                val pending = store.getPendingFieldRecords()
-                if (pending.isEmpty()) {
-                    jobFinished(params, false)
-                    return@launch
-                }
-
                 val netMgr = NetworkTelemetryManager(applicationContext)
                 netMgr.startMonitoring()
                 delay(400)
                 val netState = netMgr.state.value
                 netMgr.stopMonitoring()
 
+                // Always flush Layer 1 crash logs immediately on any network, and Layer 2/3 if quality passes
+                TelemetryManager.flushQueuedTelemetry(applicationContext, netState)
+
+                val pending = store.getPendingFieldRecords()
+                if (pending.isEmpty()) {
+                    jobFinished(params, false)
+                    return@launch
+                }
+
                 val eligibility = NetworkQualityEvaluator.evaluate(netState, config)
                 if (!eligibility.isEligible) {
+                    TelemetryManager.logOperational(
+                        level = TelemetryLevel.INFO,
+                        category = "BG_SYNC",
+                        eventName = "job_deferred_network",
+                        message = eligibility.reason
+                    )
                     jobFinished(params, true)
                     return@launch
                 }
@@ -82,14 +93,25 @@ class FieldSyncJobService : JobService() {
                     resp.syncedGuids.forEach { guid ->
                         store.updateRecordSyncStatus(guid, SyncStatus.SYNCED, null)
                     }
+                    TelemetryManager.logOperational(
+                        level = TelemetryLevel.INFO,
+                        category = "BG_SYNC",
+                        eventName = "job_sync_success",
+                        message = "Background synced ${resp.acceptedCount} record(s)",
+                        httpMethod = "POST",
+                        httpPath = "/api/v1/records/batch",
+                        httpStatusCode = 200
+                    )
                     jobFinished(params, false)
                 }.onFailure { err ->
                     pending.forEach { rec ->
                         store.updateRecordSyncStatus(rec.recordGuid, SyncStatus.FAILED, err.localizedMessage)
                     }
+                    TelemetryManager.logNonFatal("BG_SYNC", "Background sync failed: ${err.localizedMessage}", err)
                     jobFinished(params, true)
                 }
-            } catch (_: Exception) {
+            } catch (ex: Exception) {
+                TelemetryManager.logNonFatal("BG_SYNC", "Unhandled JobService error", ex)
                 jobFinished(params, true)
             }
         }

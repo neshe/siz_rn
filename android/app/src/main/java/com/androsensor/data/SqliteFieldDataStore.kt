@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.androsensor.BuildConfig
 
 class SqliteFieldDataStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION),
@@ -126,6 +127,32 @@ class SqliteFieldDataStore(context: Context) :
         )
         db.execSQL("CREATE INDEX idx_gps_crumb_time ON gps_breadcrumbs(captured_at_millis DESC)")
 
+        db.execSQL(
+            """
+            CREATE TABLE app_telemetry_logs (
+                log_guid TEXT PRIMARY KEY,
+                layer TEXT NOT NULL,
+                log_level TEXT NOT NULL,
+                category TEXT,
+                event_name TEXT,
+                message TEXT,
+                stack_trace TEXT,
+                payload_json TEXT,
+                username TEXT,
+                device_id TEXT,
+                app_version TEXT,
+                os_version TEXT,
+                screen_name TEXT,
+                http_method TEXT,
+                http_path TEXT,
+                http_status_code INTEGER,
+                duration_ms INTEGER,
+                occurred_at_millis INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_tel_layer_time ON app_telemetry_logs(layer, occurred_at_millis ASC)")
+
         seedDefaultDropdowns(db)
     }
 
@@ -164,6 +191,33 @@ class SqliteFieldDataStore(context: Context) :
             db.execSQL("ALTER TABLE field_records ADD COLUMN orig_location_provider TEXT")
             db.execSQL("ALTER TABLE field_records ADD COLUMN orig_location_source TEXT")
             db.execSQL("ALTER TABLE field_records ADD COLUMN upstream_kbps INTEGER")
+        }
+        if (oldVersion < 5) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS app_telemetry_logs (
+                    log_guid TEXT PRIMARY KEY,
+                    layer TEXT NOT NULL,
+                    log_level TEXT NOT NULL,
+                    category TEXT,
+                    event_name TEXT,
+                    message TEXT,
+                    stack_trace TEXT,
+                    payload_json TEXT,
+                    username TEXT,
+                    device_id TEXT,
+                    app_version TEXT,
+                    os_version TEXT,
+                    screen_name TEXT,
+                    http_method TEXT,
+                    http_path TEXT,
+                    http_status_code INTEGER,
+                    duration_ms INTEGER,
+                    occurred_at_millis INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_tel_layer_time ON app_telemetry_logs(layer, occurred_at_millis ASC)")
         }
     }
 
@@ -310,7 +364,13 @@ class SqliteFieldDataStore(context: Context) :
             fileUploadEnabled = prefs.getBoolean("file_upload_enabled", false),
             fileUploadApiUrl = prefs.getString("file_upload_url", "https://files.example.local/api/v1/fileupload")
                 ?: "https://files.example.local/api/v1/fileupload",
-            showDebugTabs = prefs.getBoolean("show_debug_tabs", true),
+            showDebugTabs = prefs.getBoolean("show_debug_tabs", BuildConfig.DEFAULT_SHOW_DEBUG_TABS),
+            telemetryEnabled = prefs.getBoolean("telemetry_enabled", true),
+            telemetryMinLogLevel = prefs.getString("telemetry_min_level", "INFO") ?: "INFO",
+            telemetryAnalyticsEnabled = prefs.getBoolean("telemetry_analytics_enabled", true),
+            telemetryBatchSize = prefs.getInt("telemetry_batch_size", 100),
+            telemetryLocalMaxRows = prefs.getInt("telemetry_local_max_rows", 2000),
+            apiLogEnabled = prefs.getBoolean("api_log_enabled", true),
             themeMode = prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name,
             colorScheme = prefs.getString("color_scheme", AppColorScheme.OCEAN.name) ?: AppColorScheme.OCEAN.name,
             lastBootstrapSyncMillis = if (lastSync > 0L) lastSync else null
@@ -351,6 +411,12 @@ class SqliteFieldDataStore(context: Context) :
             .putBoolean("file_upload_enabled", config.fileUploadEnabled)
             .putString("file_upload_url", config.fileUploadApiUrl)
             .putBoolean("show_debug_tabs", config.showDebugTabs)
+            .putBoolean("telemetry_enabled", config.telemetryEnabled)
+            .putString("telemetry_min_level", config.telemetryMinLogLevel)
+            .putBoolean("telemetry_analytics_enabled", config.telemetryAnalyticsEnabled)
+            .putInt("telemetry_batch_size", config.telemetryBatchSize)
+            .putInt("telemetry_local_max_rows", config.telemetryLocalMaxRows)
+            .putBoolean("api_log_enabled", config.apiLogEnabled)
             .putString("theme_mode", config.themeMode)
             .putString("color_scheme", config.colorScheme)
             .apply()
@@ -677,9 +743,100 @@ class SqliteFieldDataStore(context: Context) :
             .apply()
     }
 
+    override fun insertTelemetryLog(entry: TelemetryLogEntity, maxRows: Int) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("log_guid", entry.logGuid)
+            put("layer", entry.layer)
+            put("log_level", entry.logLevel)
+            put("category", entry.category)
+            put("event_name", entry.eventName)
+            put("message", entry.message)
+            put("stack_trace", entry.stackTrace)
+            put("payload_json", entry.payloadJson)
+            put("username", entry.username)
+            put("device_id", entry.deviceId)
+            put("app_version", entry.appVersion)
+            put("os_version", entry.osVersion)
+            put("screen_name", entry.screenName)
+            put("http_method", entry.httpMethod)
+            put("http_path", entry.httpPath)
+            if (entry.httpStatusCode != null) put("http_status_code", entry.httpStatusCode) else putNull("http_status_code")
+            if (entry.durationMs != null) put("duration_ms", entry.durationMs) else putNull("duration_ms")
+            put("occurred_at_millis", entry.occurredAtMillis)
+        }
+        db.insertWithOnConflict("app_telemetry_logs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+
+        // Ring-buffer cap: keep CRASH rows intact and trim oldest non-crash rows beyond cap
+        val safeMax = maxRows.coerceAtLeast(100)
+        db.execSQL(
+            """
+            DELETE FROM app_telemetry_logs
+            WHERE log_guid IN (
+                SELECT log_guid FROM app_telemetry_logs
+                WHERE layer != 'CRASH'
+                ORDER BY occurred_at_millis DESC
+                LIMIT -1 OFFSET $safeMax
+            )
+            """.trimIndent()
+        )
+    }
+
+    override fun getPendingTelemetryLogs(layers: List<String>, limit: Int): List<TelemetryLogEntity> {
+        if (layers.isEmpty()) return emptyList()
+        val placeholders = layers.joinToString(",") { "?" }
+        val args = layers.toTypedArray() + limit.coerceIn(1, 500).toString()
+        val list = mutableListOf<TelemetryLogEntity>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM app_telemetry_logs WHERE layer IN ($placeholders) ORDER BY occurred_at_millis ASC LIMIT ?",
+            args
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    TelemetryLogEntity(
+                        logGuid = c.getString(c.getColumnIndexOrThrow("log_guid")),
+                        layer = c.getString(c.getColumnIndexOrThrow("layer")),
+                        logLevel = c.getString(c.getColumnIndexOrThrow("log_level")),
+                        category = c.getString(c.getColumnIndexOrThrow("category")),
+                        eventName = c.getString(c.getColumnIndexOrThrow("event_name")),
+                        message = c.getString(c.getColumnIndexOrThrow("message")),
+                        stackTrace = c.getString(c.getColumnIndexOrThrow("stack_trace")),
+                        payloadJson = c.getString(c.getColumnIndexOrThrow("payload_json")),
+                        username = c.getString(c.getColumnIndexOrThrow("username")),
+                        deviceId = c.getString(c.getColumnIndexOrThrow("device_id")),
+                        appVersion = c.getString(c.getColumnIndexOrThrow("app_version")),
+                        osVersion = c.getString(c.getColumnIndexOrThrow("os_version")),
+                        screenName = c.getString(c.getColumnIndexOrThrow("screen_name")),
+                        httpMethod = c.getString(c.getColumnIndexOrThrow("http_method")),
+                        httpPath = c.getString(c.getColumnIndexOrThrow("http_path")),
+                        httpStatusCode = if (c.isNull(c.getColumnIndexOrThrow("http_status_code"))) null else c.getInt(c.getColumnIndexOrThrow("http_status_code")),
+                        durationMs = if (c.isNull(c.getColumnIndexOrThrow("duration_ms"))) null else c.getLong(c.getColumnIndexOrThrow("duration_ms")),
+                        occurredAtMillis = c.getLong(c.getColumnIndexOrThrow("occurred_at_millis"))
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    override fun deleteTelemetryLogsByGuids(guids: List<String>) {
+        if (guids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            guids.chunked(200).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                db.delete("app_telemetry_logs", "log_guid IN ($placeholders)", chunk.toTypedArray())
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     companion object {
         private const val DB_NAME = "infotrack_local.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val PREFS_NAME = "infotrack_config_prefs"
     }
 }

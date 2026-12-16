@@ -23,6 +23,8 @@ import com.androsensor.network.NetworkTelemetryManager
 import com.androsensor.network.NetworkUiState
 import com.androsensor.sync.FieldSyncJobService
 import com.androsensor.sync.NetworkQualityEvaluator
+import com.androsensor.telemetry.TelemetryManager
+import com.androsensor.data.TelemetryLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,7 @@ import java.util.UUID
 
 data class FieldCaptureDraftState(
     val recordGuid: String = UUID.randomUUID().toString(),
+    val startedAtMillis: Long = System.currentTimeMillis(),
     val nextPhotoSequence: Int = 1,
     val photos: List<GeoPhotoRecord> = emptyList(),
     val selectedChain: List<DropdownItem> = emptyList(),
@@ -142,6 +145,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (updatedCount > 0) {
                             _savedRecords.value = dataStore.getAllFieldRecords()
                             _statusBanner.value = "GPS geri geldi: $updatedCount çevrimdışı kayda çıkış konumu (±${acc.toInt()}m) eklendi."
+                            TelemetryManager.logOperational(
+                                level = TelemetryLevel.INFO,
+                                category = "GPS",
+                                eventName = "gps_recovery_backfill",
+                                message = "Attached recovery GPS to $updatedCount recent record(s)",
+                                extras = mapOf("updatedCount" to updatedCount, "accuracyMeters" to acc)
+                            )
                         }
                     }
                 }
@@ -189,7 +199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Always re-register location & GNSS listeners after background/overnight Doze
             locationManager.restartTracking()
         }
-        // Automatically retry any pending offline records when returning to foreground with good network
+        // Automatically retry any pending offline records & flush telemetry when returning to foreground
         viewModelScope.launch(Dispatchers.IO) {
             val cfg = _appConfig.value
             val pending = dataStore.getPendingFieldRecords()
@@ -204,6 +214,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+            TelemetryManager.flushQueuedTelemetry(getApplication(), networkState.value)
         }
     }
 
@@ -245,6 +256,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             current.copy(photos = current.photos.filterNot { it.photoGuid == photoGuid })
         }
         if (target != null) {
+            TelemetryManager.logAnalytics(
+                eventName = "photo_deleted",
+                screenName = "CAPTURE",
+                extras = mapOf("sequenceNo" to target.sequenceNo, "remainingPhotos" to _draft.value.photos.size)
+            )
             viewModelScope.launch(Dispatchers.IO) {
                 GeoPhotoManager.deleteLocalPhoto(getApplication(), target.uri.toString())
             }
@@ -278,6 +294,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearDropdownFromLevel(levelIndex: Int) {
+        TelemetryManager.logAnalytics(
+            eventName = "dropdown_cleared",
+            screenName = "CAPTURE",
+            extras = mapOf("clearedLevel" to (levelIndex + 1))
+        )
         _draft.update { current ->
             val kept = current.selectedChain.take(levelIndex)
             val fallbackUnitCost = kept.lastOrNull { it.defaultUnitCost != null }?.defaultUnitCost
@@ -343,6 +364,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setManualLocation(lat: Double, lon: Double) {
+        val orig = _draft.value.primaryPhoto
+        val dragMeters = if (orig?.latitude != null && orig.longitude != null) {
+            TelemetryManager.haversineMeters(orig.latitude, orig.longitude, lat, lon)
+        } else null
+        TelemetryManager.logAnalytics(
+            eventName = "gps_pin_adjusted",
+            screenName = "CAPTURE",
+            extras = mapOf("dragDistanceMeters" to (dragMeters?.let { Math.round(it * 10.0) / 10.0 } ?: -1.0))
+        )
         _draft.update { it.copy(manualLatitude = lat, manualLongitude = lon) }
     }
 
@@ -452,9 +482,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         viewModelScope.launch(Dispatchers.IO) {
+            val formDurationMs = (now - d.startedAtMillis).coerceAtLeast(0L)
             dataStore.saveFieldRecord(record)
             _savedRecords.value = dataStore.getAllFieldRecords()
             _draft.value = FieldCaptureDraftState()
+
+            TelemetryManager.logAnalytics(
+                eventName = "record_saved",
+                screenName = "CAPTURE",
+                durationMs = formDurationMs,
+                extras = mapOf(
+                    "photoCount" to record.photos.size,
+                    "dropdownDepth" to d.selectedChain.size,
+                    "amount" to record.amount,
+                    "locationSource" to record.locationSource,
+                    "accuracyMeters" to (record.accuracyMeters ?: -1.0)
+                )
+            )
 
             val cfg = _appConfig.value
             val eligibility = NetworkQualityEvaluator.evaluate(networkState.value, cfg)
@@ -569,6 +613,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        val syncStart = System.currentTimeMillis()
         val result = apiClient.uploadRecordsBatch(
             baseUrl = cfg.apiBaseUrl,
             bearerToken = session.accessToken,
@@ -576,18 +621,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             connectTimeoutMs = cfg.httpConnectTimeoutMs,
             readTimeoutMs = cfg.httpReadTimeoutMs
         )
+        val syncDuration = System.currentTimeMillis() - syncStart
         result.onSuccess { resp ->
             resp.syncedGuids.forEach { guid ->
                 dataStore.updateRecordSyncStatus(guid, SyncStatus.SYNCED, null)
             }
             _savedRecords.value = dataStore.getAllFieldRecords()
             _statusBanner.value = "${resp.acceptedCount} kayıt Oracle API'ye aktarıldı (fotoğraflar cihazda saklandı)."
+            TelemetryManager.logOperational(
+                level = TelemetryLevel.INFO,
+                category = "HTTP_SYNC",
+                eventName = "records_batch_synced",
+                message = "Synced ${resp.acceptedCount} record(s)",
+                durationMs = syncDuration,
+                httpMethod = "POST",
+                httpPath = "/api/v1/records/batch",
+                httpStatusCode = 200,
+                extras = mapOf("acceptedCount" to resp.acceptedCount, "forced" to force)
+            )
+            TelemetryManager.flushQueuedTelemetry(getApplication(), networkState.value)
         }.onFailure { err ->
             pending.forEach { rec ->
                 dataStore.updateRecordSyncStatus(rec.recordGuid, SyncStatus.FAILED, err.localizedMessage)
             }
             _savedRecords.value = dataStore.getAllFieldRecords()
             _statusBanner.value = "Senkronizasyon başarısız: ${err.localizedMessage ?: "Ağ hatası"}"
+            TelemetryManager.logOperational(
+                level = TelemetryLevel.ERROR,
+                category = "HTTP_SYNC",
+                eventName = "records_batch_failed",
+                message = err.localizedMessage ?: "Sync error",
+                durationMs = syncDuration,
+                httpMethod = "POST",
+                httpPath = "/api/v1/records/batch",
+                extras = mapOf("pendingCount" to pending.size)
+            )
         }
     }
 

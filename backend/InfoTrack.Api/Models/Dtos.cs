@@ -67,6 +67,12 @@ public sealed class TypedAppConfigDto
     public bool FileUploadEnabled { get; set; } = false;
     public string FileUploadApiUrl { get; set; } = "https://files.example.local/api/v1/fileupload";
     public bool ShowDebugTabs { get; set; } = false;
+    public bool TelemetryEnabled { get; set; } = true;
+    public string TelemetryMinLogLevel { get; set; } = "INFO";
+    public bool TelemetryAnalyticsEnabled { get; set; } = true;
+    public int TelemetryBatchSize { get; set; } = 100;
+    public int TelemetryLocalMaxRows { get; set; } = 2000;
+    public bool ApiLogEnabled { get; set; } = true;
 }
 
 public sealed class BootstrapResponseDto
@@ -206,4 +212,40 @@ public sealed class AuthTokenResponseDto
     public string SessionGuid { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
     public DateTimeOffset ExpiresAtUtc { get; set; }
+}
+
+// --- Unified Three-Layer Telemetry & API Log DTOs (IT_SYSTEM_LOG) ---
+public sealed class SystemLogItemDto
+{
+    public string LogGuid { get; set; } = Guid.NewGuid().ToString("D");
+    public string Source { get; set; } = "ANDROID";        // ANDROID | API
+    public string Layer { get; set; } = "OPERATIONAL";     // CRASH | OPERATIONAL | ANALYTICS | API
+    public string LogLevel { get; set; } = "INFO";         // TRACE | DEBUG | INFO | WARN | ERROR | FATAL
+    public string? Category { get; set; }
+    public string? EventName { get; set; }
+    public string? Message { get; set; }
+    public string? StackTrace { get; set; }
+    public string? PayloadJson { get; set; }
+    public string? Username { get; set; }
+    public string? DeviceId { get; set; }
+    public string? AppVersion { get; set; }
+    public string? OsVersion { get; set; }
+    public string? ScreenName { get; set; }
+    public string? CorrelationId { get; set; }
+    public string? HttpMethod { get; set; }
+    public string? HttpPath { get; set; }
+    public int? HttpStatusCode { get; set; }
+    public long? DurationMs { get; set; }
+    public DateTimeOffset OccurredAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class TelemetryBatchRequestDto
+{
+    public List<SystemLogItemDto> Logs { get; set; } = [];
+}
+
+public sealed class TelemetryBatchResponseDto
+{
+    public int AcceptedCount { get; set; }
+    public List<string> AcceptedGuids { get; set; } = [];
 }
