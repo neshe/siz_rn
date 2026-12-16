@@ -29,18 +29,31 @@ const KEY_LAST_TASK_ID = 'siz_last_task_id_v1';
 
 class SqliteFieldDataStore {
   private dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
-  private initialized = false;
+  private txQueue: Promise<void> = Promise.resolve();
 
   private async getDb(): Promise<SQLite.SQLiteDatabase> {
     if (!this.dbPromise) {
-      this.dbPromise = SQLite.openDatabaseAsync(DB_NAME);
+      this.dbPromise = (async () => {
+        const db = await SQLite.openDatabaseAsync(DB_NAME);
+        await this.initializeSchema(db);
+        return db;
+      })();
     }
-    const db = await this.dbPromise;
-    if (!this.initialized) {
-      await this.initializeSchema(db);
-      this.initialized = true;
-    }
-    return db;
+    return this.dbPromise;
+  }
+
+  /** Serializes all SQLite transactions so two async callers never nest BEGIN TRANSACTION. */
+  private runExclusive<T>(fn: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> {
+    const run = async (): Promise<T> => {
+      const db = await this.getDb();
+      return fn(db);
+    };
+    const next = this.txQueue.then(run, run);
+    this.txQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   private async initializeSchema(db: SQLite.SQLiteDatabase): Promise<void> {
@@ -353,8 +366,9 @@ class SqliteFieldDataStore {
   }
 
   async replaceDropdownItems(items: DropdownItem[]): Promise<void> {
-    const db = await this.getDb();
-    await this.replaceDropdownItemsInternal(db, items);
+    await this.runExclusive(async (db) => {
+      await this.replaceDropdownItemsInternal(db, items);
+    });
   }
 
   async getAppConfig(): Promise<AppConfig> {
@@ -468,8 +482,8 @@ class SqliteFieldDataStore {
   }
 
   async saveFieldRecord(record: FieldRecordEntity): Promise<void> {
-    const db = await this.getDb();
-    await db.withTransactionAsync(async () => {
+    await this.runExclusive(async (db) => {
+      await db.withTransactionAsync(async () => {
       await db.runAsync(
         `INSERT OR REPLACE INTO field_records (
           record_guid, task_id, task_type_code, task_name, org_unit_id, dynamic_values_json,
@@ -562,13 +576,15 @@ class SqliteFieldDataStore {
         );
       }
     });
+    });
   }
 
   async deleteFieldRecord(recordGuid: string): Promise<void> {
-    const db = await this.getDb();
-    await db.withTransactionAsync(async () => {
-      await db.runAsync('DELETE FROM field_photos WHERE record_guid = ?', [recordGuid]);
-      await db.runAsync('DELETE FROM field_records WHERE record_guid = ?', [recordGuid]);
+    await this.runExclusive(async (db) => {
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM field_photos WHERE record_guid = ?', [recordGuid]);
+        await db.runAsync('DELETE FROM field_records WHERE record_guid = ?', [recordGuid]);
+      });
     });
   }
 
