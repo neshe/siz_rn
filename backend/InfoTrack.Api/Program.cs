@@ -97,6 +97,10 @@ app.Use(async (context, next) =>
                 ? "ERROR"
                 : statusCode >= 400 ? "WARN" : "INFO";
 
+            var reqAppVersion = context.Request.Headers["X-App-Version"].FirstOrDefault();
+            var reqDeviceId = context.Request.Headers["X-Device-Id"].FirstOrDefault();
+            var reqOsVersion = context.Request.Headers["X-Os-Version"].FirstOrDefault();
+
             queue.Enqueue(new SystemLogItemDto
             {
                 LogGuid = Guid.NewGuid().ToString("D"),
@@ -114,6 +118,9 @@ app.Use(async (context, next) =>
                     userAgent = context.Request.Headers.UserAgent.ToString()
                 }),
                 Username = context.User.Identity?.Name ?? "TEST_USER",
+                DeviceId = reqDeviceId,
+                AppVersion = string.IsNullOrWhiteSpace(reqAppVersion) ? "API-1.0.0" : reqAppVersion,
+                OsVersion = reqOsVersion,
                 CorrelationId = correlationId,
                 HttpMethod = context.Request.Method,
                 HttpPath = path,
@@ -284,6 +291,9 @@ api.MapDelete("/records/{recordGuid}", async (string recordGuid, IFieldRepositor
 api.MapPost("/telemetry/batch", async (TelemetryBatchRequestDto batch, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     var fallbackUser = http.User.Identity?.Name ?? "TEST_USER";
+    var headerAppVersion = http.Request.Headers["X-App-Version"].FirstOrDefault();
+    var headerDeviceId = http.Request.Headers["X-Device-Id"].FirstOrDefault();
+    var headerOsVersion = http.Request.Headers["X-Os-Version"].FirstOrDefault();
     foreach (var log in batch.Logs)
     {
         if (string.IsNullOrWhiteSpace(log.LogGuid))
@@ -292,6 +302,12 @@ api.MapPost("/telemetry/batch", async (TelemetryBatchRequestDto batch, HttpConte
             log.Username = fallbackUser;
         if (string.IsNullOrWhiteSpace(log.Source))
             log.Source = "ANDROID";
+        if (string.IsNullOrWhiteSpace(log.AppVersion))
+            log.AppVersion = headerAppVersion;
+        if (string.IsNullOrWhiteSpace(log.DeviceId))
+            log.DeviceId = headerDeviceId;
+        if (string.IsNullOrWhiteSpace(log.OsVersion))
+            log.OsVersion = headerOsVersion;
     }
 
     var accepted = await repo.InsertSystemLogsAsync(batch.Logs, ct);

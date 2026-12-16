@@ -1,6 +1,7 @@
 package com.androsensor.api
 
 import android.os.Build
+import com.androsensor.BuildConfig
 import com.androsensor.data.AppConfig
 import com.androsensor.data.DropdownItem
 import com.androsensor.data.FieldRecordEntity
@@ -286,6 +287,7 @@ class InfoTrackApiClient {
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Content-Encoding", "gzip")
                 setRequestProperty("Accept", "application/json")
+                applyClientHeaders(this)
                 if (!bearerToken.isNullOrBlank()) {
                     setRequestProperty("Authorization", "Bearer $bearerToken")
                 }
@@ -387,12 +389,19 @@ class InfoTrackApiClient {
             }
         }
 
+    private fun applyClientHeaders(conn: HttpURLConnection) {
+        conn.setRequestProperty("X-App-Version", "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        conn.setRequestProperty("X-Device-Id", "${Build.MANUFACTURER}-${Build.MODEL}")
+        conn.setRequestProperty("X-Os-Version", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+    }
+
     private fun getJson(urlStr: String, bearerToken: String?, connectTimeoutMs: Int, readTimeoutMs: Int): JSONObject {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = connectTimeoutMs.coerceIn(1000, 60000)
             readTimeout = readTimeoutMs.coerceIn(1000, 120000)
             setRequestProperty("Accept", "application/json")
+            applyClientHeaders(this)
             if (!bearerToken.isNullOrBlank()) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")
             }
@@ -416,6 +425,7 @@ class InfoTrackApiClient {
             readTimeout = readTimeoutMs.coerceIn(1000, 120000)
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
+            applyClientHeaders(this)
             if (!bearerToken.isNullOrBlank()) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")
             }

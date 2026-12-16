@@ -13,6 +13,7 @@ import com.androsensor.data.SyncStatus
 import com.androsensor.data.TelemetryLevel
 import com.androsensor.network.NetworkTelemetryManager
 import com.androsensor.telemetry.TelemetryManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,6 +111,8 @@ class FieldSyncJobService : JobService() {
                     TelemetryManager.logNonFatal("BG_SYNC", "Background sync failed: ${err.localizedMessage}", err)
                     jobFinished(params, true)
                 }
+            } catch (_: CancellationException) {
+                // Normal JobScheduler stop/reschedule cancellation — not an error.
             } catch (ex: Exception) {
                 TelemetryManager.logNonFatal("BG_SYNC", "Unhandled JobService error", ex)
                 jobFinished(params, true)
