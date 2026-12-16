@@ -9,6 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,9 +46,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -59,6 +65,7 @@ import com.androsensor.ui.NetworkTab
 import com.androsensor.ui.RecordsTab
 import com.androsensor.ui.SettingsTab
 import com.androsensor.ui.theme.AndroSensorTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val titleTr: String, val navLabelTr: String) {
@@ -83,11 +90,33 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun InfoTrackRoot(viewModel: MainViewModel = viewModel()) {
     val appConfig by viewModel.appConfig.collectAsState()
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        if (showSplash) {
+            delay(1100L)
+            showSplash = false
+        }
+    }
+
     AndroSensorTheme(
         themeModeName = appConfig.themeMode,
         colorSchemeName = appConfig.colorScheme
     ) {
-        InfoTrackApp(viewModel = viewModel)
+        Box(modifier = Modifier.fillMaxSize()) {
+            InfoTrackApp(viewModel = viewModel)
+            AnimatedVisibility(
+                visible = showSplash,
+                exit = fadeOut(animationSpec = tween(durationMillis = 350))
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.splash_screen),
+                    contentDescription = "SİZ Açılış Ekranı",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
     }
 }
 
