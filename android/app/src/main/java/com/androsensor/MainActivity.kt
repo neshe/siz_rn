@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -315,18 +319,39 @@ fun InfoTrackApp(viewModel: MainViewModel = viewModel()) {
         topBar = {
             TopAppBar(
                 title = {
+                    val shinyBorder = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.92f),
+                            MaterialTheme.colorScheme.primary,
+                            Color.White.copy(alpha = 0.78f),
+                            MaterialTheme.colorScheme.tertiary
+                        )
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_siz_logo_dark),
-                            contentDescription = "SİZ Logo",
-                            contentScale = ContentScale.Crop,
+                        Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
+                                .size(38.dp)
+                                .shadow(elevation = 4.dp, shape = RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = 1.8.dp,
+                                    brush = shinyBorder,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .padding(1.5.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_siz_logo_dark),
+                                contentDescription = "SİZ Logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
                         Text(
                             text = "SİZ • ${selectedTab.titleTr}",
                             style = MaterialTheme.typography.titleMedium,
