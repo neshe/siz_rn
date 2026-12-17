@@ -3,10 +3,12 @@ import * as SQLite from 'expo-sqlite';
 import {
   AppConfig,
   AuthSessionState,
+  buildPointWkt,
   DEFAULT_APP_CONFIG,
   DropdownItem,
   FieldPhotoEntity,
   FieldRecordEntity,
+  GeometryType,
   GpsBreadcrumb,
   SyncStatus,
   TaskDefinition,
@@ -101,6 +103,8 @@ class SqliteFieldDataStore {
         amount INTEGER NOT NULL DEFAULT 1,
         estimated_cost REAL,
         currency_code TEXT NOT NULL DEFAULT 'USD',
+        geometry_type TEXT NOT NULL DEFAULT 'POINT',
+        geometry_wkt TEXT,
         latitude REAL,
         longitude REAL,
         altitude_meters REAL,
@@ -194,6 +198,8 @@ class SqliteFieldDataStore {
       'ALTER TABLE field_records ADD COLUMN task_name TEXT',
       'ALTER TABLE field_records ADD COLUMN org_unit_id INTEGER',
       'ALTER TABLE field_records ADD COLUMN dynamic_values_json TEXT',
+      "ALTER TABLE field_records ADD COLUMN geometry_type TEXT NOT NULL DEFAULT 'POINT'",
+      'ALTER TABLE field_records ADD COLUMN geometry_wkt TEXT',
     ];
     for (const stmt of alterCols) {
       try {
@@ -201,6 +207,18 @@ class SqliteFieldDataStore {
       } catch {
         // Column already exists
       }
+    }
+
+    // Migrate any existing local SQLite x/y coordinates into OGC WKT: POINT (lon lat)
+    try {
+      await db.runAsync(
+        `UPDATE field_records
+         SET geometry_type = COALESCE(geometry_type, 'POINT'),
+             geometry_wkt = 'POINT (' || longitude || ' ' || latitude || ')'
+         WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND (geometry_wkt IS NULL OR geometry_wkt = '')`,
+      );
+    } catch {
+      // ignore
     }
 
     // If an older install created field_records with level1_item_id / selected_item_id NOT NULL,
@@ -489,14 +507,14 @@ class SqliteFieldDataStore {
           record_guid, task_id, task_type_code, task_name, org_unit_id, dynamic_values_json,
           level1_item_id, level2_item_id, level3_item_id, selected_item_id,
           dropdown_path_label, dropdown_path_json, notes, amount, estimated_cost, currency_code,
-          latitude, longitude, altitude_meters, accuracy_meters, location_provider, location_source,
+          geometry_type, geometry_wkt, latitude, longitude, altitude_meters, accuracy_meters, location_provider, location_source,
           location_fix_age_seconds, orig_latitude, orig_longitude, orig_accuracy_meters,
           orig_location_provider, orig_location_source, used_satellites, total_satellites,
           recovery_latitude, recovery_longitude, recovery_accuracy_meters, recovery_captured_at_millis,
           network_transport, network_quality_label, cellular_type, signal_dbm, signal_level,
           downstream_kbps, upstream_kbps, captured_at_millis, sync_status, sync_error
         ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )`,
         [
           record.recordGuid,
@@ -515,6 +533,8 @@ class SqliteFieldDataStore {
           record.amount,
           record.estimatedCost ?? null,
           record.currencyCode || 'USD',
+          record.geometryType || 'POINT',
+          record.geometryWkt ?? buildPointWkt(record.longitude, record.latitude),
           record.latitude ?? null,
           record.longitude ?? null,
           record.altitudeMeters ?? null,
@@ -627,6 +647,13 @@ class SqliteFieldDataStore {
         amount: Number(r.amount ?? 1),
         estimatedCost: r.estimated_cost == null ? null : Number(r.estimated_cost),
         currencyCode: String(r.currency_code || 'USD'),
+        geometryType: (r.geometry_type as GeometryType) || 'POINT',
+        geometryWkt:
+          r.geometry_wkt ??
+          buildPointWkt(
+            r.longitude == null ? null : Number(r.longitude),
+            r.latitude == null ? null : Number(r.latitude),
+          ),
         latitude: r.latitude == null ? null : Number(r.latitude),
         longitude: r.longitude == null ? null : Number(r.longitude),
         altitudeMeters: r.altitude_meters == null ? null : Number(r.altitude_meters),

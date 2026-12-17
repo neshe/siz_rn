@@ -6,6 +6,7 @@ import {
   Animated,
   FlatList,
   Image,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -117,9 +118,61 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const [showPendingLayer, setShowPendingLayer] = useState(true);
   const [previewPhoto, setPreviewPhoto] = useState<FieldPhotoEntity | null>(null);
   const [taskModalVisible, setTaskModalVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const slideAnim = useRef(new Animated.Value(0)).current;
   const listRef = useRef<FlatList<UnifiedMapRecord> | null>(null);
+  const captureScrollRef = useRef<any>(null);
+  const captureScrollYRef = useRef(0);
+  const focusedInputRef = useRef<any>(null);
+  const keyboardHeightRef = useRef(0);
+
+  const scrollFocusedInputIntoView = (target: any, kbHeight: number) => {
+    if (!target || typeof target.measureInWindow !== 'function') return;
+    if (kbHeight <= 0) return;
+    target.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+      if (typeof y !== 'number' || typeof h !== 'number') return;
+      const inputBottom = y + h;
+      const visibleBottom = windowHeight - kbHeight - 28;
+      if (inputBottom > visibleBottom) {
+        const delta = inputBottom - visibleBottom;
+        captureScrollRef.current?.scrollTo({
+          y: Math.max(0, captureScrollYRef.current + delta),
+          animated: true,
+        });
+      }
+    });
+  };
+
+  const handleCaptureInputFocus = (target: any) => {
+    focusedInputRef.current = target;
+    setTimeout(() => {
+      scrollFocusedInputIntoView(target, keyboardHeightRef.current || 300);
+    }, 160);
+  };
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const h = e.endCoordinates?.height ?? 0;
+      keyboardHeightRef.current = h;
+      setKeyboardHeight(h);
+      if (focusedInputRef.current) {
+        setTimeout(() => {
+          scrollFocusedInputIntoView(focusedInputRef.current, h);
+        }, 100);
+      }
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      keyboardHeightRef.current = 0;
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [windowHeight]);
 
   // Keep capture sheet open automatically once a photo is captured
   useEffect(() => {
@@ -345,8 +398,17 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
       </View>
 
       <ScrollView
+        ref={captureScrollRef}
         style={{ flex: 1 }}
-        contentContainerStyle={styles.sheetScroll}
+        onScroll={(e) => {
+          captureScrollYRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        contentContainerStyle={[
+          styles.sheetScroll,
+          keyboardHeight > 0 && { paddingBottom: keyboardHeight + 80 },
+        ]}
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
       >
         {/* Active Task Selector Banner (remembered across repeated entries) */}
@@ -489,6 +551,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
               onChangeValue={updateDynamicField}
               onSelectCascading={selectDropdownAtLevel}
               onClearCascadingFromLevel={clearDropdownFromLevel}
+              onInputFocus={handleCaptureInputFocus}
             />
           </SectionCard>
         ) : null}
@@ -508,6 +571,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             <TextInput
               value={draft.notes}
               onChangeText={updateNotes}
+              onFocus={(e) => handleCaptureInputFocus(e.target)}
               placeholder="Durum, saha gözlemi, ek açıklama..."
               placeholderTextColor={colors.onSurfaceVariant}
               multiline
@@ -529,6 +593,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                 <TextInput
                   value={draft.notes}
                   onChangeText={updateNotes}
+                  onFocus={(e) => handleCaptureInputFocus(e.target)}
                   placeholder="Durum, konum detayı..."
                   placeholderTextColor={colors.onSurfaceVariant}
                   multiline
@@ -568,6 +633,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                     <TextInput
                       value={draft.amountText}
                       onChangeText={updateAmountText}
+                      onFocus={(e) => handleCaptureInputFocus(e.target)}
                       keyboardType="number-pad"
                       style={[styles.amountTextInput, { color: colors.onSurface }]}
                     />
@@ -586,6 +652,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                   <TextInput
                     value={draft.estimatedCostText}
                     onChangeText={updateEstimatedCost}
+                    onFocus={(e) => handleCaptureInputFocus(e.target)}
                     keyboardType="decimal-pad"
                     placeholder="0.00"
                     placeholderTextColor={colors.onSurfaceVariant}
@@ -923,16 +990,18 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
 
                   <View style={styles.expandedBlock}>
                     <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
-                      Konum
+                      Konum ({item.geometryType || 'POINT'})
                     </Text>
                     <Text style={[styles.coordMono, { color: colors.onSurface }]}>
-                      {item.latitude != null && item.longitude != null
-                        ? `${item.latitude.toFixed(6)}, ${item.longitude.toFixed(6)}${
-                            item.accuracyMeters != null
-                              ? ` (±${item.accuracyMeters.toFixed(1)}m)`
-                              : ''
-                          } • ${item.locationSource}`
-                        : 'Konum bilgisi yok'}
+                      {item.geometryWkt
+                        ? item.geometryWkt
+                        : item.latitude != null && item.longitude != null
+                          ? `${item.latitude.toFixed(6)}, ${item.longitude.toFixed(6)}`
+                          : 'Konum bilgisi yok'}
+                      {item.accuracyMeters != null
+                        ? ` (±${item.accuracyMeters.toFixed(1)}m)`
+                        : ''}
+                      {` • ${item.locationSource}`}
                     </Text>
                     {item.recoveryLatitude != null && item.recoveryLongitude != null ? (
                       <Text style={[styles.coordMono, { color: SIGNAL_GREEN }]}>
@@ -958,32 +1027,59 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                   ) : null}
 
                   <View style={styles.expandedFooter}>
-                    {item.canDelete ? (
-                      <TouchableOpacity
-                        style={[styles.smallBtn, { backgroundColor: colors.errorContainer }]}
-                        onPress={() => confirmDelete(item)}
-                      >
-                        <MaterialIcons
-                          name="delete-outline"
-                          size={15}
-                          color={colors.onErrorContainer}
-                        />
-                        <Text style={[styles.smallBtnText, { color: colors.onErrorContainer }]}>
-                          Kaydı Sil
-                        </Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={styles.inlineReadOnly}>
+                    {!item.canDelete ? (
+                      <View style={[styles.inlineReadOnly, { flex: 1 }]}>
                         <MaterialIcons
                           name="lock-outline"
                           size={14}
                           color={colors.onSurfaceVariant}
                         />
-                        <Text style={[styles.recordMeta, { color: colors.onSurfaceVariant }]}>
-                          {item.createdBy} tarafından oluşturuldu (salt okunur)
+                        <Text
+                          style={[styles.recordMeta, { color: colors.onSurfaceVariant, flex: 1 }]}
+                          numberOfLines={2}
+                        >
+                          Yalnızca oluşturan ({item.createdBy}) veya yetkili yönetici silebilir
                         </Text>
                       </View>
-                    )}
+                    ) : null}
+
+                    <TouchableOpacity
+                      disabled={!item.canDelete}
+                      style={[
+                        styles.smallBtn,
+                        {
+                          backgroundColor: item.canDelete
+                            ? colors.errorContainer
+                            : colors.surface,
+                          borderColor: colors.outline,
+                          borderWidth: item.canDelete ? 0 : 1,
+                          opacity: item.canDelete ? 1 : 0.45,
+                        },
+                      ]}
+                      onPress={() => confirmDelete(item)}
+                    >
+                      <MaterialIcons
+                        name="delete-outline"
+                        size={15}
+                        color={
+                          item.canDelete
+                            ? colors.onErrorContainer
+                            : colors.onSurfaceVariant
+                        }
+                      />
+                      <Text
+                        style={[
+                          styles.smallBtnText,
+                          {
+                            color: item.canDelete
+                              ? colors.onErrorContainer
+                              : colors.onSurfaceVariant,
+                          },
+                        ]}
+                      >
+                        Kaydı Sil
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                 </View>
               ) : null}
@@ -1206,7 +1302,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             style={[
               styles.phoneSheet,
               {
-                height: `${Math.round(sheetHeightFraction * 100)}%`,
+                height: keyboardHeight > 0 ? '92%' : `${Math.round(sheetHeightFraction * 100)}%`,
                 backgroundColor: `${colors.surface}F7`,
                 borderColor: `${colors.outline}88`,
                 transform: [{ translateY: sheetTranslateY }],

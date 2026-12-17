@@ -25,6 +25,7 @@ import { formatFriendlyError } from '../utils/friendlyError';
 import {
   AppConfig,
   AuthSessionState,
+  buildPointWkt,
   DEFAULT_APP_CONFIG,
   DropdownItem,
   DynamicFieldValueItem,
@@ -274,13 +275,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => clearInterval(timer);
   }, []);
 
-  const currentUsername = authSession.username || 'TEST_USER';
+  const currentUsername =
+    authSession.username || appConfig.testUsername?.trim() || 'TEST_USER';
 
   const refreshNearbyRecords = useCallback(async (silent: boolean = false) => {
     const cfg = configRef.current;
     const loc = locationRef.current;
     const lat = loc.latitude ?? cfg.mapDefaultCenterLat;
     const lon = loc.longitude ?? cfg.mapDefaultCenterLon;
+    const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
     setIsLoadingNearby(true);
     setActiveProgressText('Çevredeki kayıtlar getiriliyor...');
     try {
@@ -292,6 +295,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cfg.mapNearbyRadiusMeters,
         cfg.mapNearbyMaxRecords,
         cfg.httpReadTimeoutMs,
+        activeUser,
       );
       setRemoteRecords(resp.records);
       lastNearbyFetchRef.current = { lat, lon, at: Date.now() };
@@ -344,11 +348,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const startMs = Date.now();
     setActiveProgressText(`${pending.length} kayıt sunucuya aktarılıyor...`);
     try {
+      const activeUser = session.username || cfg.testUsername?.trim() || 'TEST_USER';
       const resp = await apiClient.uploadRecordsBatch(
         cfg.apiBaseUrl,
         session.accessToken,
         pending,
         cfg.httpReadTimeoutMs,
+        activeUser,
       );
       const durationMs = Date.now() - startMs;
       for (const guid of resp.syncedGuids) {
@@ -901,6 +907,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const signalDbm = net.transport === 'WIFI' ? net.wifiRssiDbm : net.cellularDbm;
     const signalLevel = net.transport === 'WIFI' ? net.wifiSignalLevel : net.cellularLevel;
 
+    const finalLat = hasManual ? d.manualLatitude : primary?.latitude ?? loc.latitude;
+    const finalLon = hasManual ? d.manualLongitude : primary?.longitude ?? loc.longitude;
+
     const record: FieldRecordEntity = {
       recordGuid: d.recordGuid,
       taskId: task?.id ?? null,
@@ -919,8 +928,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       amount: d.amount,
       estimatedCost: Number.isFinite(parsedCost) ? parsedCost : null,
       currencyCode: deepest?.currencyCode || 'USD',
-      latitude: hasManual ? d.manualLatitude : primary?.latitude ?? loc.latitude,
-      longitude: hasManual ? d.manualLongitude : primary?.longitude ?? loc.longitude,
+      geometryType: 'POINT',
+      geometryWkt: buildPointWkt(finalLon, finalLat),
+      latitude: finalLat,
+      longitude: finalLon,
       altitudeMeters: primary?.altitudeMeters ?? loc.altitudeMeters,
       accuracyMeters: primary?.accuracyMeters ?? loc.horizontalAccuracyMeters,
       locationProvider: hasManual ? 'MANUAL_MAP' : primary?.provider ?? loc.provider,
@@ -987,11 +998,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [draft, activeTask, userAccess.orgUnitId, syncPendingRecordsInternal]);
 
-  // Unified deduplicated list of local + nearby DB records with ownership flags
+  // Unified deduplicated list of local + nearby DB records with ownership + admin scope flags
   const unifiedRecords = useMemo<UnifiedMapRecord[]>(() => {
     const me = currentUsername.toUpperCase();
-    const localMap = new Map<string, FieldRecordEntity>();
-    savedRecords.forEach((r) => localMap.set(r.recordGuid, r));
+    const canAdminDeleteOrg = (orgUnitId: number | null) =>
+      userAccess.canDeleteAnyInScope &&
+      (orgUnitId == null ||
+        userAccess.allowedOrgUnitIds.length === 0 ||
+        userAccess.allowedOrgUnitIds.includes(orgUnitId));
 
     const out: UnifiedMapRecord[] = [];
     const seen = new Set<string>();
@@ -1002,6 +1016,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const remoteMatch = remoteRecords.find((r) => r.recordGuid === loc.recordGuid);
       const owner = remoteMatch?.username || currentUsername;
       const isMine = owner.toUpperCase() === me;
+      const recOrgId = remoteMatch?.orgUnitId ?? loc.orgUnitId;
+      const canDelete = isMine || canAdminDeleteOrg(recOrgId);
       const origin: UnifiedMapRecord['origin'] =
         loc.syncStatus === 'SYNCED'
           ? isMine
@@ -1015,7 +1031,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recordGuid: loc.recordGuid,
         origin,
         createdBy: owner,
-        canDelete: isMine,
+        canDelete,
         taskId: loc.taskId,
         taskTypeCode: loc.taskTypeCode,
         taskName: loc.taskName,
@@ -1025,6 +1041,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         amount: loc.amount,
         estimatedCost: loc.estimatedCost,
         currencyCode: loc.currencyCode,
+        geometryType: loc.geometryType || 'POINT',
+        geometryWkt: loc.geometryWkt ?? buildPointWkt(loc.longitude, loc.latitude),
         latitude: loc.latitude,
         longitude: loc.longitude,
         accuracyMeters: loc.accuracyMeters,
@@ -1050,11 +1068,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (seen.has(rem.recordGuid)) continue;
       seen.add(rem.recordGuid);
       const isMine = rem.username.toUpperCase() === me;
+      const canDelete = isMine || canAdminDeleteOrg(rem.orgUnitId);
       out.push({
         recordGuid: rem.recordGuid,
         origin: isMine ? 'DB_OWN' : 'DB_OTHER',
         createdBy: rem.username,
-        canDelete: isMine,
+        canDelete,
         taskId: rem.taskId,
         taskTypeCode: rem.taskTypeCode,
         taskName: rem.taskName,
@@ -1064,6 +1083,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         amount: rem.amount,
         estimatedCost: rem.estimatedCost,
         currencyCode: rem.currencyCode,
+        geometryType: rem.geometryType || 'POINT',
+        geometryWkt: rem.geometryWkt ?? buildPointWkt(rem.longitude, rem.latitude),
         latitude: rem.latitude,
         longitude: rem.longitude,
         accuracyMeters: rem.accuracyMeters,
@@ -1084,18 +1105,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     return out.sort((a, b) => b.capturedAtMillis - a.capturedAtMillis);
-  }, [savedRecords, remoteRecords, currentUsername]);
+  }, [savedRecords, remoteRecords, currentUsername, userAccess.canDeleteAnyInScope, userAccess.allowedOrgUnitIds]);
 
   const deleteSavedRecord = useCallback(async (record: FieldRecordEntity) => {
     setIsBusy(true);
     try {
       if (record.syncStatus === 'SYNCED') {
         const cfg = configRef.current;
+        const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
         const res = await apiClient.deleteRecord(
           cfg.apiBaseUrl,
           sessionRef.current.accessToken,
           record.recordGuid,
           cfg.httpReadTimeoutMs,
+          activeUser,
         );
         if (res.forbidden) {
           setStatusBanner(res.error || 'Bu kaydı yalnızca oluşturan kullanıcı silebilir.');
@@ -1133,11 +1156,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsBusy(true);
       try {
         const cfg = configRef.current;
+        const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
         const res = await apiClient.deleteRecord(
           cfg.apiBaseUrl,
           sessionRef.current.accessToken,
           record.recordGuid,
           cfg.httpReadTimeoutMs,
+          activeUser,
         );
         if (res.forbidden) {
           setStatusBanner(res.error || 'Bu kaydı yalnızca oluşturan kullanıcı silebilir.');
@@ -1161,16 +1186,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveProgressText('Ayarlar ve görev tanımları çekiliyor...');
     try {
       const cfg = configRef.current;
+      const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
       const payload = await apiClient.fetchBootstrap(
         cfg.apiBaseUrl,
         sessionRef.current.accessToken,
-        sessionRef.current.username,
+        activeUser,
         cfg.httpReadTimeoutMs,
       );
       const merged: AppConfig = {
         ...payload.config,
         themeMode: cfg.themeMode,
         colorScheme: cfg.colorScheme,
+        testUsername: cfg.testUsername,
       };
       await localStore.replaceDropdownItems(payload.dropdownItems);
       await localStore.saveAppConfig(merged);

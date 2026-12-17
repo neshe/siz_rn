@@ -4,9 +4,11 @@ import { Platform } from 'react-native';
 import {
   AppConfig,
   BatchSyncResult,
+  buildPointWkt,
   DEFAULT_APP_CONFIG,
   DropdownItem,
   FieldRecordEntity,
+  GeometryType,
   LdapLoginResult,
   PhotoQualityLevelName,
   RemoteFieldRecord,
@@ -43,7 +45,10 @@ export function getOsVersionLabel(): string {
   return `${osName} ${ver}`;
 }
 
-function getClientHeaders(bearerToken?: string | null): Record<string, string> {
+function getClientHeaders(
+  bearerToken?: string | null,
+  testUsername?: string | null,
+): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-App-Version': getAppVersionLabel(),
@@ -52,6 +57,8 @@ function getClientHeaders(bearerToken?: string | null): Record<string, string> {
   };
   if (bearerToken && bearerToken.trim().length > 0) {
     headers.Authorization = `Bearer ${bearerToken}`;
+  } else if (testUsername && testUsername.trim().length > 0) {
+    headers['X-Test-Username'] = testUsername.trim();
   }
   return headers;
 }
@@ -93,7 +100,7 @@ export class InfoTrackApiClient {
     const url = `${trimBaseUrl(baseUrl)}/api/v1/bootstrap${query}`;
     const res = await fetchWithTimeout(
       url,
-      { method: 'GET', headers: getClientHeaders(bearerToken) },
+      { method: 'GET', headers: getClientHeaders(bearerToken, username) },
       timeoutMs,
     );
     const text = await res.text();
@@ -250,6 +257,7 @@ export class InfoTrackApiClient {
     bearerToken: string | null,
     records: FieldRecordEntity[],
     timeoutMs: number = 15000,
+    testUsername?: string | null,
   ): Promise<BatchSyncResult> {
     const deviceId = getDeviceIdLabel();
     const payload = {
@@ -286,6 +294,8 @@ export class InfoTrackApiClient {
         amount: rec.amount,
         estimatedCost: rec.estimatedCost,
         currencyCode: rec.currencyCode,
+        geometryType: rec.geometryType || 'POINT',
+        geometryWkt: rec.geometryWkt ?? buildPointWkt(rec.longitude, rec.latitude),
         latitude: rec.latitude,
         longitude: rec.longitude,
         altitudeMeters: rec.altitudeMeters,
@@ -340,7 +350,7 @@ export class InfoTrackApiClient {
       {
         method: 'POST',
         headers: {
-          ...getClientHeaders(bearerToken),
+          ...getClientHeaders(bearerToken, testUsername),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
@@ -424,6 +434,7 @@ export class InfoTrackApiClient {
     radiusMeters: number,
     limit: number = 200,
     timeoutMs: number = 15000,
+    testUsername?: string | null,
   ): Promise<{ radiusMeters: number; records: RemoteFieldRecord[] }> {
     const params: string[] = [
       `radiusMeters=${encodeURIComponent(String(radiusMeters))}`,
@@ -436,7 +447,7 @@ export class InfoTrackApiClient {
     const url = `${trimBaseUrl(baseUrl)}/api/v1/records/nearby?${params.join('&')}`;
     const res = await fetchWithTimeout(
       url,
-      { method: 'GET', headers: getClientHeaders(bearerToken) },
+      { method: 'GET', headers: getClientHeaders(bearerToken, testUsername) },
       timeoutMs,
     );
     const text = await res.text();
@@ -463,6 +474,13 @@ export class InfoTrackApiClient {
       amount: Number(r.amount ?? 1),
       estimatedCost: r.estimatedCost == null ? null : Number(r.estimatedCost),
       currencyCode: String(r.currencyCode || 'USD'),
+      geometryType: (r.geometryType as GeometryType) || 'POINT',
+      geometryWkt:
+        r.geometryWkt ??
+        buildPointWkt(
+          r.longitude == null ? null : Number(r.longitude),
+          r.latitude == null ? null : Number(r.latitude),
+        ),
       latitude: r.latitude == null ? null : Number(r.latitude),
       longitude: r.longitude == null ? null : Number(r.longitude),
       accuracyMeters: r.accuracyMeters == null ? null : Number(r.accuracyMeters),
@@ -488,13 +506,14 @@ export class InfoTrackApiClient {
     bearerToken: string | null,
     recordGuid: string,
     timeoutMs: number = 15000,
+    testUsername?: string | null,
   ): Promise<{ ok: boolean; forbidden?: boolean; error?: string }> {
     try {
       const res = await fetchWithTimeout(
         `${trimBaseUrl(baseUrl)}/api/v1/records/${encodeURIComponent(recordGuid)}`,
         {
           method: 'DELETE',
-          headers: getClientHeaders(bearerToken),
+          headers: getClientHeaders(bearerToken, testUsername),
         },
         timeoutMs,
       );

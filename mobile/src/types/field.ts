@@ -136,6 +136,7 @@ export interface AppConfig {
   apiLogEnabled: boolean;
   themeMode: ThemeMode;
   colorScheme: AppColorScheme;
+  testUsername: string;
   lastBootstrapSyncMillis: number | null;
 }
 
@@ -182,8 +183,26 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   apiLogEnabled: true,
   themeMode: 'SYSTEM',
   colorScheme: 'OCEAN',
+  testUsername: 'TEST_USER',
   lastBootstrapSyncMillis: null,
 };
+
+export type GeometryType =
+  | 'POINT'
+  | 'LINESTRING'
+  | 'POLYGON'
+  | 'MULTIPOINT'
+  | 'MULTILINESTRING'
+  | 'MULTIPOLYGON';
+
+export function buildPointWkt(
+  longitude: number | null | undefined,
+  latitude: number | null | undefined,
+): string | null {
+  if (longitude == null || latitude == null) return null;
+  if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return null;
+  return `POINT (${longitude.toFixed(7)} ${latitude.toFixed(7)})`;
+}
 
 export type LocationSource = 'LIVE_GPS' | 'CACHED_LAST_GOOD' | 'MANUAL_ADJUSTED' | 'NONE';
 
@@ -331,6 +350,8 @@ export interface FieldRecordEntity {
   amount: number;
   estimatedCost: number | null;
   currencyCode: string;
+  geometryType: GeometryType;
+  geometryWkt: string | null;
   latitude: number | null;
   longitude: number | null;
   altitudeMeters: number | null;
@@ -474,6 +495,8 @@ export interface RemoteFieldRecord {
   amount: number;
   estimatedCost: number | null;
   currencyCode: string;
+  geometryType: GeometryType;
+  geometryWkt: string | null;
   latitude: number | null;
   longitude: number | null;
   accuracyMeters: number | null;
@@ -503,6 +526,8 @@ export interface UnifiedMapRecord {
   amount: number;
   estimatedCost: number | null;
   currencyCode: string;
+  geometryType: GeometryType;
+  geometryWkt: string | null;
   latitude: number | null;
   longitude: number | null;
   accuracyMeters: number | null;

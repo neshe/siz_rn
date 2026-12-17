@@ -23,6 +23,7 @@ interface DynamicTaskFormProps {
   onChangeValue: (fieldCode: string, value: string) => void;
   onSelectCascading: (levelIndex: number, item: DropdownItem) => void;
   onClearCascadingFromLevel: (levelIndex: number) => void;
+  onInputFocus?: (target: any) => void;
 }
 
 function parseOptions(optionsJson?: string | null): string[] {
@@ -81,6 +82,7 @@ export const DynamicTaskForm: React.FC<DynamicTaskFormProps> = ({
   onChangeValue,
   onSelectCascading,
   onClearCascadingFromLevel,
+  onInputFocus,
 }) => {
   const { colors } = useTheme();
   const { isWideLayout } = useResponsive();
@@ -332,6 +334,7 @@ export const DynamicTaskForm: React.FC<DynamicTaskFormProps> = ({
             <TextInput
               value={val}
               onChangeText={(txt) => onChangeValue(field.code, txt)}
+              onFocus={(e) => onInputFocus?.(e.target)}
               placeholder={field.placeholder || 'YYYY-AA-GG'}
               placeholderTextColor={colors.onSurfaceVariant}
               style={[
@@ -363,6 +366,7 @@ export const DynamicTaskForm: React.FC<DynamicTaskFormProps> = ({
           <TextInput
             value={val}
             onChangeText={(txt) => onChangeValue(field.code, txt.replace(/[^0-9.,-]/g, ''))}
+            onFocus={(e) => onInputFocus?.(e.target)}
             placeholder={field.placeholder || '0'}
             placeholderTextColor={colors.onSurfaceVariant}
             keyboardType="decimal-pad"
@@ -386,6 +390,7 @@ export const DynamicTaskForm: React.FC<DynamicTaskFormProps> = ({
           <TextInput
             value={val}
             onChangeText={(txt) => onChangeValue(field.code, txt)}
+            onFocus={(e) => onInputFocus?.(e.target)}
             placeholder={field.placeholder || ''}
             placeholderTextColor={colors.onSurfaceVariant}
             multiline
@@ -410,6 +415,7 @@ export const DynamicTaskForm: React.FC<DynamicTaskFormProps> = ({
         <TextInput
           value={val}
           onChangeText={(txt) => onChangeValue(field.code, txt)}
+          onFocus={(e) => onInputFocus?.(e.target)}
           placeholder={field.placeholder || ''}
           placeholderTextColor={colors.onSurfaceVariant}
           style={[

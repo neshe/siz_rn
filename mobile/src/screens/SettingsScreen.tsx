@@ -1,6 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -44,6 +45,7 @@ export const SettingsScreen: React.FC = () => {
   } = useApp();
 
   const [apiUrlInput, setApiUrlInput] = useState(appConfig.apiBaseUrl);
+  const [testUserInput, setTestUserInput] = useState(appConfig.testUsername || 'TEST_USER');
   const [username, setUsername] = useState(authSession.username || '');
   const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -51,6 +53,10 @@ export const SettingsScreen: React.FC = () => {
   useEffect(() => {
     setApiUrlInput(appConfig.apiBaseUrl);
   }, [appConfig.apiBaseUrl]);
+
+  useEffect(() => {
+    setTestUserInput(appConfig.testUsername || 'TEST_USER');
+  }, [appConfig.testUsername]);
 
   const sessionValid = isAuthSessionValid(authSession);
 
@@ -158,6 +164,44 @@ export const SettingsScreen: React.FC = () => {
           }}
         />
       </View>
+
+      {!sessionValid ? (
+        <View style={{ gap: 6, marginTop: 6 }}>
+          <Text style={[styles.subLabel, { color: colors.onSurfaceVariant }]}>
+            Test Kullanıcısı (Girişsiz Rol & Yetki Testi)
+          </Text>
+          <TextInput
+            value={testUserInput}
+            onChangeText={setTestUserInput}
+            placeholder="TEST_USER veya ahmet.yilmaz"
+            placeholderTextColor={colors.onSurfaceVariant}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.surfaceVariant,
+                borderColor: colors.outline,
+                color: colors.onSurface,
+              },
+            ]}
+          />
+          <ActionButton
+            label="Kullanıcıyı Uygula ve Yetkileri Çek"
+            variant="secondary"
+            disabled={isBusy || !testUserInput.trim()}
+            onPress={() => {
+              const nextUser = testUserInput.trim();
+              updateConfig((prev) => ({
+                ...prev,
+                apiBaseUrl: apiUrlInput.trim(),
+                testUsername: nextUser,
+              }));
+              void refreshFromOracleApi();
+            }}
+          />
+        </View>
+      ) : null}
     </SectionCard>
   );
 
@@ -378,35 +422,42 @@ export const SettingsScreen: React.FC = () => {
   );
 
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={[
-        styles.content,
-        { paddingHorizontal: horizontalPadding },
-      ]}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      {isWideLayout ? (
-        <View style={styles.tabletColumns}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.content,
+          { paddingHorizontal: horizontalPadding },
+        ]}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+      >
+        {isWideLayout ? (
+          <View style={styles.tabletColumns}>
+            <View style={styles.col}>
+              {appearanceCard}
+              {apiCard}
+              {aboutCard}
+            </View>
+            <View style={styles.col}>
+              {policiesCard}
+              {authCard}
+            </View>
+          </View>
+        ) : (
           <View style={styles.col}>
             {appearanceCard}
             {apiCard}
-            {aboutCard}
-          </View>
-          <View style={styles.col}>
             {policiesCard}
             {authCard}
+            {aboutCard}
           </View>
-        </View>
-      ) : (
-        <View style={styles.col}>
-          {appearanceCard}
-          {apiCard}
-          {policiesCard}
-          {authCard}
-          {aboutCard}
-        </View>
-      )}
-    </ScrollView>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 };
 
