@@ -44,7 +44,8 @@ info_track_app_rn/
 │   ├── 14_migration_telemetry_ios_source.sql          # IT_SYSTEM_LOG.SOURCE için 'IOS' kısıt güncellemesi
 │   ├── 15_migration_wkt_geometry.sql                  # GEOMETRY_TYPE + GEOMETRY_WKT (OGC WKT CLOB) kolonları ve mevcut X/Y göçü
 │   ├── 16_seed_test_roles_users_tasks.sql             # Genişletilmiş test rolleri, konum birimleri, test kullanıcıları ve görevler
-│   └── 17_migration_task_type_icons.sql               # IT_TASK_TYPE.ICON_CODE kolonu ve 16 ikonluk harita ikon seti seed'i
+│   ├── 17_migration_task_type_icons.sql               # IT_TASK_TYPE.ICON_CODE kolonu ve 16 ikonluk harita ikon seti seed'i
+│   └── 18_migration_pkg_infotrack.sql                 # Oracle PL/SQL paketi (PKG_INFOTRACK: nearby, soft-delete, bootstrap, OTP, telemetry JSON_TABLE, server validation)
 ├── backend/
 │   └── InfoTrack.Api/                                 # .NET 10 ASP.NET Core Minimal REST API
 │       ├── InfoTrack.Api.csproj                       # .NET 10, Dapper, Oracle.ManagedDataAccess.Core, JWT, LDAP
@@ -214,9 +215,9 @@ info_track_app_rn/
 
 ### 5.2 Migration Çalıştırma Sırası
 - **Sıfırdan Kurulum:**
-  `01_ddl_schema.sql` → `02_dml_seed_data.sql` → `03_views.sql` → `11_migration_system_log.sql` → `12_migration_map_nearby_config.sql` → `13_migration_dynamic_tasks_and_roles.sql` → `14_migration_telemetry_ios_source.sql` → `15_migration_wkt_geometry.sql` → `16_seed_test_roles_users_tasks.sql` *(opsiyonel test verisi)* → `17_migration_task_type_icons.sql`.
+  `01_ddl_schema.sql` → `02_dml_seed_data.sql` → `03_views.sql` → `11_migration_system_log.sql` → `12_migration_map_nearby_config.sql` → `13_migration_dynamic_tasks_and_roles.sql` → `14_migration_telemetry_ios_source.sql` → `15_migration_wkt_geometry.sql` → `16_seed_test_roles_users_tasks.sql` *(opsiyonel test verisi)* → `17_migration_task_type_icons.sql` → `18_migration_pkg_infotrack.sql`.
 - **Mevcut Veritabanı Güncelleme:**
-  `04`–`17` arası tüm scriptler **idempotent** (tekrar çalıştırılabilir) olarak yazılmıştır. `15_migration_wkt_geometry.sql` mevcut tüm `LATITUDE`/`LONGITUDE` satırlarını otomatik olarak `POINT (lon lat)` WKT formatına taşır.
+  `04`–`18` arası tüm scriptler **idempotent** (tekrar çalıştırılabilir) olarak yazılmıştır. `18_migration_pkg_infotrack.sql` dosyası `PKG_INFOTRACK` PL/SQL paketini (scoped nearby + SQL Haversine, atomic soft-delete, tek çağrılık user-scoped bootstrap, atomic SMS OTP, `JSON_TABLE` telemetri ve `SERVER_VALIDATION_MODE`) oluşturur.
 
 ---
 
@@ -242,6 +243,7 @@ info_track_app_rn/
 | `SYNC_MIN_NETWORK_TYPE` | `CELLULAR_4G` | SYNC | Otomatik aktarım eşiği (`ANY`, `CELLULAR_3G`, `CELLULAR_4G`, `WIFI_ONLY`). |
 | `SYNC_MIN_SIGNAL_LEVEL` / `DOWNSTREAM_KBPS` / `UPSTREAM_KBPS` | `2` / `500` / `250` | SYNC | Otomatik aktarım sinyal ve bant genişliği alt sınırları. |
 | `TELEMETRY_ENABLED` / `MIN_LOG_LEVEL` | `true` / `INFO` | TELEMETRY | Mobil 3 katmanlı telemetri açık/kapalı ve minimum seviye (`DEBUG`..`FATAL`). |
+| `SERVER_VALIDATION_MODE` | `WARN` | VALIDATION | `PKG_INFOTRACK.VALIDATE_FIELD_RECORD` modu: `WARN` (kabul edip `IT_SYSTEM_LOG`'a uyarı yazar) veya `STRICT` (`400 Bad Request` ile reddeder). |
 | `SHOW_DEBUG_TABS` | `false` | DEBUG | `GNSS` ve `Ağ` test sekmeleri (`IT_USER_CONFIG` / `IT_ROLE` ile ezilebilir). |
 
 ### 6.2 Hızlı SQL Konfigürasyon Güncelleme Örnekleri

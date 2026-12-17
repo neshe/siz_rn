@@ -9,6 +9,7 @@ public interface IFieldRepository
     Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default);
     Task<UserAccessProfileDto> GetUserAccessProfileAsync(string username, CancellationToken ct = default);
     Task<List<TaskDefinitionDto>> GetTasksForUserAsync(string username, CancellationToken ct = default);
+    Task<(UserAccessProfileDto UserAccess, List<TaskTypeDto> TaskTypes, List<TaskDefinitionDto> Tasks, bool? ShowDebugTabsOverride)> GetUserBootstrapAsync(string username, CancellationToken ct = default);
     Task<FieldRecordResponseDto> UpsertFieldRecordAsync(FieldRecordRequestDto request, string username, CancellationToken ct = default);
     Task<(bool Deleted, bool Forbidden, string? OwnerUsername)> DeleteFieldRecordAsync(string recordGuid, string requestingUsername, CancellationToken ct = default);
     Task<List<FieldRecordResponseDto>> GetRecentRecordsAsync(int limit = 50, CancellationToken ct = default);
@@ -21,6 +22,8 @@ public interface IFieldRepository
     Task MarkSmsOtpVerifiedAsync(string otpId, CancellationToken ct = default);
     Task IncrementOtpAttemptAsync(string otpId, CancellationToken ct = default);
     Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default);
+    Task<(string Status, string? PhoneNumber, DateTimeOffset? ExpiresAt)> VerifySmsOtpAtomicAsync(
+        string otpId, string username, string otpHash, string? deviceId, string sessionGuid, int validityHours, int maxAttempts, CancellationToken ct = default);
 
     // Unified Telemetry & API Logging (IT_SYSTEM_LOG)
     Task<List<string>> InsertSystemLogsAsync(IEnumerable<SystemLogItemDto> logs, CancellationToken ct = default);

@@ -215,11 +215,9 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
     var effectiveUser = !string.IsNullOrWhiteSpace(username) ? username : (http.User.Identity?.Name ?? "TEST_USER");
     var dropdowns = await repo.GetActiveDropdownItemsAsync(ct);
     var rawConfigs = await repo.GetAppConfigEntriesAsync(ct);
-    var userDebugOverride = await repo.GetUserShowDebugTabsAsync(effectiveUser, ct);
+    // Part 7: Single PL/SQL call returns only user-accessible tasks, fields, task types, org scope & debug override
+    var (userAccess, taskTypes, tasks, userDebugOverride) = await repo.GetUserBootstrapAsync(effectiveUser, ct);
     var typed = ConfigMapper.ToTypedConfig(rawConfigs, cfg, userDebugOverride);
-    var taskTypes = await repo.GetTaskTypesAsync(ct);
-    var tasks = await repo.GetTasksForUserAsync(effectiveUser, ct);
-    var userAccess = await repo.GetUserAccessProfileAsync(effectiveUser, ct);
 
     return Results.Ok(new BootstrapResponseDto
     {
@@ -257,8 +255,15 @@ api.MapPost("/records", async (FieldRecordRequestDto req, HttpContext http, IFie
         return Results.BadRequest(new { error = "At least a TaskId or Level 1 dropdown selection is required." });
 
     var username = http.User.Identity?.Name ?? "TEST_USER";
-    var saved = await repo.UpsertFieldRecordAsync(req, username, ct);
-    return Results.Ok(saved);
+    try
+    {
+        var saved = await repo.UpsertFieldRecordAsync(req, username, ct);
+        return Results.Ok(saved);
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
 });
 
 api.MapPost("/records/batch", async (BatchSyncRequestDto batch, HttpContext http, IFieldRepository repo, CancellationToken ct) =>

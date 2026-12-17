@@ -368,6 +368,37 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     public Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default)
         => Task.CompletedTask;
 
+    public async Task<(UserAccessProfileDto UserAccess, List<TaskTypeDto> TaskTypes, List<TaskDefinitionDto> Tasks, bool? ShowDebugTabsOverride)> GetUserBootstrapAsync(
+        string username, CancellationToken ct = default)
+    {
+        var profile = await GetUserAccessProfileAsync(username, ct);
+        var types = await GetTaskTypesAsync(ct);
+        var tasks = await GetTasksForUserAsync(username, ct);
+        var debugOverride = await GetUserShowDebugTabsAsync(username, ct);
+        return (profile, types, tasks, debugOverride);
+    }
+
+    public Task<(string Status, string? PhoneNumber, DateTimeOffset? ExpiresAt)> VerifySmsOtpAtomicAsync(
+        string otpId, string username, string otpHash, string? deviceId, string sessionGuid, int validityHours, int maxAttempts, CancellationToken ct = default)
+    {
+        if (!_otps.TryGetValue(otpId, out var e) || !e.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult<(string, string?, DateTimeOffset?)>(("NOT_FOUND", null, null));
+        if (e.VerifiedAt is not null)
+            return Task.FromResult<(string, string?, DateTimeOffset?)>(("ALREADY_USED", e.Phone, null));
+        if (e.ExpiresAt < DateTimeOffset.UtcNow)
+            return Task.FromResult<(string, string?, DateTimeOffset?)>(("EXPIRED", e.Phone, null));
+        if (e.Attempts >= Math.Max(1, maxAttempts))
+            return Task.FromResult<(string, string?, DateTimeOffset?)>(("TOO_MANY_ATTEMPTS", e.Phone, null));
+        if (!string.Equals(e.Hash, otpHash, StringComparison.Ordinal))
+        {
+            _otps[otpId] = e with { Attempts = e.Attempts + 1 };
+            return Task.FromResult<(string, string?, DateTimeOffset?)>(("INVALID_CODE", e.Phone, null));
+        }
+        _otps[otpId] = e with { VerifiedAt = DateTimeOffset.UtcNow };
+        var exp = DateTimeOffset.UtcNow.AddHours(Math.Max(1, validityHours));
+        return Task.FromResult<(string, string?, DateTimeOffset?)>(("OK", e.Phone, exp));
+    }
+
     public Task<List<string>> InsertSystemLogsAsync(IEnumerable<SystemLogItemDto> logs, CancellationToken ct = default)
     {
         var accepted = new List<string>();

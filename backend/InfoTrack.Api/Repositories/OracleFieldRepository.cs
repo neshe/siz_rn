@@ -1,8 +1,10 @@
+using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using Dapper;
 using InfoTrack.Api.Models;
 using Oracle.ManagedDataAccess.Client;
+using Oracle.ManagedDataAccess.Types;
 
 namespace InfoTrack.Api.Repositories;
 
@@ -79,6 +81,41 @@ public sealed class OracleFieldRepository : IFieldRepository
     {
         await using var conn = CreateConnection();
         await conn.OpenAsync(ct);
+
+        // Part 8: Server-side PL/SQL validation (WARN default or STRICT via IT_APP_CONFIG.SERVER_VALIDATION_MODE)
+        try
+        {
+            await using var valCmd = conn.CreateCommand();
+            valCmd.CommandType = CommandType.StoredProcedure;
+            valCmd.CommandText = "PKG_INFOTRACK.VALIDATE_FIELD_RECORD";
+            valCmd.BindByName = true;
+            valCmd.Parameters.Add("p_record_guid", OracleDbType.Varchar2, request.RecordGuid, ParameterDirection.Input);
+            valCmd.Parameters.Add("p_username", OracleDbType.Varchar2, username, ParameterDirection.Input);
+            valCmd.Parameters.Add("p_task_id", OracleDbType.Int64, request.TaskId.HasValue ? request.TaskId.Value : DBNull.Value, ParameterDirection.Input);
+            valCmd.Parameters.Add("p_photo_count", OracleDbType.Int32, request.Photos.Count, ParameterDirection.Input);
+            valCmd.Parameters.Add("p_level1_item_id", OracleDbType.Int64, request.Level1ItemId.HasValue ? request.Level1ItemId.Value : DBNull.Value, ParameterDirection.Input);
+            var dynJson = !string.IsNullOrWhiteSpace(request.DynamicValuesJson)
+                ? request.DynamicValuesJson
+                : (request.DynamicValues.Count > 0 ? JsonSerializer.Serialize(request.DynamicValues, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }) : null);
+            valCmd.Parameters.Add("p_dynamic_values_json", OracleDbType.Clob, (object?)dynJson ?? DBNull.Value, ParameterDirection.Input);
+            var pIsValid = valCmd.Parameters.Add("o_is_valid", OracleDbType.Int32, ParameterDirection.Output);
+            valCmd.Parameters.Add("o_mode", OracleDbType.Varchar2, 16, null, ParameterDirection.Output);
+            var pMsg = valCmd.Parameters.Add("o_message", OracleDbType.Varchar2, 4000, null, ParameterDirection.Output);
+
+            await valCmd.ExecuteNonQueryAsync(ct);
+
+            var isValid = pIsValid.Value is OracleDecimal od && !od.IsNull ? od.ToInt32() : 1;
+            if (isValid == 0)
+            {
+                var errMsg = pMsg.Value?.ToString() ?? "Sunucu tarafı doğrulama başarısız.";
+                throw new InvalidOperationException(errMsg);
+            }
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            // PKG_INFOTRACK not yet deployed; continue without server validation
+        }
+
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         const string mergeRecordSql = """
@@ -320,6 +357,34 @@ public sealed class OracleFieldRepository : IFieldRepository
     {
         await using var conn = CreateConnection();
         await conn.OpenAsync(ct);
+
+        // Part 2: Atomic PL/SQL soft-delete (owner or in-scope Admin)
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "PKG_INFOTRACK.SOFT_DELETE_RECORD";
+            cmd.BindByName = true;
+            cmd.Parameters.Add("p_record_guid", OracleDbType.Varchar2, recordGuid, ParameterDirection.Input);
+            cmd.Parameters.Add("p_username", OracleDbType.Varchar2, requestingUsername, ParameterDirection.Input);
+            var pStatus = cmd.Parameters.Add("o_status", OracleDbType.Varchar2, 32, null, ParameterDirection.Output);
+            var pOwner = cmd.Parameters.Add("o_owner_username", OracleDbType.Varchar2, 128, null, ParameterDirection.Output);
+
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            var status = pStatus.Value?.ToString() ?? "NOT_FOUND";
+            var ownerStr = pOwner.Value is OracleString os && !os.IsNull ? os.Value : null;
+            return status switch
+            {
+                "DELETED" => (true, false, ownerStr),
+                "FORBIDDEN" => (false, true, ownerStr),
+                _ => (false, false, null)
+            };
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+        }
 
         const string ownerSql = """
             SELECT USERNAME AS Username, ORG_UNIT_ID AS OrgUnitId
@@ -611,6 +676,73 @@ public sealed class OracleFieldRepository : IFieldRepository
         int limit = 200,
         CancellationToken ct = default)
     {
+        // Part 1 & Part 4: Single-call Oracle PL/SQL scoped nearby query + SQL Haversine + JSON_TABLE label
+        try
+        {
+            await using var pkgConn = CreateConnection();
+            await pkgConn.OpenAsync(ct);
+            await using var cmd = pkgConn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "PKG_INFOTRACK.GET_NEARBY_RECORDS";
+            cmd.BindByName = true;
+            cmd.Parameters.Add("p_username", OracleDbType.Varchar2, requestingUsername, ParameterDirection.Input);
+            cmd.Parameters.Add("p_latitude", OracleDbType.Double, latitude.HasValue ? latitude.Value : DBNull.Value, ParameterDirection.Input);
+            cmd.Parameters.Add("p_longitude", OracleDbType.Double, longitude.HasValue ? longitude.Value : DBNull.Value, ParameterDirection.Input);
+            cmd.Parameters.Add("p_radius_meters", OracleDbType.Double, radiusMeters, ParameterDirection.Input);
+            cmd.Parameters.Add("p_limit", OracleDbType.Int32, Math.Clamp(limit, 1, 500), ParameterDirection.Input);
+            var pCur = cmd.Parameters.Add("o_records", OracleDbType.RefCursor, ParameterDirection.Output);
+
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            var list = new List<NearbyFieldRecordDto>();
+            if (pCur.Value is OracleRefCursor refCur && !refCur.IsNull)
+            {
+                await using var reader = refCur.GetDataReader();
+                while (await reader.ReadAsync(ct))
+                {
+                    list.Add(new NearbyFieldRecordDto
+                    {
+                        RecordGuid = ReadStr(reader, "RECORDGUID") ?? string.Empty,
+                        Username = ReadStr(reader, "USERNAME") ?? string.Empty,
+                        TaskId = ReadNullableLong(reader, "TASKID"),
+                        TaskTypeCode = ReadStr(reader, "TASKTYPECODE"),
+                        TaskName = ReadStr(reader, "TASKNAME"),
+                        OrgUnitId = ReadNullableLong(reader, "ORGUNITID"),
+                        Level1ItemId = ReadNullableLong(reader, "LEVEL1ITEMID"),
+                        Level2ItemId = ReadNullableLong(reader, "LEVEL2ITEMID"),
+                        Level3ItemId = ReadNullableLong(reader, "LEVEL3ITEMID"),
+                        SelectedItemId = ReadNullableLong(reader, "SELECTEDITEMID"),
+                        DropdownPathLabel = ReadStr(reader, "DROPDOWNPATHLABEL") ?? "Kayıt",
+                        DropdownPathJson = ReadStr(reader, "DROPDOWNPATHJSON"),
+                        DynamicValuesJson = ReadStr(reader, "DYNAMICVALUESJSON"),
+                        Notes = ReadStr(reader, "NOTES") ?? string.Empty,
+                        Amount = ReadDecimal(reader, "AMOUNT", 1m),
+                        EstimatedCost = ReadNullableDecimal(reader, "ESTIMATEDCOST"),
+                        CurrencyCode = ReadStr(reader, "CURRENCYCODE") ?? "USD",
+                        GeometryType = ReadStr(reader, "GEOMETRYTYPE") ?? "POINT",
+                        GeometryWkt = ReadStr(reader, "GEOMETRYWKT"),
+                        Latitude = ReadNullableDouble(reader, "LATITUDE"),
+                        Longitude = ReadNullableDouble(reader, "LONGITUDE"),
+                        AccuracyMeters = ReadNullableDouble(reader, "ACCURACYMETERS"),
+                        LocationSource = ReadStr(reader, "LOCATIONSOURCE") ?? "LIVE_GPS",
+                        RecoveryLatitude = ReadNullableDouble(reader, "RECOVERYLATITUDE"),
+                        RecoveryLongitude = ReadNullableDouble(reader, "RECOVERYLONGITUDE"),
+                        RecoveryAccuracyMeters = ReadNullableDouble(reader, "RECOVERYACCURACYMETERS"),
+                        CapturedAt = ReadDateTimeOffset(reader, "CAPTUREDAT") ?? DateTimeOffset.UtcNow,
+                        SyncedAtUtc = ReadDateTimeOffset(reader, "SYNCEDATUTC"),
+                        Status = ReadStr(reader, "STATUS") ?? "SUBMITTED",
+                        PhotoCount = ReadInt(reader, "PHOTOCOUNT"),
+                        DistanceMeters = ReadNullableDouble(reader, "DISTANCEMETERS"),
+                    });
+                }
+            }
+            return list;
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+        }
+
         var access = await GetUserAccessProfileAsync(requestingUsername, ct);
         var hasCenter = latitude.HasValue && longitude.HasValue && radiusMeters > 0;
         double minLat = -90, maxLat = 90, minLon = -180, maxLon = 180;
@@ -886,6 +1018,52 @@ public sealed class OracleFieldRepository : IFieldRepository
             """;
 
         var accepted = new List<string>(items.Count);
+
+        // Part 6A: Single-call PL/SQL JSON_TABLE batch MERGE (preserves ANDROID, IOS, API)
+        try
+        {
+            var payload = items.Select(item => new
+            {
+                logGuid = item.LogGuid,
+                source = item.Source?.ToUpperInvariant() is "ANDROID" or "IOS" or "API" ? item.Source.ToUpperInvariant() : "ANDROID",
+                layer = item.Layer?.ToUpperInvariant() is "CRASH" or "OPERATIONAL" or "ANALYTICS" or "API" ? item.Layer.ToUpperInvariant() : "OPERATIONAL",
+                logLevel = item.LogLevel?.ToUpperInvariant() is "TRACE" or "DEBUG" or "INFO" or "WARN" or "ERROR" or "FATAL" ? item.LogLevel.ToUpperInvariant() : "INFO",
+                category = item.Category,
+                eventName = item.EventName,
+                message = item.Message,
+                stackTrace = item.StackTrace,
+                payloadJson = item.PayloadJson,
+                username = item.Username,
+                deviceId = item.DeviceId,
+                appVersion = item.AppVersion,
+                osVersion = item.OsVersion,
+                screenName = item.ScreenName,
+                correlationId = item.CorrelationId,
+                httpMethod = item.HttpMethod,
+                httpPath = item.HttpPath,
+                httpStatusCode = item.HttpStatusCode,
+                durationMs = item.DurationMs,
+                occurredAt = item.OccurredAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)
+            });
+
+            var jsonClob = JsonSerializer.Serialize(payload);
+            await using var pkgConn = CreateConnection();
+            await pkgConn.OpenAsync(ct);
+            await using var cmd = pkgConn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "PKG_INFOTRACK.INSERT_TELEMETRY_BATCH_JSON";
+            cmd.BindByName = true;
+            cmd.Parameters.Add("p_logs_json", OracleDbType.Clob, jsonClob, ParameterDirection.Input);
+            cmd.Parameters.Add("o_accepted_count", OracleDbType.Int32, ParameterDirection.Output);
+
+            await cmd.ExecuteNonQueryAsync(ct);
+            return items.Select(i => i.LogGuid).ToList();
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+        }
+
         try
         {
             await using var conn = CreateConnection();
@@ -894,7 +1072,7 @@ public sealed class OracleFieldRepository : IFieldRepository
 
             foreach (var item in items)
             {
-                var safeSource = item.Source?.ToUpperInvariant() is "ANDROID" or "API" ? item.Source.ToUpperInvariant() : "ANDROID";
+                var safeSource = item.Source?.ToUpperInvariant() is "ANDROID" or "IOS" or "API" ? item.Source.ToUpperInvariant() : "ANDROID";
                 var safeLayer = item.Layer?.ToUpperInvariant() is "CRASH" or "OPERATIONAL" or "ANALYTICS" or "API" ? item.Layer.ToUpperInvariant() : "OPERATIONAL";
                 var safeLevel = item.LogLevel?.ToUpperInvariant() is "TRACE" or "DEBUG" or "INFO" or "WARN" or "ERROR" or "FATAL" ? item.LogLevel.ToUpperInvariant() : "INFO";
 
@@ -981,6 +1159,278 @@ public sealed class OracleFieldRepository : IFieldRepository
         {
             return [];
         }
+    }
+
+    public async Task<(UserAccessProfileDto UserAccess, List<TaskTypeDto> TaskTypes, List<TaskDefinitionDto> Tasks, bool? ShowDebugTabsOverride)> GetUserBootstrapAsync(
+        string username,
+        CancellationToken ct = default)
+    {
+        var effectiveUser = string.IsNullOrWhiteSpace(username) ? "TEST_USER" : username.Trim();
+        try
+        {
+            await using var conn = CreateConnection();
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "PKG_INFOTRACK.GET_USER_BOOTSTRAP";
+            cmd.BindByName = true;
+            cmd.Parameters.Add("p_username", OracleDbType.Varchar2, effectiveUser, ParameterDirection.Input);
+            var pProfile = cmd.Parameters.Add("o_profile", OracleDbType.RefCursor, ParameterDirection.Output);
+            var pOrgs = cmd.Parameters.Add("o_allowed_orgs", OracleDbType.RefCursor, ParameterDirection.Output);
+            var pViewTasks = cmd.Parameters.Add("o_allowed_view_tasks", OracleDbType.RefCursor, ParameterDirection.Output);
+            var pTaskTypes = cmd.Parameters.Add("o_task_types", OracleDbType.RefCursor, ParameterDirection.Output);
+            var pTasks = cmd.Parameters.Add("o_tasks", OracleDbType.RefCursor, ParameterDirection.Output);
+            var pFields = cmd.Parameters.Add("o_fields", OracleDbType.RefCursor, ParameterDirection.Output);
+
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            var profile = new UserAccessProfileDto { Username = effectiveUser };
+            bool? showDebugOverride = null;
+
+            if (pProfile.Value is OracleRefCursor curProfile && !curProfile.IsNull)
+            {
+                await using var r = curProfile.GetDataReader();
+                if (await r.ReadAsync(ct))
+                {
+                    profile.Username = ReadStr(r, "USERNAME") ?? effectiveUser;
+                    profile.RoleCode = ReadStr(r, "ROLECODE") ?? "ADMIN";
+                    profile.RoleName = ReadStr(r, "ROLENAME") ?? "Yönetici (Admin)";
+                    profile.OrgUnitId = ReadNullableLong(r, "ORGUNITID") ?? 1;
+                    profile.OrgUnitScopeType = ReadStr(r, "ORGUNITSCOPETYPE") ?? "GENEL";
+                    profile.OrgUnitName = ReadStr(r, "ORGUNITNAME") ?? "Genel Merkez";
+                    profile.CanViewAllInScope = ReadInt(r, "CANVIEWALLINSCOPE", 1) == 1;
+                    profile.CanDeleteAnyInScope = ReadInt(r, "CANDELETEANYINSCOPE", 0) == 1;
+                    var dbg = ReadNullableLong(r, "SHOWDEBUGTABS");
+                    showDebugOverride = dbg.HasValue ? dbg.Value == 1 : null;
+                }
+            }
+
+            if (pOrgs.Value is OracleRefCursor curOrgs && !curOrgs.IsNull)
+            {
+                await using var r = curOrgs.GetDataReader();
+                while (await r.ReadAsync(ct))
+                {
+                    var id = ReadNullableLong(r, "ORGUNITID");
+                    if (id.HasValue) profile.AllowedOrgUnitIds.Add(id.Value);
+                }
+            }
+
+            if (pViewTasks.Value is OracleRefCursor curViewTasks && !curViewTasks.IsNull)
+            {
+                await using var r = curViewTasks.GetDataReader();
+                while (await r.ReadAsync(ct))
+                {
+                    var id = ReadNullableLong(r, "TASKID");
+                    if (id.HasValue) profile.AllowedViewTaskIds.Add(id.Value);
+                }
+            }
+
+            var taskTypes = new List<TaskTypeDto>();
+            if (pTaskTypes.Value is OracleRefCursor curTypes && !curTypes.IsNull)
+            {
+                await using var r = curTypes.GetDataReader();
+                while (await r.ReadAsync(ct))
+                {
+                    taskTypes.Add(new TaskTypeDto
+                    {
+                        Id = ReadNullableLong(r, "ID") ?? 0,
+                        Code = ReadStr(r, "CODE") ?? string.Empty,
+                        Name = ReadStr(r, "NAME") ?? string.Empty,
+                        ColorHex = ReadStr(r, "COLORHEX") ?? "#0284C7",
+                        IconCode = ReadStr(r, "ICONCODE") ?? "INFO_CIRCLE",
+                        SortOrder = ReadInt(r, "SORTORDER"),
+                    });
+                }
+            }
+
+            var tasks = new List<TaskDefinitionDto>();
+            if (pTasks.Value is OracleRefCursor curTasks && !curTasks.IsNull)
+            {
+                await using var r = curTasks.GetDataReader();
+                while (await r.ReadAsync(ct))
+                {
+                    tasks.Add(new TaskDefinitionDto
+                    {
+                        Id = ReadNullableLong(r, "ID") ?? 0,
+                        TaskTypeId = ReadNullableLong(r, "TASKTYPEID") ?? 0,
+                        TaskTypeCode = ReadStr(r, "TASKTYPECODE") ?? string.Empty,
+                        TaskTypeName = ReadStr(r, "TASKTYPENAME") ?? string.Empty,
+                        TaskTypeColorHex = ReadStr(r, "TASKTYPECOLORHEX") ?? "#0284C7",
+                        TaskTypeIconCode = ReadStr(r, "TASKTYPEICONCODE") ?? "INFO_CIRCLE",
+                        Code = ReadStr(r, "CODE") ?? string.Empty,
+                        Name = ReadStr(r, "NAME") ?? string.Empty,
+                        Description = ReadStr(r, "DESCRIPTION"),
+                        MinPhotoCount = ReadInt(r, "MINPHOTOCOUNT", 1),
+                        ShowAmountCost = ReadInt(r, "SHOWAMOUNTCOST", 1) == 1,
+                        SortOrder = ReadInt(r, "SORTORDER"),
+                        CanCreate = ReadInt(r, "CANCREATE", 1) == 1,
+                        CanView = ReadInt(r, "CANVIEW", 1) == 1,
+                    });
+                }
+            }
+
+            var fieldsByTask = new Dictionary<long, List<TaskFieldDto>>();
+            if (pFields.Value is OracleRefCursor curFields && !curFields.IsNull)
+            {
+                await using var r = curFields.GetDataReader();
+                while (await r.ReadAsync(ct))
+                {
+                    var field = new TaskFieldDto
+                    {
+                        Id = ReadNullableLong(r, "ID") ?? 0,
+                        TaskId = ReadNullableLong(r, "TASKID") ?? 0,
+                        Code = ReadStr(r, "CODE") ?? string.Empty,
+                        Label = ReadStr(r, "LABEL") ?? string.Empty,
+                        FieldType = ReadStr(r, "FIELDTYPE") ?? "TEXT",
+                        SortOrder = ReadInt(r, "SORTORDER"),
+                        IsRequired = ReadInt(r, "ISREQUIRED", 0) == 1,
+                        Placeholder = ReadStr(r, "PLACEHOLDER"),
+                        DefaultValue = ReadStr(r, "DEFAULTVALUE"),
+                        UnitLabel = ReadStr(r, "UNITLABEL"),
+                        DropdownRootId = ReadNullableLong(r, "DROPDOWNROOTID"),
+                        OptionsJson = ReadStr(r, "OPTIONSJSON"),
+                        ParentFieldId = ReadNullableLong(r, "PARENTFIELDID"),
+                        VisibleWhenValue = ReadStr(r, "VISIBLEWHENVALUE"),
+                        MinValue = ReadNullableDecimal(r, "MINVALUE"),
+                        MaxValue = ReadNullableDecimal(r, "MAXVALUE"),
+                    };
+                    if (!fieldsByTask.TryGetValue(field.TaskId, out var list))
+                    {
+                        list = [];
+                        fieldsByTask[field.TaskId] = list;
+                    }
+                    list.Add(field);
+                }
+            }
+
+            foreach (var task in tasks)
+            {
+                if (fieldsByTask.TryGetValue(task.Id, out var list))
+                {
+                    task.Fields = list;
+                }
+            }
+
+            return (profile, taskTypes, tasks, showDebugOverride);
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+            var profile = await GetUserAccessProfileAsync(effectiveUser, ct);
+            var types = await GetTaskTypesAsync(ct);
+            var tasks = await GetTasksForUserAsync(effectiveUser, ct);
+            var debugOverride = await GetUserShowDebugTabsAsync(effectiveUser, ct);
+            return (profile, types, tasks, debugOverride);
+        }
+    }
+
+    public async Task<(string Status, string? PhoneNumber, DateTimeOffset? ExpiresAt)> VerifySmsOtpAtomicAsync(
+        string otpId,
+        string username,
+        string otpHash,
+        string? deviceId,
+        string sessionGuid,
+        int validityHours,
+        int maxAttempts,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            await using var conn = CreateConnection();
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "PKG_INFOTRACK.VERIFY_SMS_OTP";
+            cmd.BindByName = true;
+            cmd.Parameters.Add("p_otp_id", OracleDbType.Varchar2, otpId, ParameterDirection.Input);
+            cmd.Parameters.Add("p_username", OracleDbType.Varchar2, username, ParameterDirection.Input);
+            cmd.Parameters.Add("p_otp_hash", OracleDbType.Varchar2, otpHash, ParameterDirection.Input);
+            cmd.Parameters.Add("p_device_id", OracleDbType.Varchar2, (object?)deviceId ?? DBNull.Value, ParameterDirection.Input);
+            cmd.Parameters.Add("p_session_guid", OracleDbType.Varchar2, sessionGuid, ParameterDirection.Input);
+            cmd.Parameters.Add("p_validity_hours", OracleDbType.Int32, Math.Max(1, validityHours), ParameterDirection.Input);
+            cmd.Parameters.Add("p_max_attempts", OracleDbType.Int32, Math.Max(1, maxAttempts), ParameterDirection.Input);
+            var pStatus = cmd.Parameters.Add("o_status", OracleDbType.Varchar2, 32, null, ParameterDirection.Output);
+            var pPhone = cmd.Parameters.Add("o_phone_number", OracleDbType.Varchar2, 64, null, ParameterDirection.Output);
+            var pExp = cmd.Parameters.Add("o_expires_at", OracleDbType.TimeStampTZ, ParameterDirection.Output);
+
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            var status = pStatus.Value?.ToString() ?? "NOT_FOUND";
+            var phone = pPhone.Value is OracleString ps && !ps.IsNull ? ps.Value : null;
+            DateTimeOffset? expiresAt = null;
+            if (pExp.Value is OracleTimeStampTZ tz && !tz.IsNull)
+            {
+                expiresAt = new DateTimeOffset(tz.Value, tz.GetTimeZoneOffset());
+            }
+            return (status, phone, expiresAt);
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+            var otp = await GetSmsOtpAsync(otpId, username, ct);
+            if (otp is null) return ("NOT_FOUND", null, null);
+            if (otp.Value.VerifiedAt is not null) return ("ALREADY_USED", otp.Value.PhoneNumber, null);
+            if (otp.Value.ExpiresAt < DateTimeOffset.UtcNow) return ("EXPIRED", otp.Value.PhoneNumber, null);
+            if (otp.Value.AttemptCount >= Math.Max(1, maxAttempts)) return ("TOO_MANY_ATTEMPTS", otp.Value.PhoneNumber, null);
+            if (!string.Equals(otp.Value.OtpHash, otpHash, StringComparison.Ordinal))
+            {
+                await IncrementOtpAttemptAsync(otpId, ct);
+                return ("INVALID_CODE", otp.Value.PhoneNumber, null);
+            }
+            await MarkSmsOtpVerifiedAsync(otpId, ct);
+            var exp = DateTimeOffset.UtcNow.AddHours(Math.Max(1, validityHours));
+            await SaveAuthSessionAsync(sessionGuid, username, username, otp.Value.PhoneNumber, deviceId, exp, ct);
+            return ("OK", otp.Value.PhoneNumber, exp);
+        }
+    }
+
+    private static string? ReadStr(OracleDataReader reader, string col)
+    {
+        var ord = reader.GetOrdinal(col);
+        return reader.IsDBNull(ord) ? null : reader.GetValue(ord)?.ToString();
+    }
+
+    private static int ReadInt(OracleDataReader reader, string col, int fallback = 0)
+    {
+        var ord = reader.GetOrdinal(col);
+        return reader.IsDBNull(ord) ? fallback : Convert.ToInt32(reader.GetValue(ord), CultureInfo.InvariantCulture);
+    }
+
+    private static long? ReadNullableLong(OracleDataReader reader, string col)
+    {
+        var ord = reader.GetOrdinal(col);
+        return reader.IsDBNull(ord) ? null : Convert.ToInt64(reader.GetValue(ord), CultureInfo.InvariantCulture);
+    }
+
+    private static double? ReadNullableDouble(OracleDataReader reader, string col)
+    {
+        var ord = reader.GetOrdinal(col);
+        return reader.IsDBNull(ord) ? null : Convert.ToDouble(reader.GetValue(ord), CultureInfo.InvariantCulture);
+    }
+
+    private static decimal ReadDecimal(OracleDataReader reader, string col, decimal fallback = 0m)
+    {
+        var ord = reader.GetOrdinal(col);
+        return reader.IsDBNull(ord) ? fallback : Convert.ToDecimal(reader.GetValue(ord), CultureInfo.InvariantCulture);
+    }
+
+    private static decimal? ReadNullableDecimal(OracleDataReader reader, string col)
+    {
+        var ord = reader.GetOrdinal(col);
+        return reader.IsDBNull(ord) ? null : Convert.ToDecimal(reader.GetValue(ord), CultureInfo.InvariantCulture);
+    }
+
+    private static DateTimeOffset? ReadDateTimeOffset(OracleDataReader reader, string col)
+    {
+        var ord = reader.GetOrdinal(col);
+        if (reader.IsDBNull(ord)) return null;
+        var val = reader.GetValue(ord);
+        return val switch
+        {
+            DateTimeOffset dto => dto,
+            DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
+            _ => null
+        };
     }
 
     private static string? Truncate(string? value, int maxLen)

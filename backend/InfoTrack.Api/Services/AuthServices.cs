@@ -131,38 +131,46 @@ public sealed class AuthWorkflowService(
         var rawConfigs = await repository.GetAppConfigEntriesAsync(ct);
         var typedCfg = ConfigMapper.ToTypedConfig(rawConfigs, configuration);
         var maxAttempts = Math.Max(1, typedCfg.AuthMaxOtpAttempts);
-
-        var otp = await repository.GetSmsOtpAsync(request.OtpId, request.Username, ct);
-        if (otp is null)
-            return (false, null, "OTP session not found.");
-        if (otp.Value.VerifiedAt is not null)
-            return (false, null, "OTP has already been used.");
-        if (otp.Value.ExpiresAt < DateTimeOffset.UtcNow)
-            return (false, null, "OTP has expired.");
-        if (otp.Value.AttemptCount >= maxAttempts)
-            return (false, null, "Too many failed OTP attempts.");
-
-        if (!string.Equals(otp.Value.OtpHash, HashCode(request.Code), StringComparison.Ordinal))
-        {
-            await repository.IncrementOtpAttemptAsync(request.OtpId, ct);
-            return (false, null, "Invalid verification code.");
-        }
-
-        await repository.MarkSmsOtpVerifiedAsync(request.OtpId, ct);
-
         var validityHours = configuration.GetValue("Auth:SessionValidityHours", 16);
-        var expiresAt = DateTimeOffset.UtcNow.AddHours(validityHours);
         var sessionGuid = Guid.NewGuid().ToString("D");
 
-        await repository.SaveAuthSessionAsync(sessionGuid, request.Username, request.Username, otp.Value.PhoneNumber, request.DeviceId, expiresAt, ct);
+        // Part 5: Atomic PL/SQL OTP verification (SELECT ... FOR UPDATE) + session creation
+        var (status, _, expiresAt) = await repository.VerifySmsOtpAtomicAsync(
+            request.OtpId,
+            request.Username,
+            HashCode(request.Code),
+            request.DeviceId,
+            sessionGuid,
+            validityHours,
+            maxAttempts,
+            ct);
 
-        var token = GenerateJwt(request.Username, sessionGuid, expiresAt);
+        switch (status)
+        {
+            case "NOT_FOUND":
+                return (false, null, "OTP session not found.");
+            case "ALREADY_USED":
+                return (false, null, "OTP has already been used.");
+            case "EXPIRED":
+                return (false, null, "OTP has expired.");
+            case "TOO_MANY_ATTEMPTS":
+                return (false, null, "Too many failed OTP attempts.");
+            case "INVALID_CODE":
+                return (false, null, "Invalid verification code.");
+            case "OK":
+                break;
+            default:
+                return (false, null, "OTP verification failed.");
+        }
+
+        var effectiveExpires = expiresAt ?? DateTimeOffset.UtcNow.AddHours(validityHours);
+        var token = GenerateJwt(request.Username, sessionGuid, effectiveExpires);
         return (true, new AuthTokenResponseDto
         {
             AccessToken = token,
             SessionGuid = sessionGuid,
             Username = request.Username,
-            ExpiresAtUtc = expiresAt
+            ExpiresAtUtc = effectiveExpires
         }, null);
     }
 

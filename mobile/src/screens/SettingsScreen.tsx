@@ -1,6 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -34,11 +35,14 @@ export const SettingsScreen: React.FC = () => {
     appConfig,
     userAccess,
     tasks,
+    savedRecords,
+    currentUsername,
     authSession,
     pendingOtp,
     isBusy,
     updateConfig,
     refreshFromOracleApi,
+    syncPendingRecords,
     runPhotoRetentionCleanupNow,
     startLdapLogin,
     verifySmsOtp,
@@ -61,6 +65,38 @@ export const SettingsScreen: React.FC = () => {
   }, [appConfig.testUsername]);
 
   const sessionValid = isAuthSessionValid(authSession);
+
+  const ownPendingCount = savedRecords.filter(
+    (r) =>
+      r.syncStatus !== 'SYNCED' &&
+      (r.createdBy || currentUsername).toUpperCase() === currentUsername.toUpperCase(),
+  ).length;
+
+  const confirmPendingBeforeUserLeave = (
+    confirmBtnLabel: string,
+    onProceed: () => void,
+  ) => {
+    if (ownPendingCount <= 0) {
+      onProceed();
+      return;
+    }
+    Alert.alert(
+      'Bekleyen Kayıtlar Var',
+      `Senkronizasyon bekleyen ${ownPendingCount} adet kaydınız bulunuyor. Çıkış yaparsanız, aynı kullanıcı (${currentUsername}) ile tekrar giriş yapana kadar bu kayıtların aktarımı durdurulacaktır. Yine de devam etmek istiyor musunuz?`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Önce Aktar',
+          onPress: () => void syncPendingRecords(true),
+        },
+        {
+          text: confirmBtnLabel,
+          style: 'destructive',
+          onPress: onProceed,
+        },
+      ],
+    );
+  };
 
   const appearanceCard = (
     <SectionCard
@@ -194,12 +230,19 @@ export const SettingsScreen: React.FC = () => {
             disabled={isBusy || !testUserInput.trim()}
             onPress={() => {
               const nextUser = testUserInput.trim();
-              updateConfig((prev) => ({
-                ...prev,
-                apiBaseUrl: apiUrlInput.trim(),
-                testUsername: nextUser,
-              }));
-              void refreshFromOracleApi();
+              const applyUser = () => {
+                updateConfig((prev) => ({
+                  ...prev,
+                  apiBaseUrl: apiUrlInput.trim(),
+                  testUsername: nextUser,
+                }));
+                void refreshFromOracleApi();
+              };
+              if (nextUser.toUpperCase() !== currentUsername.toUpperCase()) {
+                confirmPendingBeforeUserLeave('Yine de Değiştir', applyUser);
+              } else {
+                applyUser();
+              }
             }}
           />
         </View>
@@ -329,7 +372,13 @@ export const SettingsScreen: React.FC = () => {
               Bitiş: {new Date(authSession.expiresAtMillis).toLocaleString('tr-TR')}
             </Text>
           ) : null}
-          <ActionButton label="Oturumu Kapat" variant="danger" onPress={() => void logout()} />
+          <ActionButton
+            label="Oturumu Kapat"
+            variant="danger"
+            onPress={() =>
+              confirmPendingBeforeUserLeave('Yine de Çıkış Yap', () => void logout())
+            }
+          />
         </View>
       ) : (
         <View style={{ gap: 8 }}>

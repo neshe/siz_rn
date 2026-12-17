@@ -329,7 +329,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    const pending = await localStore.getPendingFieldRecords();
+    const activeUser = session.username || cfg.testUsername?.trim() || 'TEST_USER';
+    const allPending = await localStore.getPendingFieldRecords();
+    const pending = allPending.filter(
+      (r) => (r.createdBy || activeUser).toUpperCase() === activeUser.toUpperCase(),
+    );
     if (pending.length === 0) {
       if (force) {
         setStatusBanner('Tüm kayıtlar zaten senkronize edilmiş.');
@@ -348,7 +352,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const startMs = Date.now();
     setActiveProgressText(`${pending.length} kayıt sunucuya aktarılıyor...`);
     try {
-      const activeUser = session.username || cfg.testUsername?.trim() || 'TEST_USER';
       const resp = await apiClient.uploadRecordsBatch(
         cfg.apiBaseUrl,
         session.accessToken,
@@ -1008,16 +1011,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         userAccess.allowedOrgUnitIds.length === 0 ||
         userAccess.allowedOrgUnitIds.includes(orgUnitId));
 
+    const canViewOtherRecord = (orgUnitId: number | null, taskId: number | null) => {
+      if (!userAccess.canViewAllInScope) return false;
+      if (
+        userAccess.allowedOrgUnitIds.length > 0 &&
+        orgUnitId != null &&
+        !userAccess.allowedOrgUnitIds.includes(orgUnitId)
+      ) {
+        return false;
+      }
+      if (
+        userAccess.allowedViewTaskIds.length > 0 &&
+        taskId != null &&
+        !userAccess.allowedViewTaskIds.includes(taskId)
+      ) {
+        return false;
+      }
+      return true;
+    };
+
     const out: UnifiedMapRecord[] = [];
     const seen = new Set<string>();
 
-    // 1. Local records (preserve actual creator even when switching test user in Ayarlar)
+    // 1. Local records (enforce active user's role/org/task visibility & keep other users' unsynced records private)
     for (const loc of savedRecords) {
-      seen.add(loc.recordGuid);
       const remoteMatch = remoteRecords.find((r) => r.recordGuid === loc.recordGuid);
       const owner = remoteMatch?.username || loc.createdBy || 'TEST_USER';
       const isMine = owner.toUpperCase() === me;
       const recOrgId = remoteMatch?.orgUnitId ?? loc.orgUnitId;
+
+      if (!isMine) {
+        // Never leak another user's unsynced local records on a shared device
+        if (loc.syncStatus !== 'SYNCED') continue;
+        // Enforce role/org/task visibility (e.g. saha.gizli has canViewAllInScope = false)
+        if (!canViewOtherRecord(recOrgId, loc.taskId)) continue;
+      }
+
+      seen.add(loc.recordGuid);
       const canDelete = isMine || canAdminDeleteOrg(recOrgId);
       const origin: UnifiedMapRecord['origin'] =
         loc.syncStatus === 'SYNCED'
@@ -1106,7 +1136,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     return out.sort((a, b) => b.capturedAtMillis - a.capturedAtMillis);
-  }, [savedRecords, remoteRecords, currentUsername, userAccess.canDeleteAnyInScope, userAccess.allowedOrgUnitIds]);
+  }, [
+    savedRecords,
+    remoteRecords,
+    currentUsername,
+    userAccess.canViewAllInScope,
+    userAccess.canDeleteAnyInScope,
+    userAccess.allowedOrgUnitIds,
+    userAccess.allowedViewTaskIds,
+  ]);
 
   const deleteSavedRecord = useCallback(async (record: FieldRecordEntity) => {
     setIsBusy(true);
