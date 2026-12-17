@@ -362,6 +362,9 @@ export const SettingsScreen: React.FC = () => {
     </SectionCard>
   );
 
+  const isAdminUser = (userAccess.roleCode || '').toUpperCase() === 'ADMIN';
+  const showAdminSections = !appConfig.authEnabled || isAdminUser;
+
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
@@ -382,20 +385,20 @@ export const SettingsScreen: React.FC = () => {
             <View style={styles.tabletColumns}>
               <View style={styles.col}>
                 {appearanceCard}
-                {apiCard}
-                {aboutCard}
+                {showAdminSections ? apiCard : null}
+                {showAdminSections ? aboutCard : null}
               </View>
               <View style={styles.col}>
-                {policiesCard}
-                {authCard}
+                {showAdminSections ? policiesCard : aboutCard}
+                {showAdminSections ? authCard : null}
               </View>
             </View>
           ) : (
             <View style={styles.col}>
               {appearanceCard}
-              {apiCard}
-              {policiesCard}
-              {authCard}
+              {showAdminSections ? apiCard : null}
+              {showAdminSections ? policiesCard : null}
+              {showAdminSections ? authCard : null}
               {aboutCard}
             </View>
           )}
