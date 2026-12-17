@@ -346,24 +346,18 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     outputRange: [windowHeight * 0.72, 0],
   });
 
-  const tabletTranslateX = slideAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [460, 0],
-  });
-
   // --- Sheet 1: CAPTURE ("Ekle") ---
   const renderCaptureSheet = () => (
     <View style={{ flex: 1 }}>
-      <View style={styles.sheetHeader}>
-        {!isWideLayout ? (
-          <View style={[styles.dragHandle, { backgroundColor: `${colors.outline}99` }]} />
-        ) : null}
+      <Pressable style={styles.sheetHeader} onPress={() => Keyboard.dismiss()}>
+        <View style={[styles.dragHandle, { backgroundColor: `${colors.outline}99` }]} />
         <View style={styles.sheetTitleRow}>
           <Text style={[styles.sheetTitle, { color: colors.onSurface }]}>Yeni Saha Kaydı</Text>
           <View style={styles.sheetHeaderActions}>
             <TouchableOpacity
               style={styles.headerTextBtn}
               onPress={() => {
+                Keyboard.dismiss();
                 setEditLocationMode(true);
                 setPendingManual(
                   draft.manualLatitude != null && draft.manualLongitude != null
@@ -385,17 +379,20 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             ) : null}
             <TouchableOpacity
               style={styles.headerIconBtn}
-              onPress={() => setActiveSheet('NONE')}
+              onPress={() => {
+                Keyboard.dismiss();
+                setActiveSheet('NONE');
+              }}
             >
               <MaterialIcons
-                name={isWideLayout ? 'chevron-right' : 'keyboard-arrow-down'}
+                name="keyboard-arrow-down"
                 size={24}
                 color={colors.onSurfaceVariant}
               />
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </Pressable>
 
       <ScrollView
         ref={captureScrollRef}
@@ -410,6 +407,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         ]}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         {/* Active Task Selector Banner (remembered across repeated entries) */}
         {activeTask ? (
@@ -707,10 +705,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   // --- Sheet 2: LIST ("Listele") ---
   const renderListSheet = () => (
     <View style={{ flex: 1 }}>
-      <View style={styles.sheetHeader}>
-        {!isWideLayout ? (
-          <View style={[styles.dragHandle, { backgroundColor: `${colors.outline}99` }]} />
-        ) : null}
+      <Pressable style={styles.sheetHeader} onPress={() => Keyboard.dismiss()}>
+        <View style={[styles.dragHandle, { backgroundColor: `${colors.outline}99` }]} />
         <View style={styles.sheetTitleRow}>
           <View>
             <Text style={[styles.sheetTitle, { color: colors.onSurface }]}>
@@ -734,17 +730,20 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.headerIconBtn}
-              onPress={() => setActiveSheet('NONE')}
+              onPress={() => {
+                Keyboard.dismiss();
+                setActiveSheet('NONE');
+              }}
             >
               <MaterialIcons
-                name={isWideLayout ? 'chevron-right' : 'keyboard-arrow-down'}
+                name="keyboard-arrow-down"
                 size={24}
                 color={colors.onSurfaceVariant}
               />
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </Pressable>
 
       {/* Search + Sync Actions + Filter Chips */}
       <View style={styles.listToolbar}>
@@ -847,6 +846,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         data={filteredRecords}
         keyExtractor={(item) => item.recordGuid}
         onScrollToIndexFailed={() => {}}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={styles.listContent}
         ListEmptyComponent={
           <View style={styles.emptyBox}>
@@ -1107,20 +1108,24 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         records={visibleMapRecords}
         selectedRecordGuid={selectedRecordGuid}
         editMode={editLocationMode}
-        bottomOcclusionFraction={!isWideLayout && sheetOpen ? sheetHeightFraction : 0}
-        rightOcclusionPx={isWideLayout && sheetOpen ? 430 : 0}
-        zoomButtonsBottomOffset={
-          !isWideLayout && sheetOpen ? windowHeight * sheetHeightFraction + 12 : 20
-        }
+        bottomOcclusionFraction={sheetOpen ? sheetHeightFraction : 0}
+        rightOcclusionPx={0}
+        zoomButtonsBottomOffset={sheetOpen ? windowHeight * sheetHeightFraction + 12 : 20}
         onManualLocationPicked={(lat, lon) => setPendingManual({ lat, lon })}
         onSelectRecord={focusRecordInList}
       />
 
-      {/* Tap on visible top map area on phone to dismiss open sheet */}
-      {!isWideLayout && sheetOpen ? (
+      {/* Tap anywhere outside open sheet (phone & tablet): dismiss keyboard first, else close sheet */}
+      {sheetOpen ? (
         <Pressable
-          style={[styles.topMapDismissArea, { height: `${Math.round((1 - sheetHeightFraction) * 100)}%` }]}
-          onPress={() => setActiveSheet('NONE')}
+          style={styles.outsideDismissBackdrop}
+          onPress={() => {
+            if (keyboardHeightRef.current > 0) {
+              Keyboard.dismiss();
+            } else {
+              setActiveSheet('NONE');
+            }
+          }}
         />
       ) : null}
 
@@ -1282,36 +1287,22 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         </View>
       ) : null}
 
-      {/* 4. Active Floating Sheet (Capture / List / Record Detail) */}
+      {/* 4. Active Floating Sheet (unified bottom sheet on both phone & tablet) */}
       {sheetOpen ? (
-        isWideLayout ? (
-          <Animated.View
-            style={[
-              styles.tabletDrawer,
-              {
-                backgroundColor: `${colors.surface}F7`,
-                borderColor: `${colors.outline}88`,
-                transform: [{ translateX: tabletTranslateX }],
-              },
-            ]}
-          >
-            {activeSheet === 'CAPTURE' ? renderCaptureSheet() : renderListSheet()}
-          </Animated.View>
-        ) : (
-          <Animated.View
-            style={[
-              styles.phoneSheet,
-              {
-                height: keyboardHeight > 0 ? '92%' : `${Math.round(sheetHeightFraction * 100)}%`,
-                backgroundColor: `${colors.surface}F7`,
-                borderColor: `${colors.outline}88`,
-                transform: [{ translateY: sheetTranslateY }],
-              },
-            ]}
-          >
-            {activeSheet === 'CAPTURE' ? renderCaptureSheet() : renderListSheet()}
-          </Animated.View>
-        )
+        <Animated.View
+          style={[
+            styles.phoneSheet,
+            isWideLayout && styles.tabletBottomSheet,
+            {
+              height: keyboardHeight > 0 ? '92%' : `${Math.round(sheetHeightFraction * 100)}%`,
+              backgroundColor: `${colors.surface}F7`,
+              borderColor: `${colors.outline}88`,
+              transform: [{ translateY: sheetTranslateY }],
+            },
+          ]}
+        >
+          {activeSheet === 'CAPTURE' ? renderCaptureSheet() : renderListSheet()}
+        </Animated.View>
       ) : null}
 
       {/* Task Selector Modal (grouped by Task Type: İş Emri / Bilgi / ...) */}
@@ -1491,7 +1482,14 @@ const LayerToggleChip: React.FC<{
 
 const styles = StyleSheet.create({
   root: { flex: 1, position: 'relative' },
-  topMapDismissArea: { position: 'absolute', top: 0, left: 0, right: 0 },
+  outsideDismissBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.14)',
+  },
   topLeftStack: {
     position: 'absolute',
     top: 12,
@@ -1626,20 +1624,9 @@ const styles = StyleSheet.create({
     elevation: 14,
     overflow: 'hidden',
   },
-  tabletDrawer: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    bottom: 12,
-    width: 420,
-    borderRadius: 22,
-    borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: -2, height: 4 },
-    shadowOpacity: 0.28,
-    shadowRadius: 12,
-    elevation: 14,
-    overflow: 'hidden',
+  tabletBottomSheet: {
+    left: '6%',
+    right: '6%',
   },
   sheetHeader: {
     paddingTop: 8,

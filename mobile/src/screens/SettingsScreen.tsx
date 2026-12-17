@@ -1,8 +1,10 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -434,28 +436,31 @@ export const SettingsScreen: React.FC = () => {
         ]}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
-        {isWideLayout ? (
-          <View style={styles.tabletColumns}>
+        <Pressable onPress={() => Keyboard.dismiss()}>
+          {isWideLayout ? (
+            <View style={styles.tabletColumns}>
+              <View style={styles.col}>
+                {appearanceCard}
+                {apiCard}
+                {aboutCard}
+              </View>
+              <View style={styles.col}>
+                {policiesCard}
+                {authCard}
+              </View>
+            </View>
+          ) : (
             <View style={styles.col}>
               {appearanceCard}
               {apiCard}
-              {aboutCard}
-            </View>
-            <View style={styles.col}>
               {policiesCard}
               {authCard}
+              {aboutCard}
             </View>
-          </View>
-        ) : (
-          <View style={styles.col}>
-            {appearanceCard}
-            {apiCard}
-            {policiesCard}
-            {authCard}
-            {aboutCard}
-          </View>
-        )}
+          )}
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
