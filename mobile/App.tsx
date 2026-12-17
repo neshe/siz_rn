@@ -3,8 +3,11 @@ import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Image,
+  Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +20,7 @@ import { AppProvider, NotificationSeverity, useApp } from './src/context/AppCont
 import { useResponsive } from './src/hooks/useResponsive';
 import { FieldCaptureScreen } from './src/screens/FieldCaptureScreen';
 import { LocationScreen } from './src/screens/LocationScreen';
+import { LoginScreen } from './src/screens/LoginScreen';
 import { NetworkScreen } from './src/screens/NetworkScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { telemetryManager } from './src/telemetry/telemetryManager';
@@ -47,6 +51,9 @@ const SizShell: React.FC = () => {
     appConfig,
     locationState,
     draft,
+    savedRecords,
+    currentUsername,
+    userAccess,
     lastGoodBreadcrumb,
     activeProgressText,
     notifications,
@@ -54,11 +61,41 @@ const SizShell: React.FC = () => {
     showStatusMessage,
     addCapturedPhoto,
     requestLocationPermissionAndStart,
+    syncPendingRecords,
+    logout,
   } = useApp();
 
   const [selectedTab, setSelectedTab] = useState<AppTabId>('CAPTURE');
   const [cameraVisible, setCameraVisible] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [logoMenuOpen, setLogoMenuOpen] = useState(false);
+
+  const ownPendingCount = useMemo(
+    () =>
+      savedRecords.filter(
+        (r) =>
+          r.syncStatus !== 'SYNCED' &&
+          (r.createdBy || currentUsername).toUpperCase() === currentUsername.toUpperCase(),
+      ).length,
+    [savedRecords, currentUsername],
+  );
+
+  const handleLogoutPress = () => {
+    setLogoMenuOpen(false);
+    if (ownPendingCount > 0) {
+      Alert.alert(
+        'Bekleyen Kayıtlar Var',
+        `Senkronizasyon bekleyen ${ownPendingCount} adet kaydınız bulunuyor. Çıkış yaparsanız, aynı kullanıcı (${currentUsername}) ile tekrar giriş yapana kadar bu kayıtların aktarımı durdurulacaktır. Yine de çıkış yapmak istiyor musunuz?`,
+        [
+          { text: 'Vazgeç', style: 'cancel' },
+          { text: 'Önce Aktar', onPress: () => void syncPendingRecords(true) },
+          { text: 'Yine de Çıkış Yap', style: 'destructive', onPress: () => void logout() },
+        ],
+      );
+      return;
+    }
+    void logout();
+  };
 
   const visibleTabs = useMemo(
     () =>
@@ -140,7 +177,11 @@ const SizShell: React.FC = () => {
           },
         ]}
       >
-        <View style={styles.brandRow}>
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => setLogoMenuOpen(true)}
+          style={styles.brandRow}
+        >
           <View style={[styles.logoFrame, { borderColor: colors.primary }]}>
             <Image
               source={require('./assets/siz-icon-dark.jpeg')}
@@ -148,10 +189,15 @@ const SizShell: React.FC = () => {
               resizeMode="cover"
             />
           </View>
-          <Text style={[styles.headerTitle, { color: colors.onSurface }]} numberOfLines={1}>
-            SİZ • {currentTabDef.titleTr}
-          </Text>
-        </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.headerTitle, { color: colors.onSurface }]} numberOfLines={1}>
+              SİZ • {currentTabDef.titleTr}
+            </Text>
+            <Text style={[styles.headerSub, { color: colors.onSurfaceVariant }]} numberOfLines={1}>
+              {currentUsername} • {userAccess.orgUnitName}
+            </Text>
+          </View>
+        </TouchableOpacity>
 
         <TouchableOpacity
           activeOpacity={0.75}
@@ -393,6 +439,61 @@ const SizShell: React.FC = () => {
         </View>
       ) : null}
 
+      {/* App Logo Account & Logout Menu */}
+      <Modal
+        visible={logoMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLogoMenuOpen(false)}
+      >
+        <Pressable style={styles.logoMenuBackdrop} onPress={() => setLogoMenuOpen(false)}>
+          <Pressable
+            style={[
+              styles.logoMenuCard,
+              {
+                marginTop: insets.top + 56,
+                backgroundColor: colors.surface,
+                borderColor: colors.outline,
+              },
+            ]}
+            onPress={() => {}}
+          >
+            <View style={styles.logoMenuHeader}>
+              <View style={[styles.logoFrame, { borderColor: colors.primary }]}>
+                <Image
+                  source={require('./assets/siz-icon-dark.jpeg')}
+                  style={styles.logoImg}
+                  resizeMode="cover"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.logoMenuUser, { color: colors.onSurface }]}>
+                  {currentUsername}
+                </Text>
+                <Text style={[styles.logoMenuMeta, { color: colors.onSurfaceVariant }]}>
+                  {userAccess.roleName} • {userAccess.orgUnitName}
+                </Text>
+              </View>
+            </View>
+            {ownPendingCount > 0 ? (
+              <Text style={[styles.logoMenuPending, { color: SIGNAL_AMBER }]}>
+                Senkronizasyon bekleyen {ownPendingCount} kayıt var.
+              </Text>
+            ) : null}
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={handleLogoutPress}
+              style={[styles.logoLogoutBtn, { backgroundColor: `${SIGNAL_RED}1A`, borderColor: `${SIGNAL_RED}66` }]}
+            >
+              <MaterialIcons name="logout" size={18} color={SIGNAL_RED} />
+              <Text style={[styles.logoLogoutText, { color: SIGNAL_RED }]}>
+                Oturumu Kapat (Çıkış Yap)
+              </Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       <CameraCaptureModal
         visible={cameraVisible}
         locationState={locationState}
@@ -417,7 +518,7 @@ const SizShell: React.FC = () => {
 };
 
 const RootWithThemeAndSplash: React.FC = () => {
-  const { appConfig } = useApp();
+  const { appConfig, isLoggedIn, isHydrated } = useApp();
   const [showSplash, setShowSplash] = useState(true);
   const fadeAnim = useState(() => new Animated.Value(1))[0];
 
@@ -435,16 +536,20 @@ const RootWithThemeAndSplash: React.FC = () => {
   return (
     <SizThemeProvider themeMode={appConfig.themeMode} colorScheme={appConfig.colorScheme}>
       <View style={styles.root}>
-        <SizShell />
+        {isHydrated ? (isLoggedIn ? <SizShell /> : <LoginScreen />) : null}
         {showSplash ? (
           <Animated.View
             pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { opacity: fadeAnim, backgroundColor: '#0B1220' }]}
+            style={[
+              StyleSheet.absoluteFill,
+              styles.splashOverlay,
+              { opacity: fadeAnim, backgroundColor: '#0B1220' },
+            ]}
           >
             <Image
               source={require('./assets/siz-splash.jpeg')}
-              style={StyleSheet.absoluteFill}
-              resizeMode="cover"
+              style={styles.splashImg}
+              resizeMode="contain"
             />
           </Animated.View>
         ) : null}
@@ -494,9 +599,69 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   headerTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
+  },
+  headerSub: {
+    fontSize: 10.5,
+    marginTop: 1,
+  },
+  splashOverlay: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splashImg: {
+    width: '100%',
+    height: '100%',
+  },
+  logoMenuBackdrop: {
     flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'flex-start',
+    paddingHorizontal: 14,
+  },
+  logoMenuCard: {
+    width: 280,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  logoMenuHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  logoMenuUser: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  logoMenuMeta: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  logoMenuPending: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  logoLogoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  logoLogoutText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   gnssPill: {
     flexDirection: 'row',

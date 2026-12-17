@@ -149,7 +149,10 @@ interface AppContextValue {
   runPhotoRetentionCleanupNow: () => Promise<void>;
 
   // Settings & Auth actions
+  isLoggedIn: boolean;
+  isHydrated: boolean;
   updateConfig: (transform: (prev: AppConfig) => AppConfig) => void;
+  loginAsTestUser: (username: string, rememberMe: boolean, apiBaseUrl?: string) => Promise<void>;
   startLdapLogin: (username: string, password: string) => Promise<void>;
   verifySmsOtp: (username: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -184,6 +187,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sessionGuid: null,
     expiresAtMillis: null,
   });
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isHydrated, setIsHydrated] = useState(false);
   const [pendingOtp, setPendingOtp] = useState<LdapLoginResult | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [activeProgressText, setActiveProgressText] = useState<string | null>(null);
@@ -508,6 +513,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTasks(storedTasks);
       setTaskTypes(storedTypes);
       setUserAccess(storedAccess);
+
+      if (cfg.authEnabled) {
+        if (cfg.rememberMe && isAuthSessionValid(session)) {
+          setIsLoggedIn(true);
+        } else {
+          setIsLoggedIn(false);
+        }
+      } else {
+        setIsLoggedIn(Boolean(cfg.rememberMe && cfg.testUsername?.trim()));
+      }
+      setIsHydrated(true);
 
       const initialTask =
         storedTasks.find((t) => t.id === lastTaskId) ?? storedTasks[0] ?? null;
@@ -1237,6 +1253,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         themeMode: cfg.themeMode,
         colorScheme: cfg.colorScheme,
         testUsername: cfg.testUsername,
+        rememberMe: cfg.rememberMe,
       };
       await localStore.replaceDropdownItems(payload.dropdownItems);
       await localStore.saveAppConfig(merged);
@@ -1309,6 +1326,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
+  const loginAsTestUser = useCallback(
+    async (rawUsername: string, rememberMe: boolean, apiBaseUrl?: string) => {
+      const nextUser = rawUsername.trim() || 'TEST_USER';
+      const updated: AppConfig = {
+        ...configRef.current,
+        testUsername: nextUser,
+        rememberMe,
+        ...(apiBaseUrl && apiBaseUrl.trim() ? { apiBaseUrl: apiBaseUrl.trim() } : {}),
+      };
+      configRef.current = updated;
+      setAppConfig(updated);
+      await localStore.saveAppConfig(updated);
+      setRemoteRecords([]);
+      setIsLoggedIn(true);
+      await refreshFromOracleApi();
+    },
+    [refreshFromOracleApi],
+  );
+
   const startLdapLogin = useCallback(async (username: string, password: string) => {
     setIsBusy(true);
     try {
@@ -1355,6 +1391,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await localStore.saveAuthSession(session);
         setAuthSession(session);
         setPendingOtp(null);
+        setIsLoggedIn(true);
         setStatusBanner(
           `${verified.username} olarak giriş yapıldı (${cfg.authSessionValidityHours} saat geçerli).`,
         );
@@ -1379,7 +1416,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sessionGuid: null,
       expiresAtMillis: null,
     });
+    const updated: AppConfig = { ...configRef.current, rememberMe: false };
+    configRef.current = updated;
+    setAppConfig(updated);
+    await localStore.saveAppConfig(updated);
     setPendingOtp(null);
+    setRemoteRecords([]);
+    setIsLoggedIn(false);
     setStatusBanner('Oturum kapatıldı.');
   }, []);
 
@@ -1436,6 +1479,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncPendingRecords,
       runPhotoRetentionCleanupNow,
       updateConfig,
+      isLoggedIn,
+      isHydrated,
+      loginAsTestUser,
       startLdapLogin,
       verifySmsOtp,
       logout,
@@ -1492,6 +1538,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncPendingRecords,
       runPhotoRetentionCleanupNow,
       updateConfig,
+      isLoggedIn,
+      isHydrated,
+      loginAsTestUser,
       startLdapLogin,
       verifySmsOtp,
       logout,

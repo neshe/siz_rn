@@ -137,6 +137,7 @@ export interface AppConfig {
   themeMode: ThemeMode;
   colorScheme: AppColorScheme;
   testUsername: string;
+  rememberMe: boolean;
   lastBootstrapSyncMillis: number | null;
 }
 
@@ -184,6 +185,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   themeMode: 'SYSTEM',
   colorScheme: 'OCEAN',
   testUsername: 'TEST_USER',
+  rememberMe: false,
   lastBootstrapSyncMillis: null,
 };
 

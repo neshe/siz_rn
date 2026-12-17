@@ -202,51 +202,6 @@ export const SettingsScreen: React.FC = () => {
           }}
         />
       </View>
-
-      {!sessionValid ? (
-        <View style={{ gap: 6, marginTop: 6 }}>
-          <Text style={[styles.subLabel, { color: colors.onSurfaceVariant }]}>
-            Test Kullanıcısı (Girişsiz Rol & Yetki Testi)
-          </Text>
-          <TextInput
-            value={testUserInput}
-            onChangeText={setTestUserInput}
-            placeholder="TEST_USER veya ahmet.yilmaz"
-            placeholderTextColor={colors.onSurfaceVariant}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.surfaceVariant,
-                borderColor: colors.outline,
-                color: colors.onSurface,
-              },
-            ]}
-          />
-          <ActionButton
-            label="Kullanıcıyı Uygula ve Yetkileri Çek"
-            variant="secondary"
-            disabled={isBusy || !testUserInput.trim()}
-            onPress={() => {
-              const nextUser = testUserInput.trim();
-              const applyUser = () => {
-                updateConfig((prev) => ({
-                  ...prev,
-                  apiBaseUrl: apiUrlInput.trim(),
-                  testUsername: nextUser,
-                }));
-                void refreshFromOracleApi();
-              };
-              if (nextUser.toUpperCase() !== currentUsername.toUpperCase()) {
-                confirmPendingBeforeUserLeave('Yine de Değiştir', applyUser);
-              } else {
-                applyUser();
-              }
-            }}
-          />
-        </View>
-      ) : null}
     </SectionCard>
   );
 
@@ -346,15 +301,18 @@ export const SettingsScreen: React.FC = () => {
 
   const authCard = (
     <SectionCard
-      title="LDAP + SMS Doğrulama"
-      subtitle={`Oturum geçerlilik süresi: ${appConfig.authSessionValidityHours} saat`}
+      title="Oturum ve Kimlik Doğrulama"
+      subtitle={`Aktif Kullanıcı: ${currentUsername} • ${userAccess.roleName}`}
       rightAction={
-        sessionValid ? <PillBadge label="OTURUM AÇIK" color={SIGNAL_GREEN} /> : undefined
+        <PillBadge
+          label={appConfig.authEnabled ? 'LDAP + SMS' : 'TEST MODU'}
+          color={SIGNAL_GREEN}
+        />
       }
     >
       <View style={styles.switchRow}>
         <Text style={[styles.switchLabel, { color: colors.onSurface }]}>
-          Kimlik Doğrulama Zorunlu
+          Kimlik Doğrulama Zorunlu (Şifre + SMS)
         </Text>
         <Switch
           value={appConfig.authEnabled}
@@ -362,94 +320,26 @@ export const SettingsScreen: React.FC = () => {
         />
       </View>
 
-      {sessionValid ? (
-        <View style={{ gap: 8 }}>
-          <Text style={[styles.infoLine, { color: colors.onSurface }]}>
-            Kullanıcı: {authSession.username}
+      <View style={{ gap: 6 }}>
+        <Text style={[styles.infoLine, { color: colors.onSurface }]}>
+          Kullanıcı: {currentUsername}
+        </Text>
+        <Text style={[styles.infoLine, { color: colors.onSurfaceVariant }]}>
+          Konum Kapsamı: {userAccess.orgUnitName} ({userAccess.orgUnitScopeType})
+        </Text>
+        {sessionValid && authSession.expiresAtMillis ? (
+          <Text style={[styles.infoLine, { color: colors.onSurfaceVariant }]}>
+            Oturum Bitiş: {new Date(authSession.expiresAtMillis).toLocaleString('tr-TR')}
           </Text>
-          {authSession.expiresAtMillis ? (
-            <Text style={[styles.infoLine, { color: colors.onSurfaceVariant }]}>
-              Bitiş: {new Date(authSession.expiresAtMillis).toLocaleString('tr-TR')}
-            </Text>
-          ) : null}
-          <ActionButton
-            label="Oturumu Kapat"
-            variant="danger"
-            onPress={() =>
-              confirmPendingBeforeUserLeave('Yine de Çıkış Yap', () => void logout())
-            }
-          />
-        </View>
-      ) : (
-        <View style={{ gap: 8 }}>
-          <TextInput
-            value={username}
-            onChangeText={setUsername}
-            placeholder="LDAP Kullanıcı Adı"
-            placeholderTextColor={colors.onSurfaceVariant}
-            autoCapitalize="none"
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.surfaceVariant,
-                borderColor: colors.outline,
-                color: colors.onSurface,
-              },
-            ]}
-          />
-          <TextInput
-            value={password}
-            onChangeText={setPassword}
-            placeholder="Şifre"
-            placeholderTextColor={colors.onSurfaceVariant}
-            secureTextEntry
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.surfaceVariant,
-                borderColor: colors.outline,
-                color: colors.onSurface,
-              },
-            ]}
-          />
-          <ActionButton
-            label="1. Adım: LDAP Giriş & SMS Gönder"
-            disabled={isBusy || !username.trim() || !password}
-            onPress={() => void startLdapLogin(username.trim(), password)}
-          />
-
-          {pendingOtp ? (
-            <View style={{ gap: 8, marginTop: 6 }}>
-              <Text style={[styles.infoLine, { color: colors.primary }]}>
-                {pendingOtp.maskedPhone} numarasına kod gönderildi
-                {pendingOtp.debugOtpCode ? ` (Test: ${pendingOtp.debugOtpCode})` : ''}
-              </Text>
-              <TextInput
-                value={otpCode}
-                onChangeText={setOtpCode}
-                placeholder="6 Haneli SMS Kodu"
-                placeholderTextColor={colors.onSurfaceVariant}
-                keyboardType="number-pad"
-                maxLength={6}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.outline,
-                    color: colors.onSurface,
-                  },
-                ]}
-              />
-              <ActionButton
-                label="2. Adım: SMS Kodu Doğrula"
-                variant="secondary"
-                disabled={isBusy || otpCode.trim().length < 4}
-                onPress={() => void verifySmsOtp(username.trim(), otpCode.trim())}
-              />
-            </View>
-          ) : null}
-        </View>
-      )}
+        ) : null}
+        <ActionButton
+          label="Oturumu Kapat (Kullanıcı Değiştir)"
+          variant="danger"
+          onPress={() =>
+            confirmPendingBeforeUserLeave('Yine de Çıkış Yap', () => void logout())
+          }
+        />
+      </View>
     </SectionCard>
   );
 
