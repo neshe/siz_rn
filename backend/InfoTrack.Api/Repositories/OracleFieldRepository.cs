@@ -382,7 +382,17 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default)
     {
         const string sql = """
-            SELECT ID AS Id, CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex, SORT_ORDER AS SortOrder
+            SELECT ID AS Id, CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
+                   NVL(ICON_CODE, CASE WHEN UPPER(CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END) AS IconCode,
+                   SORT_ORDER AS SortOrder
+            FROM IT_TASK_TYPE
+            WHERE IS_ACTIVE = 1
+            ORDER BY SORT_ORDER ASC, ID ASC
+            """;
+        const string fallbackSql = """
+            SELECT ID AS Id, CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
+                   CASE WHEN UPPER(CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END AS IconCode,
+                   SORT_ORDER AS SortOrder
             FROM IT_TASK_TYPE
             WHERE IS_ACTIVE = 1
             ORDER BY SORT_ORDER ASC, ID ASC
@@ -390,7 +400,14 @@ public sealed class OracleFieldRepository : IFieldRepository
         try
         {
             await using var conn = CreateConnection();
-            return (await conn.QueryAsync<TaskTypeDto>(new CommandDefinition(sql, cancellationToken: ct))).ToList();
+            try
+            {
+                return (await conn.QueryAsync<TaskTypeDto>(new CommandDefinition(sql, cancellationToken: ct))).ToList();
+            }
+            catch (OracleException ex) when (ex.Number == 904)
+            {
+                return (await conn.QueryAsync<TaskTypeDto>(new CommandDefinition(fallbackSql, cancellationToken: ct))).ToList();
+            }
         }
         catch (OracleException ex) when (ex.Number == 942)
         {
@@ -490,6 +507,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                     tt.CODE            AS TaskTypeCode,
                     tt.NAME            AS TaskTypeName,
                     tt.COLOR_HEX       AS TaskTypeColorHex,
+                    NVL(tt.ICON_CODE, CASE WHEN UPPER(tt.CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END) AS TaskTypeIconCode,
                     t.CODE             AS Code,
                     t.NAME             AS Name,
                     t.DESCRIPTION      AS Description,
@@ -507,8 +525,42 @@ public sealed class OracleFieldRepository : IFieldRepository
                   AND (urs.ID IS NULL OR (tra.ID IS NOT NULL AND tra.CAN_CREATE = 1))
                 ORDER BY t.SORT_ORDER ASC, t.ID ASC
                 """;
-            var tasks = (await conn.QueryAsync<TaskDefinitionDto>(
-                new CommandDefinition(taskSql, new { Username = username }, cancellationToken: ct))).ToList();
+            const string taskFallbackSql = """
+                SELECT DISTINCT
+                    t.ID               AS Id,
+                    t.TASK_TYPE_ID     AS TaskTypeId,
+                    tt.CODE            AS TaskTypeCode,
+                    tt.NAME            AS TaskTypeName,
+                    tt.COLOR_HEX       AS TaskTypeColorHex,
+                    CASE WHEN UPPER(tt.CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END AS TaskTypeIconCode,
+                    t.CODE             AS Code,
+                    t.NAME             AS Name,
+                    t.DESCRIPTION      AS Description,
+                    t.MIN_PHOTO_COUNT  AS MinPhotoCount,
+                    t.SHOW_AMOUNT_COST AS ShowAmountCost,
+                    t.SORT_ORDER       AS SortOrder,
+                    NVL(tra.CAN_CREATE, 1) AS CanCreate,
+                    NVL(tra.CAN_VIEW, 1)   AS CanView
+                FROM IT_TASK_DEFINITION t
+                INNER JOIN IT_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
+                LEFT JOIN IT_USER_ROLE_SCOPE urs ON UPPER(urs.USERNAME) = UPPER(:Username) AND urs.IS_ACTIVE = 1
+                LEFT JOIN IT_TASK_ROLE_ACCESS tra ON tra.TASK_ID = t.ID AND tra.ROLE_ID = urs.ROLE_ID
+                    AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = urs.ORG_UNIT_ID)
+                WHERE t.IS_ACTIVE = 1
+                  AND (urs.ID IS NULL OR (tra.ID IS NOT NULL AND tra.CAN_CREATE = 1))
+                ORDER BY t.SORT_ORDER ASC, t.ID ASC
+                """;
+            List<TaskDefinitionDto> tasks;
+            try
+            {
+                tasks = (await conn.QueryAsync<TaskDefinitionDto>(
+                    new CommandDefinition(taskSql, new { Username = username }, cancellationToken: ct))).ToList();
+            }
+            catch (OracleException ex) when (ex.Number == 904)
+            {
+                tasks = (await conn.QueryAsync<TaskDefinitionDto>(
+                    new CommandDefinition(taskFallbackSql, new { Username = username }, cancellationToken: ct))).ToList();
+            }
 
             if (tasks.Count == 0) return tasks;
 

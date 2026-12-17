@@ -20,6 +20,7 @@ import {
 import { CaptureLocationMap } from '../components/CaptureLocationMap';
 import { ActionButton, PillBadge, SectionCard } from '../components/CommonUI';
 import { DynamicTaskForm, isFieldVisible } from '../components/DynamicTaskForm';
+import { getTaskIconDef } from '../constants/mapTaskIcons';
 import { useApp } from '../context/AppContext';
 import { useResponsive } from '../hooks/useResponsive';
 import { evaluateNetworkQuality } from '../sync/networkQualityEvaluator';
@@ -79,6 +80,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     locationState,
     networkState,
     appConfig,
+    taskTypes,
     tasks,
     activeTask,
     unifiedRecords,
@@ -266,20 +268,25 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   }, [unifiedRecords, searchQuery, listFilter]);
 
   const groupedTasks = useMemo(() => {
-    const map = new Map<string, { typeName: string; colorHex: string; items: TaskDefinition[] }>();
+    const map = new Map<
+      string,
+      { typeName: string; colorHex: string; iconCode?: string; items: TaskDefinition[] }
+    >();
     for (const t of tasks) {
       const key = t.taskTypeCode || 'OTHER';
       if (!map.has(key)) {
+        const tt = taskTypes.find((x) => x.code.toUpperCase() === key.toUpperCase());
         map.set(key, {
           typeName: t.taskTypeName || 'Görevler',
           colorHex: t.taskTypeColorHex || '#0284C7',
+          iconCode: t.taskTypeIconCode || tt?.iconCode,
           items: [],
         });
       }
       map.get(key)!.items.push(t);
     }
     return Array.from(map.entries()).map(([code, g]) => ({ code, ...g }));
-  }, [tasks]);
+  }, [tasks, taskTypes]);
 
   const confirmDelete = (record: UnifiedMapRecord) => {
     if (!record.canDelete) {
@@ -424,6 +431,11 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           >
             <View style={{ flex: 1, gap: 3 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <MaterialIcons
+                  name={getTaskIconDef(activeTask.taskTypeIconCode, activeTask.taskTypeCode).materialIcon as any}
+                  size={16}
+                  color={activeTask.taskTypeColorHex || colors.primary}
+                />
                 <PillBadge
                   label={activeTask.taskTypeName || activeTask.taskTypeCode}
                   color={activeTask.taskTypeColorHex || colors.primary}
@@ -864,6 +876,10 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           const isExpanded = item.recordGuid === expandedRecordGuid;
           const firstPhoto = item.photos[0] ?? null;
           const dynItems = isExpanded ? parseDynamicValues(item.dynamicValuesJson) : [];
+          const matchedTaskType = item.taskTypeCode
+            ? taskTypes.find((tt) => tt.code.toUpperCase() === item.taskTypeCode!.toUpperCase())
+            : undefined;
+          const taskIcon = getTaskIconDef(matchedTaskType?.iconCode, item.taskTypeCode);
 
           return (
             <TouchableOpacity
@@ -906,13 +922,13 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                     ]}
                   >
                     <MaterialIcons
-                      name={item.photoCount > 0 ? 'photo-library' : 'place'}
-                      size={20}
+                      name={taskIcon.materialIcon as any}
+                      size={22}
                       color={badge.color}
                     />
                     {item.photoCount > 0 ? (
                       <Text style={[styles.compactThumbCount, { color: colors.onSurfaceVariant }]}>
-                        {item.photoCount}
+                        {item.photoCount} foto
                       </Text>
                     ) : null}
                   </View>
@@ -1106,6 +1122,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         manualLatitude={displayManualLat}
         manualLongitude={displayManualLon}
         records={visibleMapRecords}
+        taskTypes={taskTypes}
         selectedRecordGuid={selectedRecordGuid}
         editMode={editLocationMode}
         bottomOcclusionFraction={sheetOpen ? sheetHeightFraction : 0}
@@ -1344,8 +1361,10 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                       { backgroundColor: colors.surfaceVariant },
                     ]}
                   >
-                    <View
-                      style={[styles.legendCircle, { backgroundColor: group.colorHex }]}
+                    <MaterialIcons
+                      name={getTaskIconDef(group.iconCode, group.code).materialIcon as any}
+                      size={16}
+                      color={group.colorHex}
                     />
                     <Text style={[styles.taskGroupTitle, { color: colors.onSurface }]}>
                       {group.typeName}

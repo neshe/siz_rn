@@ -2,7 +2,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
-import { GeoPhotoRecord, UnifiedMapRecord } from '../types/field';
+import { GeoPhotoRecord, TaskType, UnifiedMapRecord } from '../types/field';
+import { LEAFLET_SVG_ICON_MAP, resolveTaskIconCode } from '../constants/mapTaskIcons';
 
 const WebViewCompat = WebView as unknown as React.ComponentType<any>;
 type WebViewHandle = { injectJavaScript: (script: string) => void } | null;
@@ -19,6 +20,7 @@ interface CaptureLocationMapProps {
   manualLatitude: number | null;
   manualLongitude: number | null;
   records: UnifiedMapRecord[];
+  taskTypes?: TaskType[];
   selectedRecordGuid: string | null;
   editMode: boolean;
   /** Fraction of height occluded at the bottom by the floating sheet (0..0.75) */
@@ -68,6 +70,8 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
   var lastBottomOcc = 0;
   var lastRightOcc = 0;
 
+  var TASK_ICON_SVGS = ${JSON.stringify(LEAFLET_SVG_ICON_MAP)};
+
   function makeDraftPin(color, label) {
     return L.divIcon({
       className: 'custom-pin',
@@ -77,15 +81,25 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
     });
   }
 
-  function makeRecordPin(color, selected, isDb) {
-    var sz = selected ? 28 : 20;
+  function makeRecordPin(color, selected, iconCode) {
+    var sz = selected ? 36 : 28;
+    var tipH = selected ? 8 : 6;
+    var totalH = sz + tipH;
     var ring = selected ? '3px solid #fff' : '2px solid #fff';
-    var inner = isDb ? '<div style="width:6px;height:6px;border-radius:3px;background:#fff;"></div>' : '';
+    var svgSize = selected ? 20 : 15;
+    var innerSvg = TASK_ICON_SVGS[iconCode] || TASK_ICON_SVGS.INFO_CIRCLE;
+    var html =
+      '<div style="position:relative;width:' + sz + 'px;height:' + totalH + 'px;display:flex;flex-direction:column;align-items:center;">' +
+        '<div style="width:' + sz + 'px;height:' + sz + 'px;border-radius:' + (sz / 2) + 'px;background:' + color + ';border:' + ring + ';box-shadow:0 2px 8px rgba(0,0,0,0.52);display:flex;align-items:center;justify-content:center;box-sizing:border-box;">' +
+          '<svg width="' + svgSize + '" height="' + svgSize + '" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' + innerSvg + '</svg>' +
+        '</div>' +
+        '<div style="width:0;height:0;margin-top:-2px;border-left:' + (tipH - 1) + 'px solid transparent;border-right:' + (tipH - 1) + 'px solid transparent;border-top:' + tipH + 'px solid ' + color + ';filter:drop-shadow(0 1px 1px rgba(0,0,0,0.4));"></div>' +
+      '</div>';
     return L.divIcon({
       className: 'record-pin',
-      html: '<div style="width:' + sz + 'px;height:' + sz + 'px;border-radius:' + (sz/2) + 'px;background:' + color + ';border:' + ring + ';box-shadow:0 2px 7px rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;">' + inner + '</div>',
-      iconSize: [sz, sz],
-      iconAnchor: [sz/2, sz/2]
+      html: html,
+      iconSize: [sz, totalH],
+      iconAnchor: [sz / 2, totalH]
     });
   }
 
@@ -131,7 +145,7 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
       var isDb = r.origin === 'DB_OTHER' || r.origin === 'DB_OWN';
 
       var marker = L.marker([r.lat, r.lon], {
-        icon: makeRecordPin(color, isSel, isDb),
+        icon: makeRecordPin(color, isSel, r.iconCode || 'INFO_CIRCLE'),
         zIndexOffset: isSel ? 900 : (isDb ? 200 : 300)
       }).addTo(recordsLayer);
 
@@ -234,6 +248,7 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
   manualLatitude,
   manualLongitude,
   records,
+  taskTypes = [],
   selectedRecordGuid,
   editMode,
   bottomOcclusionFraction = 0,
@@ -271,14 +286,20 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
       manualLat: manualLatitude,
       manualLon: manualLongitude,
       selectedGuid: selectedRecordGuid,
-      records: records.map((r) => ({
-        guid: r.recordGuid,
-        lat: r.latitude,
-        lon: r.longitude,
-        recLat: r.recoveryLatitude,
-        recLon: r.recoveryLongitude,
-        origin: r.origin,
-      })),
+      records: records.map((r) => {
+        const matchedType = r.taskTypeCode
+          ? taskTypes.find((tt) => tt.code.toUpperCase() === r.taskTypeCode!.toUpperCase())
+          : undefined;
+        return {
+          guid: r.recordGuid,
+          lat: r.latitude,
+          lon: r.longitude,
+          recLat: r.recoveryLatitude,
+          recLon: r.recoveryLongitude,
+          origin: r.origin,
+          iconCode: resolveTaskIconCode(matchedType?.iconCode, r.taskTypeCode),
+        };
+      }),
       focusLat,
       focusLon,
       recenter,
@@ -317,6 +338,7 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
     manualLatitude,
     manualLongitude,
     records,
+    taskTypes,
     selectedRecordGuid,
   ]);
 

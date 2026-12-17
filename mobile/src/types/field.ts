@@ -269,6 +269,7 @@ export interface TaskType {
   code: string;
   name: string;
   colorHex: string;
+  iconCode?: string;
   sortOrder: number;
 }
 
@@ -297,6 +298,7 @@ export interface TaskDefinition {
   taskTypeCode: string;
   taskTypeName: string;
   taskTypeColorHex: string;
+  taskTypeIconCode?: string;
   code: string;
   name: string;
   description?: string | null;

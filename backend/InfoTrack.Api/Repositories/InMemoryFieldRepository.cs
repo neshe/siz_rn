@@ -147,15 +147,15 @@ public sealed class InMemoryFieldRepository : IFieldRepository
 
     private readonly List<TaskTypeDto> _taskTypes =
     [
-        new() { Id = 1, Code = "IS_EMRI", Name = "İş Emri", ColorHex = "#0284C7", SortOrder = 10 },
-        new() { Id = 2, Code = "BILGI", Name = "Bilgi", ColorHex = "#10B981", SortOrder = 20 },
+        new() { Id = 1, Code = "IS_EMRI", Name = "İş Emri", ColorHex = "#0284C7", IconCode = "FAULT_WRENCH", SortOrder = 10 },
+        new() { Id = 2, Code = "BILGI", Name = "Bilgi", ColorHex = "#10B981", IconCode = "INFO_CIRCLE", SortOrder = 20 },
     ];
 
     private readonly List<TaskDefinitionDto> _tasks =
     [
         new()
         {
-            Id = 1001, TaskTypeId = 1, TaskTypeCode = "IS_EMRI", TaskTypeName = "İş Emri", TaskTypeColorHex = "#0284C7",
+            Id = 1001, TaskTypeId = 1, TaskTypeCode = "IS_EMRI", TaskTypeName = "İş Emri", TaskTypeColorHex = "#0284C7", TaskTypeIconCode = "FAULT_WRENCH",
             Code = "TASK_INFRA_FAULT", Name = "Altyapı Arıza İş Emri",
             Description = "Kademeli katman/arıza seçimi, öncelik ve saha numarası.",
             MinPhotoCount = 1, ShowAmountCost = true, SortOrder = 10,
@@ -169,7 +169,7 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         },
         new()
         {
-            Id = 1002, TaskTypeId = 1, TaskTypeCode = "IS_EMRI", TaskTypeName = "İş Emri", TaskTypeColorHex = "#0284C7",
+            Id = 1002, TaskTypeId = 1, TaskTypeCode = "IS_EMRI", TaskTypeName = "İş Emri", TaskTypeColorHex = "#0284C7", TaskTypeIconCode = "FAULT_WRENCH",
             Code = "TASK_CABINET_AUDIT", Name = "Saha Dolabı Denetimi",
             Description = "3 radyo kontrolü, bakım tarihi ve dolap seri numarası.",
             MinPhotoCount = 2, ShowAmountCost = false, SortOrder = 20,
@@ -184,7 +184,7 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         },
         new()
         {
-            Id = 1003, TaskTypeId = 2, TaskTypeCode = "BILGI", TaskTypeName = "Bilgi", TaskTypeColorHex = "#10B981",
+            Id = 1003, TaskTypeId = 2, TaskTypeCode = "BILGI", TaskTypeName = "Bilgi", TaskTypeColorHex = "#10B981", TaskTypeIconCode = "INFO_CIRCLE",
             Code = "TASK_QUICK_INFO", Name = "Hızlı Saha Bilgi Girişi",
             Description = "Serbest başlık, bilgi türü, ölçüm değeri ve acil takip.",
             MinPhotoCount = 1, ShowAmountCost = false, SortOrder = 30,

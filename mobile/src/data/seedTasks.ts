@@ -1,8 +1,8 @@
 import { TaskDefinition, TaskType, UserAccessProfile } from '../types/field';
 
 export const DEFAULT_TASK_TYPES: TaskType[] = [
-  { id: 1, code: 'IS_EMRI', name: 'İş Emri', colorHex: '#0284C7', sortOrder: 10 },
-  { id: 2, code: 'BILGI', name: 'Bilgi', colorHex: '#10B981', sortOrder: 20 },
+  { id: 1, code: 'IS_EMRI', name: 'İş Emri', colorHex: '#0284C7', iconCode: 'FAULT_WRENCH', sortOrder: 10 },
+  { id: 2, code: 'BILGI', name: 'Bilgi', colorHex: '#10B981', iconCode: 'INFO_CIRCLE', sortOrder: 20 },
 ];
 
 export const DEFAULT_TASKS: TaskDefinition[] = [
@@ -12,6 +12,7 @@ export const DEFAULT_TASKS: TaskDefinition[] = [
     taskTypeCode: 'IS_EMRI',
     taskTypeName: 'İş Emri',
     taskTypeColorHex: '#0284C7',
+    taskTypeIconCode: 'FAULT_WRENCH',
     code: 'TASK_INFRA_FAULT',
     name: 'Altyapı Arıza İş Emri',
     description: 'Kademeli katman/arıza seçimi, öncelik ve saha numarası.',
@@ -71,6 +72,7 @@ export const DEFAULT_TASKS: TaskDefinition[] = [
     taskTypeCode: 'IS_EMRI',
     taskTypeName: 'İş Emri',
     taskTypeColorHex: '#0284C7',
+    taskTypeIconCode: 'FAULT_WRENCH',
     code: 'TASK_CABINET_AUDIT',
     name: 'Saha Dolabı Denetimi',
     description: '3 radyo kontrolü, bakım tarihi ve dolap seri numarası.',
@@ -141,6 +143,7 @@ export const DEFAULT_TASKS: TaskDefinition[] = [
     taskTypeCode: 'BILGI',
     taskTypeName: 'Bilgi',
     taskTypeColorHex: '#10B981',
+    taskTypeIconCode: 'INFO_CIRCLE',
     code: 'TASK_QUICK_INFO',
     name: 'Hızlı Saha Bilgi Girişi',
     description: 'Serbest başlık, bilgi türü, ölçüm değeri ve acil takip.',

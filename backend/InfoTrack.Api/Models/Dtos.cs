@@ -95,6 +95,7 @@ public sealed class TaskTypeDto
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string ColorHex { get; set; } = "#0284C7";
+    public string IconCode { get; set; } = "INFO_CIRCLE";
     public int SortOrder { get; set; }
 }
 
@@ -125,6 +126,7 @@ public sealed class TaskDefinitionDto
     public string TaskTypeCode { get; set; } = string.Empty;
     public string TaskTypeName { get; set; } = string.Empty;
     public string TaskTypeColorHex { get; set; } = "#0284C7";
+    public string TaskTypeIconCode { get; set; } = "INFO_CIRCLE";
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }

@@ -188,6 +188,7 @@ export class InfoTrackApiClient {
           code: String(t.code),
           name: String(t.name),
           colorHex: String(t.colorHex || '#0284C7'),
+          iconCode: t.iconCode ? String(t.iconCode) : undefined,
           sortOrder: Number(t.sortOrder ?? 0),
         }))
       : [];
@@ -199,6 +200,7 @@ export class InfoTrackApiClient {
           taskTypeCode: String(t.taskTypeCode || ''),
           taskTypeName: String(t.taskTypeName || ''),
           taskTypeColorHex: String(t.taskTypeColorHex || '#0284C7'),
+          taskTypeIconCode: t.taskTypeIconCode ? String(t.taskTypeIconCode) : undefined,
           code: String(t.code),
           name: String(t.name),
           description: t.description ?? null,
