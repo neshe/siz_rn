@@ -21,6 +21,7 @@ import { locationService } from '../services/locationService';
 import { networkService } from '../services/networkService';
 import { evaluateNetworkQuality } from '../sync/networkQualityEvaluator';
 import { telemetryManager } from '../telemetry/telemetryManager';
+import { formatFriendlyError } from '../utils/friendlyError';
 import {
   AppConfig,
   AuthSessionState,
@@ -78,6 +79,17 @@ function createEmptyDraft(task: TaskDefinition | null = null): FieldCaptureDraft
   };
 }
 
+export type NotificationSeverity = 'info' | 'success' | 'warning' | 'error';
+
+export interface NotificationItem {
+  id: string;
+  message: string;
+  severity: NotificationSeverity;
+  timestampMillis: number;
+}
+
+const NOTIFICATION_TTL_MS = 10 * 60 * 1000; // 10-minute rolling history
+
 interface AppContextValue {
   locationState: LocationUiState;
   networkState: NetworkUiState;
@@ -97,12 +109,15 @@ interface AppContextValue {
   authSession: AuthSessionState;
   pendingOtp: LdapLoginResult | null;
   isBusy: boolean;
+  activeProgressText: string | null;
   statusBanner: string | null;
+  notifications: NotificationItem[];
   lastGoodBreadcrumb: GpsBreadcrumb | null;
   hasLocationPermission: boolean;
 
   clearStatusBanner: () => void;
-  showStatusMessage: (msg: string) => void;
+  clearNotifications: () => void;
+  showStatusMessage: (msg: string, severity?: NotificationSeverity) => void;
   requestLocationPermissionAndStart: () => Promise<boolean>;
   toggleLocationTracking: () => void;
 
@@ -170,7 +185,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [pendingOtp, setPendingOtp] = useState<LdapLoginResult | null>(null);
   const [isBusy, setIsBusy] = useState(false);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [activeProgressText, setActiveProgressText] = useState<string | null>(null);
+  const [statusBanner, setRawStatusBanner] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [lastGoodBreadcrumb, setLastGoodBreadcrumb] = useState<GpsBreadcrumb | null>(null);
   const [hasLocationPermission, setHasLocationPermission] = useState(false);
 
@@ -188,8 +205,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   locationRef.current = locationState;
   hasLocPermRef.current = hasLocationPermission;
 
-  const clearStatusBanner = useCallback(() => setStatusBanner(null), []);
-  const showStatusMessage = useCallback((msg: string) => setStatusBanner(msg), []);
+  const clearStatusBanner = useCallback(() => setRawStatusBanner(null), []);
+  const clearNotifications = useCallback(() => {
+    setNotifications([]);
+    setRawStatusBanner(null);
+  }, []);
+
+  const pushNotification = useCallback(
+    (msg: string | null, severity?: NotificationSeverity) => {
+      setRawStatusBanner(msg);
+      if (!msg || !msg.trim()) return;
+      const lower = msg.toLowerCase();
+      const resolvedSeverity: NotificationSeverity =
+        severity ??
+        (lower.includes('hata') ||
+        lower.includes('başarısız') ||
+        lower.includes('ulaşılamadı') ||
+        lower.includes('bağlanılamadı') ||
+        lower.includes('yanıt vermedi') ||
+        lower.includes('kaydedilemedi')
+          ? 'error'
+          : lower.includes('ertelendi') ||
+              lower.includes('duraklatıldı') ||
+              lower.includes('gerekli') ||
+              lower.includes('yalnızca')
+            ? 'warning'
+            : lower.includes('aktarıldı') ||
+                lower.includes('yüklendi') ||
+                lower.includes('silindi') ||
+                lower.includes('tamamlandı') ||
+                lower.includes('giriş yapıldı') ||
+                lower.includes('çekildi') ||
+                lower.includes('kaydedildi')
+              ? 'success'
+              : 'info');
+
+      const now = Date.now();
+      const cutoff = now - NOTIFICATION_TTL_MS;
+      setNotifications((prev) => {
+        const fresh = prev.filter((n) => n.timestampMillis >= cutoff);
+        return [
+          {
+            id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
+            message: msg,
+            severity: resolvedSeverity,
+            timestampMillis: now,
+          },
+          ...fresh,
+        ].slice(0, 40);
+      });
+    },
+    [],
+  );
+
+  const setStatusBanner = pushNotification;
+
+  const showStatusMessage = useCallback(
+    (msg: string, severity?: NotificationSeverity) => pushNotification(msg, severity),
+    [pushNotification],
+  );
+
+  // Periodically prune notifications older than 10 minutes
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const cutoff = Date.now() - NOTIFICATION_TTL_MS;
+      setNotifications((prev) => prev.filter((n) => n.timestampMillis >= cutoff));
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const currentUsername = authSession.username || 'TEST_USER';
 
@@ -199,6 +282,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const lat = loc.latitude ?? cfg.mapDefaultCenterLat;
     const lon = loc.longitude ?? cfg.mapDefaultCenterLon;
     setIsLoadingNearby(true);
+    setActiveProgressText('Çevredeki kayıtlar getiriliyor...');
     try {
       const resp = await apiClient.fetchNearbyRecords(
         cfg.apiBaseUrl,
@@ -212,16 +296,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setRemoteRecords(resp.records);
       lastNearbyFetchRef.current = { lat, lon, at: Date.now() };
       if (!silent) {
-        setStatusBanner(
+        pushNotification(
           `Çevredeki ${resp.records.length} veritabanı kaydı yüklendi (yarıçap: ${resp.radiusMeters}m).`,
+          'success',
         );
       }
     } catch (err: any) {
       if (!silent) {
-        setStatusBanner(`Yakın kayıtlar alınamadı: ${err?.message ?? 'Ağ hatası'}`);
+        pushNotification(
+          formatFriendlyError(err, 'Yakın kayıtlar sunucudan alınamadı.'),
+          'error',
+        );
       }
     } finally {
       setIsLoadingNearby(false);
+      setActiveProgressText(null);
     }
   }, []);
 
@@ -253,6 +342,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const startMs = Date.now();
+    setActiveProgressText(`${pending.length} kayıt sunucuya aktarılıyor...`);
     try {
       const resp = await apiClient.uploadRecordsBatch(
         cfg.apiBaseUrl,
@@ -266,8 +356,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const refreshed = await localStore.getAllFieldRecords();
       setSavedRecords(refreshed);
-      setStatusBanner(
-        `${resp.acceptedCount} kayıt Oracle API'ye aktarıldı (fotoğraflar cihazda saklandı).`,
+      pushNotification(
+        `${resp.acceptedCount} kayıt sunucuya aktarıldı (fotoğraflar cihazda saklandı).`,
+        'success',
       );
       void telemetryManager.logOperational({
         level: 'INFO',
@@ -283,23 +374,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void telemetryManager.flushQueuedTelemetry(networkRef.current);
     } catch (err: any) {
       const durationMs = Date.now() - startMs;
-      const errMsg = err?.message || 'Ağ hatası';
+      const friendly = formatFriendlyError(err, 'Kayıtlar sunucuya aktarılamadı.');
       for (const rec of pending) {
-        await localStore.updateRecordSyncStatus(rec.recordGuid, 'FAILED', errMsg);
+        await localStore.updateRecordSyncStatus(rec.recordGuid, 'FAILED', friendly);
       }
       const refreshed = await localStore.getAllFieldRecords();
       setSavedRecords(refreshed);
-      setStatusBanner(`Senkronizasyon başarısız: ${errMsg}`);
+      pushNotification(`Aktarım başarısız: ${friendly}`, 'error');
       void telemetryManager.logOperational({
         level: 'ERROR',
         category: 'HTTP_SYNC',
         eventName: 'records_batch_failed',
-        message: errMsg,
+        message: err?.message || 'Sync error',
         durationMs,
         httpMethod: 'POST',
         httpPath: '/api/v1/records/batch',
         extras: { pendingCount: pending.length },
       });
+    } finally {
+      setActiveProgressText(null);
     }
   }, []);
 
@@ -430,13 +523,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (locPerm.granted) {
           locGranted = true;
           setHasLocationPermission(true);
+          hasLocPermRef.current = true;
           userPausedTrackingRef.current = false;
-          await locationService.startTracking();
+          await locationService.restartTracking();
         } else {
           locGranted = await requestLocationPermissionAndStart();
         }
       } catch {
         locGranted = false;
+      }
+
+      // Cold-start safety net: if permission is granted but Android hasn't delivered a fix after 2.5s, re-kick GNSS
+      if (locGranted) {
+        setTimeout(() => {
+          if (hasLocPermRef.current && !userPausedTrackingRef.current && locationRef.current.latitude == null) {
+            void locationService.restartTracking();
+          }
+        }, 2500);
       }
 
       try {
@@ -1055,6 +1158,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshFromOracleApi = useCallback(async () => {
     setIsBusy(true);
+    setActiveProgressText('Ayarlar ve görev tanımları çekiliyor...');
     try {
       const cfg = configRef.current;
       const payload = await apiClient.fetchBootstrap(
@@ -1085,17 +1189,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const items = await localStore.getAllDropdownItems();
       setDropdownItems(items);
       setAppConfig(merged);
-      setStatusBanner(
-        `Oracle API'den ${payload.dropdownItems.length} liste öğesi, ${payload.tasks.length} görev ve ayarlar yüklendi.`,
+      pushNotification(
+        `Sunucudan ${payload.dropdownItems.length} liste öğesi, ${payload.tasks.length} görev ve ayarlar güncellendi.`,
+        'success',
       );
     } catch (err: any) {
-      setStatusBanner(
-        `Bağlantı hatası: ${err?.message ?? 'Sunucuya ulaşılamadı'} (yerel önbellek kullanılıyor)`,
+      pushNotification(
+        `${formatFriendlyError(err, 'Sunucuya ulaşılamadı.')} Yerel önbellek kullanılıyor.`,
+        'error',
       );
     } finally {
       setIsBusy(false);
+      setActiveProgressText(null);
     }
-  }, []);
+  }, [pushNotification]);
 
   const syncPendingRecords = useCallback(
     async (force: boolean = false) => {
@@ -1148,7 +1255,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const hint = otp.debugOtpCode ? ` [Test Kodu: ${otp.debugOtpCode}]` : '';
       setStatusBanner(`SMS doğrulama kodu ${otp.maskedPhone} numarasına gönderildi.${hint}`);
     } catch (err: any) {
-      setStatusBanner(`LDAP girişi başarısız: ${err?.message ?? 'Bilinmeyen hata'}`);
+      pushNotification(
+        `LDAP girişi başarısız: ${formatFriendlyError(err, 'Kullanıcı adı veya şifre doğrulanamadı.')}`,
+        'error',
+      );
     } finally {
       setIsBusy(false);
     }
@@ -1181,7 +1291,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           `${verified.username} olarak giriş yapıldı (${cfg.authSessionValidityHours} saat geçerli).`,
         );
       } catch (err: any) {
-        setStatusBanner(`SMS doğrulama başarısız: ${err?.message ?? 'Bilinmeyen hata'}`);
+        pushNotification(
+          `SMS doğrulama başarısız: ${formatFriendlyError(err, 'Kod doğrulanamadı.')}`,
+          'error',
+        );
       } finally {
         setIsBusy(false);
       }
@@ -1222,10 +1335,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authSession,
       pendingOtp,
       isBusy,
+      activeProgressText,
       statusBanner,
+      notifications,
       lastGoodBreadcrumb,
       hasLocationPermission,
       clearStatusBanner,
+      clearNotifications,
       showStatusMessage,
       requestLocationPermissionAndStart,
       toggleLocationTracking,
@@ -1275,10 +1391,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authSession,
       pendingOtp,
       isBusy,
+      activeProgressText,
       statusBanner,
+      notifications,
       lastGoodBreadcrumb,
       hasLocationPermission,
       clearStatusBanner,
+      clearNotifications,
       showStatusMessage,
       requestLocationPermissionAndStart,
       toggleLocationTracking,

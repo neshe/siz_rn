@@ -35,7 +35,7 @@ interface FieldCaptureScreenProps {
   onOpenCamera: () => void;
 }
 
-type ActiveSheet = 'NONE' | 'CAPTURE' | 'LIST' | 'DETAIL';
+type ActiveSheet = 'NONE' | 'CAPTURE' | 'LIST';
 type ListFilter = 'ALL' | 'MINE' | 'OTHERS' | 'PENDING';
 
 const COLOR_DB_OTHER = '#8B5CF6';
@@ -108,6 +108,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const [editLocationMode, setEditLocationMode] = useState(false);
   const [pendingManual, setPendingManual] = useState<{ lat: number; lon: number } | null>(null);
   const [selectedRecordGuid, setSelectedRecordGuid] = useState<string | null>(null);
+  const [expandedRecordGuid, setExpandedRecordGuid] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [listFilter, setListFilter] = useState<ListFilter>('ALL');
   const [showLiveLayer, setShowLiveLayer] = useState(true);
@@ -118,6 +119,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const [taskModalVisible, setTaskModalVisible] = useState(false);
 
   const slideAnim = useRef(new Animated.Value(0)).current;
+  const listRef = useRef<FlatList<UnifiedMapRecord> | null>(null);
 
   // Keep capture sheet open automatically once a photo is captured
   useEffect(() => {
@@ -165,17 +167,13 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const displayManualLon =
     editLocationMode && pendingManual ? pendingManual.lon : draft.manualLongitude;
 
-  const selectedRecord = useMemo(
-    () => unifiedRecords.find((r) => r.recordGuid === selectedRecordGuid) ?? null,
-    [unifiedRecords, selectedRecordGuid],
-  );
-
-  // Close detail sheet automatically if selected record was deleted
+  // Keep expanded/selected GUID clean if a record was deleted
   useEffect(() => {
-    if (activeSheet === 'DETAIL' && !selectedRecord) {
-      setActiveSheet('NONE');
+    if (selectedRecordGuid && !unifiedRecords.some((r) => r.recordGuid === selectedRecordGuid)) {
+      setSelectedRecordGuid(null);
+      if (expandedRecordGuid === selectedRecordGuid) setExpandedRecordGuid(null);
     }
-  }, [activeSheet, selectedRecord]);
+  }, [unifiedRecords, selectedRecordGuid, expandedRecordGuid]);
 
   const eligibility = useMemo(
     () => evaluateNetworkQuality(networkState, appConfig),
@@ -249,7 +247,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             void deleteUnifiedRecord(record);
             if (selectedRecordGuid === record.recordGuid) {
               setSelectedRecordGuid(null);
-              if (activeSheet === 'DETAIL') setActiveSheet('NONE');
+              setExpandedRecordGuid(null);
             }
           },
         },
@@ -274,7 +272,21 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         ? `${locationState.latitude.toFixed(5)}, ${locationState.longitude.toFixed(5)}`
         : 'Konum aranıyor...';
 
-  const sheetHeightFraction = activeSheet === 'DETAIL' ? 0.48 : 0.68;
+  const sheetHeightFraction = 0.68;
+
+  const focusRecordInList = (guid: string) => {
+    setSelectedRecordGuid(guid);
+    setExpandedRecordGuid(guid);
+    setSearchQuery('');
+    setListFilter('ALL');
+    setActiveSheet('LIST');
+    const idx = unifiedRecords.findIndex((r) => r.recordGuid === guid);
+    if (idx >= 0) {
+      setTimeout(() => {
+        listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.15 });
+      }, 280);
+    }
+  };
 
   const sheetTranslateY = slideAnim.interpolate({
     inputRange: [0, 1],
@@ -764,8 +776,10 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
       </View>
 
       <FlatList
+        ref={listRef}
         data={filteredRecords}
         keyExtractor={(item) => item.recordGuid}
+        onScrollToIndexFailed={() => {}}
         contentContainerStyle={styles.listContent}
         ListEmptyComponent={
           <View style={styles.emptyBox}>
@@ -779,9 +793,19 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           const badge = originBadge(item);
           const distLabel = formatDistance(item.distanceMeters);
           const isSelected = item.recordGuid === selectedRecordGuid;
+          const isExpanded = item.recordGuid === expandedRecordGuid;
+          const firstPhoto = item.photos[0] ?? null;
+          const dynItems = isExpanded ? parseDynamicValues(item.dynamicValuesJson) : [];
 
           return (
-            <View
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => {
+                setSelectedRecordGuid(item.recordGuid);
+                setExpandedRecordGuid((prev) =>
+                  prev === item.recordGuid ? null : item.recordGuid,
+                );
+              }}
               style={[
                 styles.recordCard,
                 {
@@ -791,269 +815,184 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                 },
               ]}
             >
-              <View style={styles.recordTopRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.recordTitle, { color: colors.onSurface }]}>
-                    {item.dropdownPathLabel}
-                  </Text>
-                  <Text style={[styles.recordSub, { color: colors.onSurfaceVariant }]}>
-                    {new Date(item.capturedAtMillis).toLocaleString('tr-TR')}
-                    {distLabel ? ` • ${distLabel}` : ''} • Miktar: {item.amount}
+              {/* Compact Horizontal Row: Photo on left, Info on right */}
+              <View style={styles.compactRow}>
+                {firstPhoto ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setPreviewPhoto(firstPhoto)}
+                    style={styles.compactThumbWrap}
+                  >
+                    <Image source={{ uri: firstPhoto.localUri }} style={styles.compactThumb} />
+                    {item.photoCount > 1 ? (
+                      <View style={styles.photoCountChip}>
+                        <Text style={styles.photoCountChipText}>+{item.photoCount - 1}</Text>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                ) : (
+                  <View
+                    style={[
+                      styles.compactThumbPlaceholder,
+                      { backgroundColor: colors.surface, borderColor: colors.outline },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name={item.photoCount > 0 ? 'photo-library' : 'place'}
+                      size={20}
+                      color={badge.color}
+                    />
+                    {item.photoCount > 0 ? (
+                      <Text style={[styles.compactThumbCount, { color: colors.onSurfaceVariant }]}>
+                        {item.photoCount}
+                      </Text>
+                    ) : null}
+                  </View>
+                )}
+
+                <View style={styles.compactInfo}>
+                  <View style={styles.compactHeaderLine}>
+                    <Text style={[styles.recordTitle, { color: colors.onSurface, flex: 1 }]}>
+                      {item.dropdownPathLabel}
+                    </Text>
+                    <MaterialIcons
+                      name={isExpanded ? 'expand-less' : 'expand-more'}
+                      size={20}
+                      color={colors.onSurfaceVariant}
+                    />
+                  </View>
+
+                  <View style={styles.compactMetaLine}>
+                    <PillBadge label={badge.label} color={badge.color} />
+                    <Text
+                      style={[styles.recordSub, { color: colors.onSurfaceVariant, flex: 1 }]}
+                      numberOfLines={1}
+                    >
+                      {item.createdBy}
+                      {distLabel ? ` • ${distLabel}` : ''}
+                    </Text>
+                  </View>
+
+                  <Text
+                    style={[styles.recordSub, { color: colors.onSurfaceVariant }]}
+                    numberOfLines={1}
+                  >
+                    {new Date(item.capturedAtMillis).toLocaleString('tr-TR')} • Miktar: {item.amount}
                     {item.estimatedCost != null
                       ? ` • ${item.estimatedCost.toFixed(2)} ${item.currencyCode}`
                       : ''}
                   </Text>
                 </View>
-                <PillBadge label={badge.label} color={badge.color} />
               </View>
 
-              {item.notes ? (
-                <Text style={[styles.recordNotes, { color: colors.onSurface }]} numberOfLines={2}>
-                  {item.notes}
-                </Text>
-              ) : null}
-
-              {item.photos.length > 0 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.thumbRow}
-                >
-                  {item.photos.map((p) => (
-                    <TouchableOpacity key={p.photoGuid} onPress={() => setPreviewPhoto(p)}>
-                      <Image source={{ uri: p.localUri }} style={styles.thumb} />
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              ) : item.photoCount > 0 ? (
-                <Text style={[styles.recordMeta, { color: colors.onSurfaceVariant }]}>
-                  {item.photoCount} fotoğraf (sunucuda kayıtlı üstveri)
-                </Text>
-              ) : null}
-
-              <View style={styles.recordFooter}>
-                <Text style={[styles.recordMeta, { color: colors.onSurfaceVariant }]} numberOfLines={1}>
-                  Oluşturan: {item.createdBy}
-                </Text>
-                <View style={styles.recordActions}>
-                  {item.latitude != null && item.longitude != null ? (
-                    <TouchableOpacity
-                      style={[styles.smallBtn, { backgroundColor: colors.surface }]}
-                      onPress={() => {
-                        setSelectedRecordGuid(item.recordGuid);
-                        setActiveSheet('DETAIL');
-                      }}
-                    >
-                      <MaterialIcons name="location-on" size={15} color={colors.primary} />
-                      <Text style={[styles.smallBtnText, { color: colors.primary }]}>
-                        Haritada Gör
+              {/* Inline Expandable Detail Section (unified for both map tap & list tap) */}
+              {isExpanded ? (
+                <View style={[styles.expandedBox, { borderTopColor: colors.outline }]}>
+                  {item.notes ? (
+                    <View style={styles.expandedBlock}>
+                      <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
+                        Notlar
                       </Text>
-                    </TouchableOpacity>
+                      <Text style={[styles.recordNotes, { color: colors.onSurface }]}>
+                        {item.notes}
+                      </Text>
+                    </View>
                   ) : null}
 
-                  {item.canDelete ? (
-                    <TouchableOpacity
-                      style={[styles.smallBtn, { backgroundColor: colors.errorContainer }]}
-                      onPress={() => confirmDelete(item)}
-                    >
-                      <MaterialIcons name="delete-outline" size={15} color={colors.onErrorContainer} />
-                      <Text style={[styles.smallBtnText, { color: colors.onErrorContainer }]}>
-                        Sil
+                  {dynItems.length > 0 ? (
+                    <View style={styles.expandedBlock}>
+                      <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
+                        {item.taskName ? `${item.taskName} • Alanlar` : 'Form Alanları'}
                       </Text>
-                    </TouchableOpacity>
+                      {dynItems.map((dv, idx) => (
+                        <View key={`${dv.fieldCode}-${idx}`} style={styles.dynRow}>
+                          <Text style={[styles.dynLabel, { color: colors.onSurfaceVariant }]}>
+                            {dv.fieldLabel}:
+                          </Text>
+                          <Text style={[styles.dynVal, { color: colors.onSurface }]}>
+                            {dv.fieldType === 'CHECKBOX'
+                              ? dv.valueText === 'true'
+                                ? 'Evet'
+                                : 'Hayır'
+                              : dv.valueText ?? (dv.valueNum != null ? String(dv.valueNum) : '—')}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
                   ) : null}
+
+                  <View style={styles.expandedBlock}>
+                    <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
+                      Konum
+                    </Text>
+                    <Text style={[styles.coordMono, { color: colors.onSurface }]}>
+                      {item.latitude != null && item.longitude != null
+                        ? `${item.latitude.toFixed(6)}, ${item.longitude.toFixed(6)}${
+                            item.accuracyMeters != null
+                              ? ` (±${item.accuracyMeters.toFixed(1)}m)`
+                              : ''
+                          } • ${item.locationSource}`
+                        : 'Konum bilgisi yok'}
+                    </Text>
+                    {item.recoveryLatitude != null && item.recoveryLongitude != null ? (
+                      <Text style={[styles.coordMono, { color: SIGNAL_GREEN }]}>
+                        Çıkış GPS: {item.recoveryLatitude.toFixed(5)},{' '}
+                        {item.recoveryLongitude.toFixed(5)} (±
+                        {item.recoveryAccuracyMeters?.toFixed(0)}m)
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  {item.photos.length > 1 ? (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.thumbRow}
+                    >
+                      {item.photos.map((p) => (
+                        <TouchableOpacity key={p.photoGuid} onPress={() => setPreviewPhoto(p)}>
+                          <Image source={{ uri: p.localUri }} style={styles.thumb} />
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  ) : null}
+
+                  <View style={styles.expandedFooter}>
+                    {item.canDelete ? (
+                      <TouchableOpacity
+                        style={[styles.smallBtn, { backgroundColor: colors.errorContainer }]}
+                        onPress={() => confirmDelete(item)}
+                      >
+                        <MaterialIcons
+                          name="delete-outline"
+                          size={15}
+                          color={colors.onErrorContainer}
+                        />
+                        <Text style={[styles.smallBtnText, { color: colors.onErrorContainer }]}>
+                          Kaydı Sil
+                        </Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <View style={styles.inlineReadOnly}>
+                        <MaterialIcons
+                          name="lock-outline"
+                          size={14}
+                          color={colors.onSurfaceVariant}
+                        />
+                        <Text style={[styles.recordMeta, { color: colors.onSurfaceVariant }]}>
+                          {item.createdBy} tarafından oluşturuldu (salt okunur)
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                 </View>
-              </View>
-            </View>
+              ) : null}
+            </TouchableOpacity>
           );
         }}
       />
     </View>
   );
-
-  // --- Sheet 3: RECORD DETAIL (tapping a pin on the map) ---
-  const renderDetailSheet = () => {
-    if (!selectedRecord) return null;
-    const badge = originBadge(selectedRecord);
-    const distLabel = formatDistance(selectedRecord.distanceMeters);
-
-    return (
-      <View style={{ flex: 1 }}>
-        <View style={styles.sheetHeader}>
-          {!isWideLayout ? (
-            <View style={[styles.dragHandle, { backgroundColor: `${colors.outline}99` }]} />
-          ) : null}
-          <View style={[styles.sheetTitleRow, { alignItems: 'flex-start' }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.sheetTitle, { color: colors.onSurface }]}>
-                {selectedRecord.dropdownPathLabel}
-              </Text>
-              <Text style={[styles.sheetSub, { color: colors.onSurfaceVariant }]}>
-                Oluşturan: {selectedRecord.createdBy}
-                {distLabel ? ` • Uzaklık: ${distLabel}` : ''}
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <PillBadge label={badge.label} color={badge.color} />
-              <TouchableOpacity
-                style={styles.headerIconBtn}
-                onPress={() => {
-                  setSelectedRecordGuid(null);
-                  setActiveSheet('NONE');
-                }}
-              >
-                <MaterialIcons name="close" size={22} color={colors.onSurfaceVariant} />
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-
-        <ScrollView contentContainerStyle={styles.sheetScroll}>
-          <View style={styles.detailStatsRow}>
-            <View
-              style={[
-                styles.detailStatBox,
-                { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-              ]}
-            >
-              <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>Tarih</Text>
-              <Text style={[styles.detailStatVal, { color: colors.onSurface }]}>
-                {new Date(selectedRecord.capturedAtMillis).toLocaleString('tr-TR')}
-              </Text>
-            </View>
-            <View
-              style={[
-                styles.detailStatBox,
-                { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-              ]}
-            >
-              <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
-                Miktar / Maliyet
-              </Text>
-              <Text style={[styles.detailStatVal, { color: colors.onSurface }]}>
-                {selectedRecord.amount}
-                {selectedRecord.estimatedCost != null
-                  ? ` • ${selectedRecord.estimatedCost.toFixed(2)} ${selectedRecord.currencyCode}`
-                  : ''}
-              </Text>
-            </View>
-          </View>
-
-          {selectedRecord.notes ? (
-            <View
-              style={[
-                styles.detailNoteBox,
-                { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-              ]}
-            >
-              <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>Notlar</Text>
-              <Text style={[styles.recordNotes, { color: colors.onSurface }]}>
-                {selectedRecord.notes}
-              </Text>
-            </View>
-          ) : null}
-
-          {(() => {
-            const dynItems = parseDynamicValues(selectedRecord.dynamicValuesJson);
-            if (dynItems.length === 0) return null;
-            return (
-              <View
-                style={[
-                  styles.detailNoteBox,
-                  { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-                ]}
-              >
-                <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
-                  {selectedRecord.taskName ? `${selectedRecord.taskName} • Alanlar` : 'Form Alanları'}
-                </Text>
-                {dynItems.map((dv, idx) => (
-                  <View key={`${dv.fieldCode}-${idx}`} style={styles.dynRow}>
-                    <Text style={[styles.dynLabel, { color: colors.onSurfaceVariant }]}>
-                      {dv.fieldLabel}:
-                    </Text>
-                    <Text style={[styles.dynVal, { color: colors.onSurface }]}>
-                      {dv.fieldType === 'CHECKBOX'
-                        ? dv.valueText === 'true'
-                          ? 'Evet'
-                          : 'Hayır'
-                        : dv.valueText ?? (dv.valueNum != null ? String(dv.valueNum) : '—')}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            );
-          })()}
-
-          <View
-            style={[
-              styles.detailNoteBox,
-              { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-            ]}
-          >
-            <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>Konum</Text>
-            <Text style={[styles.coordMono, { color: colors.onSurface }]}>
-              {selectedRecord.latitude != null && selectedRecord.longitude != null
-                ? `${selectedRecord.latitude.toFixed(6)}, ${selectedRecord.longitude.toFixed(6)}${
-                    selectedRecord.accuracyMeters != null
-                      ? ` (±${selectedRecord.accuracyMeters.toFixed(1)}m)`
-                      : ''
-                  } • ${selectedRecord.locationSource}`
-                : 'Konum bilgisi yok'}
-            </Text>
-            {selectedRecord.recoveryLatitude != null && selectedRecord.recoveryLongitude != null ? (
-              <Text style={[styles.coordMono, { color: SIGNAL_GREEN, marginTop: 3 }]}>
-                Çıkış GPS: {selectedRecord.recoveryLatitude.toFixed(5)},{' '}
-                {selectedRecord.recoveryLongitude.toFixed(5)} (±
-                {selectedRecord.recoveryAccuracyMeters?.toFixed(0)}m)
-              </Text>
-            ) : null}
-          </View>
-
-          {selectedRecord.photos.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.thumbRow}
-            >
-              {selectedRecord.photos.map((p) => (
-                <TouchableOpacity key={p.photoGuid} onPress={() => setPreviewPhoto(p)}>
-                  <Image source={{ uri: p.localUri }} style={styles.detailThumb} />
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          ) : (
-            <Text style={[styles.recordMeta, { color: colors.onSurfaceVariant }]}>
-              Fotoğraf sayısı: {selectedRecord.photoCount}
-            </Text>
-          )}
-
-          <View style={styles.footerButtons}>
-            {selectedRecord.canDelete ? (
-              <ActionButton
-                label="Kaydı Sil"
-                variant="danger"
-                onPress={() => confirmDelete(selectedRecord)}
-                style={{ flex: 1 }}
-                icon={<MaterialIcons name="delete-outline" size={18} color={colors.onErrorContainer} />}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.readOnlyNote,
-                  { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-                ]}
-              >
-                <MaterialIcons name="lock-outline" size={16} color={colors.onSurfaceVariant} />
-                <Text style={[styles.recordMeta, { color: colors.onSurfaceVariant }]}>
-                  Bu kayıt {selectedRecord.createdBy} tarafından oluşturuldu (salt okunur)
-                </Text>
-              </View>
-            )}
-          </View>
-        </ScrollView>
-      </View>
-    );
-  };
 
   return (
     <View style={styles.root}>
@@ -1078,10 +1017,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           !isWideLayout && sheetOpen ? windowHeight * sheetHeightFraction + 12 : 20
         }
         onManualLocationPicked={(lat, lon) => setPendingManual({ lat, lon })}
-        onSelectRecord={(guid) => {
-          setSelectedRecordGuid(guid);
-          setActiveSheet('DETAIL');
-        }}
+        onSelectRecord={focusRecordInList}
       />
 
       {/* Tap on visible top map area on phone to dismiss open sheet */}
@@ -1263,11 +1199,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
               },
             ]}
           >
-            {activeSheet === 'CAPTURE'
-              ? renderCaptureSheet()
-              : activeSheet === 'LIST'
-                ? renderListSheet()
-                : renderDetailSheet()}
+            {activeSheet === 'CAPTURE' ? renderCaptureSheet() : renderListSheet()}
           </Animated.View>
         ) : (
           <Animated.View
@@ -1281,11 +1213,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
               },
             ]}
           >
-            {activeSheet === 'CAPTURE'
-              ? renderCaptureSheet()
-              : activeSheet === 'LIST'
-                ? renderListSheet()
-                : renderDetailSheet()}
+            {activeSheet === 'CAPTURE' ? renderCaptureSheet() : renderListSheet()}
           </Animated.View>
         )
       ) : null}
@@ -1797,14 +1725,43 @@ const styles = StyleSheet.create({
   listContent: { paddingHorizontal: 14, paddingBottom: 24, gap: 10 },
   emptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 40, gap: 8 },
   emptyText: { fontSize: 13 },
-  recordCard: { borderRadius: 13, padding: 12, gap: 7 },
-  recordTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+  recordCard: { borderRadius: 12, padding: 9, gap: 6 },
+  compactRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  compactThumbWrap: { width: 58, height: 58, borderRadius: 9, overflow: 'hidden', position: 'relative' },
+  compactThumb: { width: '100%', height: '100%' },
+  photoCountChip: {
+    position: 'absolute',
+    right: 3,
+    bottom: 3,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    borderRadius: 5,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  photoCountChipText: { color: '#fff', fontSize: 9, fontWeight: '700' },
+  compactThumbPlaceholder: {
+    width: 58,
+    height: 58,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  compactThumbCount: { fontSize: 10, fontWeight: '700' },
+  compactInfo: { flex: 1, gap: 3 },
+  compactHeaderLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 4 },
+  compactMetaLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  expandedBox: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+    marginTop: 2,
     gap: 8,
   },
-  recordTitle: { fontSize: 14, fontWeight: '700' },
+  expandedBlock: { gap: 3 },
+  expandedFooter: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },
+  inlineReadOnly: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  recordTitle: { fontSize: 13, fontWeight: '700' },
   recordSub: { fontSize: 11, marginTop: 2 },
   recordNotes: { fontSize: 13 },
   recordMeta: { fontSize: 11 },

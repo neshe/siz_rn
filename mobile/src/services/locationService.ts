@@ -82,13 +82,23 @@ class LocationTelemetryService {
       })
       .catch(() => {});
 
-    // 2. Kick-start a fast balanced fix (works indoors via Wi-Fi/Cell & outdoors via GPS)
+    // 2. Kick-start fast fixes (Balanced for immediate indoor lock + High for GNSS)
     void Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.Balanced,
     })
       .then((pos) => {
         if (pos) {
           this.applyLocationObject(pos, Platform.OS === 'ios' ? 'CORE_LOCATION' : 'FUSED');
+        }
+      })
+      .catch(() => {});
+
+    void Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.High,
+    })
+      .then((pos) => {
+        if (pos) {
+          this.applyLocationObject(pos, Platform.OS === 'ios' ? 'CORE_LOCATION' : 'GNSS');
         }
       })
       .catch(() => {});
@@ -126,11 +136,18 @@ class LocationTelemetryService {
       }
     }
 
-    // 4. Fallback poll if no fresh fix has arrived in the last 8s
+    // 4. Fallback poll if no fresh fix has arrived (faster on cold start: every 3.5s)
     if (!this.fallbackPollTimer) {
       this.fallbackPollTimer = setInterval(() => {
         const lastTs = this.state.lastFixTimeMillis;
-        if (!lastTs || Date.now() - lastTs > 8000) {
+        if (!lastTs || Date.now() - lastTs > 6000) {
+          void Location.getLastKnownPositionAsync()
+            .then((last) => {
+              if (last && !this.state.lastFixTimeMillis) {
+                this.applyLocationObject(last, 'LAST_KNOWN');
+              }
+            })
+            .catch(() => {});
           void Location.getCurrentPositionAsync({
             accuracy: Location.Accuracy.Balanced,
           })
@@ -141,7 +158,7 @@ class LocationTelemetryService {
             })
             .catch(() => {});
         }
-      }, 6000);
+      }, 3500);
     }
   }
 

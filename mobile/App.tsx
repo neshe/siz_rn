@@ -2,8 +2,10 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Image,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -11,8 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CameraCaptureModal } from './src/components/CameraCaptureModal';
-import { StatusSnackbar } from './src/components/CommonUI';
-import { AppProvider, useApp } from './src/context/AppContext';
+import { AppProvider, NotificationSeverity, useApp } from './src/context/AppContext';
 import { useResponsive } from './src/hooks/useResponsive';
 import { FieldCaptureScreen } from './src/screens/FieldCaptureScreen';
 import { LocationScreen } from './src/screens/LocationScreen';
@@ -47,8 +48,9 @@ const SizShell: React.FC = () => {
     locationState,
     draft,
     lastGoodBreadcrumb,
-    statusBanner,
-    clearStatusBanner,
+    activeProgressText,
+    notifications,
+    clearNotifications,
     showStatusMessage,
     addCapturedPhoto,
     requestLocationPermissionAndStart,
@@ -56,6 +58,7 @@ const SizShell: React.FC = () => {
 
   const [selectedTab, setSelectedTab] = useState<AppTabId>('CAPTURE');
   const [cameraVisible, setCameraVisible] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
 
   const visibleTabs = useMemo(
     () =>
@@ -76,11 +79,20 @@ const SizShell: React.FC = () => {
     void telemetryManager.logAnalytics({ eventName: 'screen_view', screenName: selectedTab });
   }, [selectedTab]);
 
-  useEffect(() => {
-    if (!statusBanner) return;
-    const timer = setTimeout(() => clearStatusBanner(), 4500);
-    return () => clearTimeout(timer);
-  }, [statusBanner, clearStatusBanner]);
+  const severityColor = (sev: NotificationSeverity) => {
+    switch (sev) {
+      case 'success':
+        return SIGNAL_GREEN;
+      case 'warning':
+        return SIGNAL_AMBER;
+      case 'error':
+        return SIGNAL_RED;
+      default:
+        return colors.primary;
+    }
+  };
+
+  const latestNotif = notifications[0] ?? null;
 
   const currentTabDef = ALL_TABS.find((t) => t.id === selectedTab) ?? ALL_TABS[0];
   const liveAcc = locationState.horizontalAccuracyMeters;
@@ -170,6 +182,116 @@ const SizShell: React.FC = () => {
         </TouchableOpacity>
       </View>
 
+      {/* Persistent Notification & Progress Bar directly under Top App Bar (10-min history) */}
+      <View
+        style={[
+          styles.notifBarWrapper,
+          {
+            backgroundColor: colors.surfaceVariant,
+            borderBottomColor: colors.outline,
+          },
+        ]}
+      >
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => setNotifOpen((v) => !v)}
+          style={styles.notifBarRow}
+        >
+          {activeProgressText ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <View
+              style={[
+                styles.notifDot,
+                {
+                  backgroundColor: latestNotif
+                    ? severityColor(latestNotif.severity)
+                    : colors.onSurfaceVariant,
+                },
+              ]}
+            />
+          )}
+          <Text
+            style={[styles.notifBarText, { color: colors.onSurface }]}
+            numberOfLines={1}
+          >
+            {activeProgressText
+              ? activeProgressText
+              : latestNotif
+                ? latestNotif.message
+                : 'Hazır • Son 10 dk bildirim yok'}
+          </Text>
+          <View style={styles.notifRight}>
+            {notifications.length > 0 ? (
+              <View style={[styles.notifCountBadge, { backgroundColor: `${colors.primary}22` }]}>
+                <Text style={[styles.notifCountText, { color: colors.primary }]}>
+                  {notifications.length}
+                </Text>
+              </View>
+            ) : null}
+            <MaterialIcons
+              name={notifOpen ? 'expand-less' : 'expand-more'}
+              size={18}
+              color={colors.onSurfaceVariant}
+            />
+          </View>
+        </TouchableOpacity>
+
+        {notifOpen ? (
+          <View
+            style={[
+              styles.notifHistoryBox,
+              {
+                backgroundColor: colors.surface,
+                borderTopColor: colors.outline,
+              },
+            ]}
+          >
+            <View style={styles.notifHistoryHeader}>
+              <Text style={[styles.notifHistoryTitle, { color: colors.onSurfaceVariant }]}>
+                Bildirim Geçmişi (Son 10 dk)
+              </Text>
+              {notifications.length > 0 ? (
+                <TouchableOpacity onPress={clearNotifications}>
+                  <Text style={[styles.notifClearText, { color: colors.primary }]}>Temizle</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            {notifications.length === 0 ? (
+              <Text style={[styles.notifEmptyText, { color: colors.onSurfaceVariant }]}>
+                Son 10 dakikada bildirim kaydı bulunmuyor.
+              </Text>
+            ) : (
+              <ScrollView style={styles.notifHistoryScroll} nestedScrollEnabled>
+                {notifications.map((n) => (
+                  <View
+                    key={n.id}
+                    style={[styles.notifHistoryRow, { borderBottomColor: colors.outline }]}
+                  >
+                    <View
+                      style={[
+                        styles.notifDot,
+                        { backgroundColor: severityColor(n.severity), marginTop: 4 },
+                      ]}
+                    />
+                    <Text style={[styles.notifHistoryMsg, { color: colors.onSurface }]}>
+                      {n.message}
+                    </Text>
+                    <Text style={[styles.notifHistoryTime, { color: colors.onSurfaceVariant }]}>
+                      {new Date(n.timestampMillis).toLocaleTimeString('tr-TR', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+        ) : null}
+      </View>
+
       {/* Body: Tablet = Left Navigation Rail + Content; Phone = Content + Bottom Nav Bar */}
       <View style={styles.bodyRow}>
         {isWideLayout ? (
@@ -221,7 +343,6 @@ const SizShell: React.FC = () => {
 
         <View style={[styles.screenHost, isWideLayout && { paddingBottom: insets.bottom }]}>
           {renderScreen()}
-          <StatusSnackbar message={statusBanner} onDismiss={clearStatusBanner} />
         </View>
       </View>
 
@@ -397,6 +518,84 @@ const styles = StyleSheet.create({
   },
   gnssSatText: {
     fontSize: 10,
+  },
+  notifBarWrapper: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    zIndex: 40,
+  },
+  notifBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    gap: 8,
+    minHeight: 32,
+  },
+  notifDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  notifBarText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  notifRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  notifCountBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  notifCountText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  notifHistoryBox: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    maxHeight: 200,
+  },
+  notifHistoryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  notifHistoryTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  notifClearText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  notifEmptyText: {
+    fontSize: 12,
+    paddingVertical: 6,
+  },
+  notifHistoryScroll: {
+    maxHeight: 155,
+  },
+  notifHistoryRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingVertical: 5,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  notifHistoryMsg: {
+    flex: 1,
+    fontSize: 12,
+  },
+  notifHistoryTime: {
+    fontSize: 10,
+    fontVariant: ['tabular-nums'],
   },
   bodyRow: {
     flex: 1,

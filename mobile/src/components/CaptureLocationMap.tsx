@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { GeoPhotoRecord, UnifiedMapRecord } from '../types/field';
 
@@ -341,14 +341,27 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
         source={{ html }}
         onLoadEnd={() => pushState(true, Boolean(selectedRecordGuid))}
         onMessage={handleMessage}
+        onShouldStartLoadWithRequest={(request: { url?: string }) => {
+          const url = request?.url || '';
+          if (/^https?:\/\//i.test(url)) {
+            void Linking.openURL(url).catch(() => {});
+            return false;
+          }
+          return true;
+        }}
         javaScriptEnabled
         domStorageEnabled
         scrollEnabled={false}
         style={styles.webview}
       />
 
-      {/* Floating Zoom & Recenter Controls */}
-      <View style={[styles.zoomCol, { bottom: zoomButtonsBottomOffset }]}>
+      {/* Floating Zoom & Recenter Controls — upper-right of the map only */}
+      <View
+        style={[
+          styles.zoomCol,
+          { right: rightOcclusionPx > 0 ? rightOcclusionPx + 14 : 12 },
+        ]}
+      >
         <TouchableOpacity
           style={styles.squareBtn}
           onPress={() => webRef.current?.injectJavaScript('window.zoomInMap && window.zoomInMap(); true;')}
@@ -383,7 +396,7 @@ const styles = StyleSheet.create({
   },
   zoomCol: {
     position: 'absolute',
-    left: 14,
+    top: 12,
     gap: 8,
   },
   squareBtn: {
