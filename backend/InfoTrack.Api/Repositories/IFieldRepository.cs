@@ -6,9 +6,13 @@ public interface IFieldRepository
 {
     Task<List<DropdownItemDto>> GetActiveDropdownItemsAsync(CancellationToken ct = default);
     Task<List<AppConfigEntryDto>> GetAppConfigEntriesAsync(CancellationToken ct = default);
+    Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default);
+    Task<UserAccessProfileDto> GetUserAccessProfileAsync(string username, CancellationToken ct = default);
+    Task<List<TaskDefinitionDto>> GetTasksForUserAsync(string username, CancellationToken ct = default);
     Task<FieldRecordResponseDto> UpsertFieldRecordAsync(FieldRecordRequestDto request, string username, CancellationToken ct = default);
-    Task<bool> DeleteFieldRecordAsync(string recordGuid, CancellationToken ct = default);
+    Task<(bool Deleted, bool Forbidden, string? OwnerUsername)> DeleteFieldRecordAsync(string recordGuid, string requestingUsername, CancellationToken ct = default);
     Task<List<FieldRecordResponseDto>> GetRecentRecordsAsync(int limit = 50, CancellationToken ct = default);
+    Task<List<NearbyFieldRecordDto>> GetNearbyRecordsAsync(string requestingUsername, double? latitude, double? longitude, double radiusMeters, int limit = 200, CancellationToken ct = default);
     Task<bool?> GetUserShowDebugTabsAsync(string username, CancellationToken ct = default);
 
     // Auth persistence

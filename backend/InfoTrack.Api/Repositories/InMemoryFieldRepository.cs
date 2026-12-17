@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
 using InfoTrack.Api.Models;
 
 namespace InfoTrack.Api.Repositories;
@@ -80,6 +82,8 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         new() { ConfigKey = "MAP_TILE_URL_TEMPLATE", ConfigValue = "https://tile.openstreetmap.org/{z}/{x}/{y}.png", ValueType = "STRING", Category = "MAP", Description = "Basemap XYZ tile URL template." },
         new() { ConfigKey = "MAP_DEFAULT_CENTER_LAT", ConfigValue = "39.9208", ValueType = "DECIMAL", Category = "MAP", Description = "Default map center latitude." },
         new() { ConfigKey = "MAP_DEFAULT_CENTER_LON", ConfigValue = "32.8541", ValueType = "DECIMAL", Category = "MAP", Description = "Default map center longitude." },
+        new() { ConfigKey = "MAP_NEARBY_RADIUS_METERS", ConfigValue = "5000", ValueType = "INT", Category = "MAP", Description = "Radius in meters around device location to show non-deleted DB records." },
+        new() { ConfigKey = "MAP_NEARBY_MAX_RECORDS", ConfigValue = "200", ValueType = "INT", Category = "MAP", Description = "Max nearby DB records returned for the map." },
         new() { ConfigKey = "FILE_UPLOAD_ENABLED", ConfigValue = "false", ValueType = "BOOL", Category = "UPLOAD", Description = "Upload photo binaries to fileupload API (disabled in v1)." },
         new() { ConfigKey = "FILE_UPLOAD_API_URL", ConfigValue = "https://files.example.local/api/v1/fileupload", ValueType = "STRING", Category = "UPLOAD", Description = "External fileupload API endpoint URL." },
         new() { ConfigKey = "SHOW_DEBUG_TABS", ConfigValue = "false", ValueType = "BOOL", Category = "DEBUG", Description = "Global default for GNSS & Network telemetry tabs." },
@@ -116,14 +120,210 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         return Task.FromResult(resp);
     }
 
-    public Task<bool> DeleteFieldRecordAsync(string recordGuid, CancellationToken ct = default)
+    public async Task<(bool Deleted, bool Forbidden, string? OwnerUsername)> DeleteFieldRecordAsync(
+        string recordGuid,
+        string requestingUsername,
+        CancellationToken ct = default)
     {
         if (_records.TryGetValue(recordGuid, out var entry) && !entry.IsDeleted)
         {
+            var owner = entry.Response.Username;
+            var isOwner = string.Equals(owner, requestingUsername, StringComparison.OrdinalIgnoreCase);
+            if (!isOwner)
+            {
+                var access = await GetUserAccessProfileAsync(requestingUsername, ct);
+                var adminInScope = access.CanDeleteAnyInScope &&
+                    (!entry.Request.OrgUnitId.HasValue || access.AllowedOrgUnitIds.Count == 0 || access.AllowedOrgUnitIds.Contains(entry.Request.OrgUnitId.Value));
+                if (!adminInScope)
+                {
+                    return (false, true, owner);
+                }
+            }
             _records[recordGuid] = (entry.Request, entry.Response, true);
-            return Task.FromResult(true);
+            return (true, false, owner);
         }
-        return Task.FromResult(false);
+        return (false, false, null);
+    }
+
+    private readonly List<TaskTypeDto> _taskTypes =
+    [
+        new() { Id = 1, Code = "IS_EMRI", Name = "İş Emri", ColorHex = "#0284C7", SortOrder = 10 },
+        new() { Id = 2, Code = "BILGI", Name = "Bilgi", ColorHex = "#10B981", SortOrder = 20 },
+    ];
+
+    private readonly List<TaskDefinitionDto> _tasks =
+    [
+        new()
+        {
+            Id = 1001, TaskTypeId = 1, TaskTypeCode = "IS_EMRI", TaskTypeName = "İş Emri", TaskTypeColorHex = "#0284C7",
+            Code = "TASK_INFRA_FAULT", Name = "Altyapı Arıza İş Emri",
+            Description = "Kademeli katman/arıza seçimi, öncelik ve saha numarası.",
+            MinPhotoCount = 1, ShowAmountCost = true, SortOrder = 10,
+            Fields =
+            [
+                new() { Id = 10011, TaskId = 1001, Code = "FAULT_TREE", Label = "Katman ve Arıza", FieldType = "CASCADING_DROPDOWN", SortOrder = 10, IsRequired = true },
+                new() { Id = 10012, TaskId = 1001, Code = "ASSET_CODE", Label = "Direk / Ekipman No", FieldType = "TEXT", SortOrder = 20, Placeholder = "Örn: DRK-4021" },
+                new() { Id = 10013, TaskId = 1001, Code = "PRIORITY", Label = "Aciliyet", FieldType = "RADIO", SortOrder = 30, IsRequired = true, DefaultValue = "Orta", OptionsJson = "[\"Düşük\",\"Orta\",\"Acil\"]" },
+                new() { Id = 10014, TaskId = 1001, Code = "URGENT_REASON", Label = "Acil Müdahale Nedeni", FieldType = "TEXT", SortOrder = 40, IsRequired = true, Placeholder = "Aciliyet sebebini yazın...", ParentFieldId = 10013, VisibleWhenValue = "Acil" },
+            ]
+        },
+        new()
+        {
+            Id = 1002, TaskTypeId = 1, TaskTypeCode = "IS_EMRI", TaskTypeName = "İş Emri", TaskTypeColorHex = "#0284C7",
+            Code = "TASK_CABINET_AUDIT", Name = "Saha Dolabı Denetimi",
+            Description = "3 radyo kontrolü, bakım tarihi ve dolap seri numarası.",
+            MinPhotoCount = 2, ShowAmountCost = false, SortOrder = 20,
+            Fields =
+            [
+                new() { Id = 10021, TaskId = 1002, Code = "DOOR_STATUS", Label = "Kapak Durumu", FieldType = "RADIO", SortOrder = 10, IsRequired = true, DefaultValue = "Sağlam", OptionsJson = "[\"Sağlam\",\"Hasarlı\",\"Eksik\"]" },
+                new() { Id = 10022, TaskId = 1002, Code = "LOCK_STATUS", Label = "Kilit Durumu", FieldType = "RADIO", SortOrder = 20, IsRequired = true, DefaultValue = "Kilitli", OptionsJson = "[\"Kilitli\",\"Bozuk\",\"Yok\"]" },
+                new() { Id = 10023, TaskId = 1002, Code = "POWER_STATUS", Label = "Enerji / Fan Durumu", FieldType = "RADIO", SortOrder = 30, IsRequired = true, DefaultValue = "Normal", OptionsJson = "[\"Normal\",\"Arızalı\",\"Kesik\"]" },
+                new() { Id = 10024, TaskId = 1002, Code = "CABINET_NO", Label = "Dolap Seri No", FieldType = "TEXT", SortOrder = 40, IsRequired = true, Placeholder = "Örn: CAB-06-112" },
+                new() { Id = 10025, TaskId = 1002, Code = "NEXT_CHECK_DATE", Label = "Sonraki Kontrol Tarihi", FieldType = "DATE", SortOrder = 50, Placeholder = "YYYY-AA-GG" },
+            ]
+        },
+        new()
+        {
+            Id = 1003, TaskTypeId = 2, TaskTypeCode = "BILGI", TaskTypeName = "Bilgi", TaskTypeColorHex = "#10B981",
+            Code = "TASK_QUICK_INFO", Name = "Hızlı Saha Bilgi Girişi",
+            Description = "Serbest başlık, bilgi türü, ölçüm değeri ve acil takip.",
+            MinPhotoCount = 1, ShowAmountCost = false, SortOrder = 30,
+            Fields =
+            [
+                new() { Id = 10031, TaskId = 1003, Code = "INFO_TITLE", Label = "Bilgi Başlığı", FieldType = "TEXT", SortOrder = 10, IsRequired = true, Placeholder = "Kısa başlık girin..." },
+                new() { Id = 10032, TaskId = 1003, Code = "INFO_CATEGORY", Label = "Bilgi Türü", FieldType = "DROPDOWN", SortOrder = 20, IsRequired = true, OptionsJson = "[\"Kazı Çalışması\",\"Yeni Yapı\",\"Engel / Risk\",\"Diğer\"]" },
+                new() { Id = 10033, TaskId = 1003, Code = "OTHER_DETAIL", Label = "Diğer Açıklama", FieldType = "TEXT", SortOrder = 25, IsRequired = true, Placeholder = "Detay yazın...", ParentFieldId = 10032, VisibleWhenValue = "Diğer" },
+                new() { Id = 10034, TaskId = 1003, Code = "MEASURE_VAL", Label = "Ölçüm / Mesafe", FieldType = "NUMBER", SortOrder = 30, Placeholder = "0", UnitLabel = "m" },
+                new() { Id = 10035, TaskId = 1003, Code = "NEEDS_FOLLOWUP", Label = "Takip Gerektiriyor", FieldType = "CHECKBOX", SortOrder = 40, DefaultValue = "false" },
+            ]
+        }
+    ];
+
+    public Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default)
+        => Task.FromResult(_taskTypes.OrderBy(t => t.SortOrder).ToList());
+
+    public Task<UserAccessProfileDto> GetUserAccessProfileAsync(string username, CancellationToken ct = default)
+        => Task.FromResult(new UserAccessProfileDto
+        {
+            Username = string.IsNullOrWhiteSpace(username) ? "TEST_USER" : username,
+            RoleCode = "ADMIN",
+            RoleName = "Yönetici (Admin)",
+            OrgUnitId = 1,
+            OrgUnitScopeType = "GENEL",
+            OrgUnitName = "Genel Merkez",
+            CanViewAllInScope = true,
+            CanDeleteAnyInScope = false,
+            AllowedOrgUnitIds = [1, 10, 20, 101, 201, 1011, 2011],
+            AllowedViewTaskIds = _tasks.Select(t => t.Id).ToList()
+        });
+
+    public Task<List<TaskDefinitionDto>> GetTasksForUserAsync(string username, CancellationToken ct = default)
+        => Task.FromResult(_tasks.OrderBy(t => t.SortOrder).ToList());
+
+    public Task<List<NearbyFieldRecordDto>> GetNearbyRecordsAsync(
+        string requestingUsername,
+        double? latitude,
+        double? longitude,
+        double radiusMeters,
+        int limit = 200,
+        CancellationToken ct = default)
+    {
+        var hasCenter = latitude.HasValue && longitude.HasValue && radiusMeters > 0;
+        var list = _records.Values
+            .Where(v => !v.IsDeleted && v.Request.Latitude.HasValue && v.Request.Longitude.HasValue)
+            .Select(v =>
+            {
+                double? dist = null;
+                if (hasCenter)
+                {
+                    dist = Math.Round(HaversineMeters(
+                        latitude!.Value, longitude!.Value,
+                        v.Request.Latitude!.Value, v.Request.Longitude!.Value), 1);
+                }
+                var label = !string.IsNullOrWhiteSpace(v.Request.DropdownPathJson)
+                    ? ParseLabel(v.Request.DropdownPathJson)
+                    : (!string.IsNullOrWhiteSpace(v.Request.TaskName) ? v.Request.TaskName : "Kayıt");
+                return new NearbyFieldRecordDto
+                {
+                    RecordGuid = v.Request.RecordGuid,
+                    Username = v.Response.Username,
+                    TaskId = v.Request.TaskId,
+                    TaskTypeCode = v.Request.TaskTypeCode,
+                    TaskName = v.Request.TaskName,
+                    OrgUnitId = v.Request.OrgUnitId,
+                    Level1ItemId = v.Request.Level1ItemId,
+                    Level2ItemId = v.Request.Level2ItemId,
+                    Level3ItemId = v.Request.Level3ItemId,
+                    SelectedItemId = v.Request.SelectedItemId,
+                    DropdownPathLabel = label,
+                    DropdownPathJson = v.Request.DropdownPathJson,
+                    DynamicValuesJson = v.Request.DynamicValuesJson,
+                    Notes = v.Request.Notes ?? string.Empty,
+                    Amount = v.Request.Amount <= 0 ? 1 : v.Request.Amount,
+                    EstimatedCost = v.Request.EstimatedCost,
+                    CurrencyCode = v.Request.CurrencyCode,
+                    GeometryType = string.IsNullOrWhiteSpace(v.Request.GeometryType) ? "POINT" : v.Request.GeometryType,
+                    GeometryWkt = !string.IsNullOrWhiteSpace(v.Request.GeometryWkt)
+                        ? v.Request.GeometryWkt
+                        : (v.Request.Longitude.HasValue && v.Request.Latitude.HasValue
+                            ? string.Format(CultureInfo.InvariantCulture, "POINT ({0:0.#######} {1:0.#######})", v.Request.Longitude.Value, v.Request.Latitude.Value)
+                            : null),
+                    Latitude = v.Request.Latitude,
+                    Longitude = v.Request.Longitude,
+                    AccuracyMeters = v.Request.AccuracyMeters,
+                    LocationSource = v.Request.LocationSource,
+                    RecoveryLatitude = v.Request.RecoveryLatitude,
+                    RecoveryLongitude = v.Request.RecoveryLongitude,
+                    RecoveryAccuracyMeters = v.Request.RecoveryAccuracyMeters,
+                    CapturedAt = v.Request.CapturedAt,
+                    SyncedAtUtc = v.Response.SyncedAtUtc,
+                    Status = v.Response.Status,
+                    PhotoCount = v.Request.Photos.Count,
+                    DistanceMeters = dist
+                };
+            });
+
+        if (hasCenter)
+        {
+            list = list.Where(r => r.DistanceMeters.HasValue && r.DistanceMeters.Value <= radiusMeters)
+                       .OrderBy(r => r.DistanceMeters!.Value);
+        }
+        else
+        {
+            list = list.OrderByDescending(r => r.CapturedAt);
+        }
+
+        return Task.FromResult(list.Take(Math.Clamp(limit, 1, 500)).ToList());
+    }
+
+    private static string ParseLabel(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return "Kayıt";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                var names = doc.RootElement.EnumerateArray()
+                    .Select(e => e.TryGetProperty("name", out var n) ? n.GetString() : null)
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .ToList();
+                if (names.Count > 0) return string.Join(" > ", names);
+            }
+        }
+        catch { }
+        return "Kayıt";
+    }
+
+    private static double HaversineMeters(double lat1, double lon1, double lat2, double lon2)
+    {
+        const double R = 6371000.0;
+        var dLat = (lat2 - lat1) * Math.PI / 180.0;
+        var dLon = (lon2 - lon1) * Math.PI / 180.0;
+        var a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                Math.Cos(lat1 * Math.PI / 180.0) * Math.Cos(lat2 * Math.PI / 180.0) *
+                Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+        return R * 2.0 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1.0 - a));
     }
 
     public Task<bool?> GetUserShowDebugTabsAsync(string username, CancellationToken ct = default)

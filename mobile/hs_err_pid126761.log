@@ -1,0 +1,113 @@
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  SIGSEGV (0xb) at pc=0x000070a0a51019d0, pid=126761, tid=126786
+#
+# JRE version: OpenJDK Runtime Environment (17.0.21.1+2) (build 17.0.21.1+2-1-24.04.1-Ubuntu)
+# Java VM: OpenJDK 64-Bit Server VM (17.0.21.1+2-1-24.04.1-Ubuntu, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, linux-amd64)
+# Problematic frame:
+# C  0x000070a0a51019d0
+#
+# Core dump will be written. Default location: Determined by the following: "/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E" (alternatively, falling back to /home/neshe/Documents/info_track_app_rn/mobile/core.126761)
+#
+# If you would like to submit a bug report, please visit:
+#   https://bugs.launchpad.net/ubuntu/+source/openjdk-17
+#
+
+---------------  S U M M A R Y ------------
+
+Command Line: --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.prefs/java.util.prefs=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.prefs/java.util.prefs=ALL-UNNAMED --add-opens=java.base/java.nio.charset=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.xml/javax.xml.namespace=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED -XX:MaxMetaspaceSize=512m -Xmx2048m -Dfile.encoding=UTF-8 -Duser.country=US -Duser.language=en -Duser.variant -javaagent:/home/neshe/.gradle/wrapper/dists/gradle-9.4.1-bin/arn2x92ynaizyzdaamcbpbhtj/gradle-9.4.1/lib/agents/gradle-instrumentation-agent-9.4.1.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.4.1
+
+Host: Intel(R) Core(TM) i9-14900HX, 32 cores, 62G, Ubuntu 24.04.5 LTS
+Time: Thu Dec 17 09:54:18 2026 +03 elapsed time: 2.536801 seconds (0d 0h 0m 2s)
+
+---------------  T H R E A D  ---------------
+
+Current thread (0x000070a08802c360):  JavaThread "C2 CompilerThread2" daemon [_thread_in_native, id=126786, stack(0x000070a08fbff000,0x000070a08fcff000)]
+
+
+Current CompileTask:
+C2:2536 7792       4       org.gradle.internal.instantiation.generator.AbstractClassGenerator::inspectType (602 bytes)
+
+Stack: [0x000070a08fbff000,0x000070a08fcff000],  sp=0x000070a08fcf9d08,  free space=1003k
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+C  0x000070a0a51019d0
+
+
+siginfo: si_signo: 11 (SIGSEGV), si_code: 2 (SEGV_ACCERR), si_addr: 0x000070a0a51019d0
+
+Registers:
+RAX=0x0000000000000000, RBX=0x0000000000000010, RCX=0x000070a0a5101978, RDX=0x0000000000000008
+RSP=0x000070a08fcf9d08, RBP=0x000070a08fcfa120, RSI=0x0000000000000000, RDI=0x000070a0801d80b8
+R8 =0x000070a06c1e5360, R9 =0x000070a074ad0370, R10=0x000000000000000f, R11=0x000070a0981f9c70
+R12=0x000070a06400e628, R13=0x000070a08fcf9d20, R14=0x0000000000000002, R15=0x000070a0a5101920
+RIP=0x000070a0a51019d0, EFLAGS=0x0000000000010212, CSGSFS=0x002b000000000033, ERR=0x0000000000000015
+  TRAPNO=0x000000000000000e
+
+XMM[0]=0x654400706172745f 0x6e6f6d6d6f636e75
+XMM[1]=0xffff00ffffffffff 0xffffffffffffffff
+XMM[2]=0x0000ff0000000000 0x0000000000000000
+XMM[3]=0x000070a06400c708 0x000070a06400d198
+XMM[4]=0x0000709fec54d588 0x000070a06c0b81e8
+XMM[5]=0x0000709fec54db80 0x000070a080569028
+XMM[6]=0x000070a06c0b8018 0x000070a06c0b7fc8
+XMM[7]=0x000070a0783be6d8 0x000070a0783be678
+XMM[8]=0x000070a08008d1b8 0x0000709fec372060
+XMM[9]=0x0000000000000000 0x46293e5939a08cea
+XMM[10]=0x0000000000000000 0x4376345785d8a000
+XMM[11]=0x000070a0880c9e60 0x000070a0880c9f20
+XMM[12]=0x000070a0880c9da0 0x000070a0880c9d40
+XMM[13]=0x0000000000000005 0x0000000000000004
+XMM[14]=0x0000000000000003 0x0000000000000002
+XMM[15]=0x0000000000000000 0x0000000000000000
+  MXCSR=0x00001fa0
+
+
+Register to memory mapping:
+
+RAX=0x0 is NULL
+RBX=0x0000000000000010 is an unknown value
+RCX=0x000070a0a5101978 points into unknown readable memory: 0x000070a100000000 | 00 00 00 00 a1 70 00 00
+RDX=0x0000000000000008 is an unknown value
+RSP=0x000070a08fcf9d08 is pointing into the stack for thread: 0x000070a08802c360
+RBP=0x000070a08fcfa120 is pointing into the stack for thread: 0x000070a08802c360
+RSI=0x0 is NULL
+RDI=0x000070a0801d80b8 points into unknown readable memory: 0x000070a116ae7ef8 | f8 7e ae 16 a1 70 00 00
+R8 =0x000070a06c1e5360 points into unknown readable memory: 0x000070a116aece58 | 58 ce ae 16 a1 70 00 00
+R9 =0x000070a074ad0370 points into unknown readable memory: 0x000070a080031b80 | 80 1b 03 80 a0 70 00 00
+R10=0x000000000000000f is an unknown value
+R11=0x000070a0981f9c70 points into unknown readable memory: 0x000070a116ae7ef8 | f8 7e ae 16 a1 70 00 00
+R12=0x000070a06400e628 points into unknown readable memory: 0x000070a116afef58 | 58 ef af 16 a1 70 00 00
+R13=0x000070a08fcf9d20 is pointing into the stack for thread: 0x000070a08802c360
+R14=0x0000000000000002 is an unknown value
+R15=0x000070a0a5101920 points into unknown readable memory: 0x000070a116ae8190 | 90 81 ae 16 a1 70 00 00
+
+
+Top of Stack: (sp=0x000070a08fcf9d08)
+0x000070a08fcf9d08:   000070a08fcf9e30 000070a08fcf9df0
+0x000070a08fcf9d18:   0000000000000001 000070a08fcf9d90
+0x000070a08fcf9d28:   000070a1162f5708 000070a080031b80
+0x000070a08fcf9d38:   000070a06c0b9730 000070a06c0d7ef0
+0x000070a08fcf9d48:   000070a0a5101ff8 000070a08fcf9e10
+0x000070a08fcf9d58:   000000018fcfa120 000070a08fcf9e30
+0x000070a08fcf9d68:   000070a08fcf9df0 0000000000000000
+0x000070a08fcf9d78:   000070a08fcfa120 000070a08fcf9e30
+0x000070a08fcf9d88:   000070a08fcf9e50 000070a08fcfa0e0
+0x000070a08fcf9d98:   000070a1162f6049 000070a080569300
+0x000070a08fcf9da8:   000070a06c0b8cc8 000070a10000413b
+0x000070a08fcf9db8:   0000413c74bede30 000070a08fcf9e10
+0x000070a08fcf9dc8:   0000000000013d80 000070a11003b020
+0x000070a08fcf9dd8:   00000003000082c0 000070a08fcf9e00
+0x000070a08fcf9de8:   000070a1166dec48 0000709f00000400
+0x000070a08fcf9df8:   000070a06c2a78e0 000070a000000400
+0x000070a08fcf9e08:   000070a08802c1f0 000070a07498aa50
+0x000070a08fcf9e18:   000070a07499e7d0 000070a07498aa50
+0x000070a08fcf9e28:   000070a08802c1f0 000070a08802c1f0
+0x000070a08fcf9e38:   000070a000001000 000070a0746438f0
+0x000070a08fcf9e48:   000070a000000ced 000070a08802c1f0
+0x000070a08fcf9e58:   000070a100000004 0000709fec7421c0
+0x000070a08fcf9e68:   000070a000000000 0000000000000000
+0x000070a08fcf9e78:   000070a06c0d7d78 000070a08fcf9ed0
+0x000070a08fcf9e88:   000070a0783c2058 000070a074bee108
+0x000070a08fcf9e98:   000070a08fcfadf0 000070a08fcf9f40
+0x000070a08fcf9ea8:   000070a115dca479 

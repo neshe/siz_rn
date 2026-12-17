@@ -88,6 +88,7 @@ class SqliteFieldDataStore {
 
       CREATE TABLE IF NOT EXISTS field_records (
         record_guid TEXT PRIMARY KEY,
+        created_by TEXT,
         task_id INTEGER,
         task_type_code TEXT,
         task_name TEXT,
@@ -193,6 +194,7 @@ class SqliteFieldDataStore {
 
     // Safe idempotent column upgrades for existing local SQLite DBs
     const alterCols = [
+      'ALTER TABLE field_records ADD COLUMN created_by TEXT',
       'ALTER TABLE field_records ADD COLUMN task_id INTEGER',
       'ALTER TABLE field_records ADD COLUMN task_type_code TEXT',
       'ALTER TABLE field_records ADD COLUMN task_name TEXT',
@@ -504,7 +506,7 @@ class SqliteFieldDataStore {
       await db.withTransactionAsync(async () => {
       await db.runAsync(
         `INSERT OR REPLACE INTO field_records (
-          record_guid, task_id, task_type_code, task_name, org_unit_id, dynamic_values_json,
+          record_guid, created_by, task_id, task_type_code, task_name, org_unit_id, dynamic_values_json,
           level1_item_id, level2_item_id, level3_item_id, selected_item_id,
           dropdown_path_label, dropdown_path_json, notes, amount, estimated_cost, currency_code,
           geometry_type, geometry_wkt, latitude, longitude, altitude_meters, accuracy_meters, location_provider, location_source,
@@ -514,10 +516,11 @@ class SqliteFieldDataStore {
           network_transport, network_quality_label, cellular_type, signal_dbm, signal_level,
           downstream_kbps, upstream_kbps, captured_at_millis, sync_status, sync_error
         ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )`,
         [
           record.recordGuid,
+          record.createdBy ?? null,
           record.taskId ?? null,
           record.taskTypeCode ?? null,
           record.taskName ?? null,
@@ -632,6 +635,7 @@ class SqliteFieldDataStore {
       const photos = await this.queryPhotosForRecord(db, guid);
       results.push({
         recordGuid: guid,
+        createdBy: r.created_by ?? null,
         taskId: r.task_id == null ? null : Number(r.task_id),
         taskTypeCode: r.task_type_code ?? null,
         taskName: r.task_name ?? null,

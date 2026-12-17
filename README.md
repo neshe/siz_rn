@@ -1,322 +1,448 @@
-# SİZ (Saha İz) — Saha Veri Toplama, Konum ve Telemetri Sistemi
+# SİZ (Saha İz) — Çapraz Platform Saha Veri Toplama, Dinamik Görev ve Konum Sistemi
 
-**SİZ (Saha İz)**, saha ekiplerinin çevrimdışı (offline-first) olarak geo-etiketli fotoğraf çekmesi, Oracle veritabanından dinamik olarak yönetilen çok seviyeli (N-seviye) üst-alt açılır listelerden arıza/katman seçmesi, miktar ve maliyet tahmini girmesi, harita üzerinde konumu doğrulayıp gerekirse düzeltmesi ve ağ kalitesi uygun olduğunda kayıtları **.NET 10 Oracle REST API** üzerinden Oracle veritabanına aktarması için tasarlanmış uçtan uca bir çözümdür.
+**SİZ (Saha İz)**, saha ekiplerinin **Android ve iOS** (telefon ve tablet uyumlu) cihazlarda çevrimdışı (offline-first) olarak geo-etiketli fotoğraf çekmesi, Oracle veritabanından dinamik olarak yönetilen **görev türleri (`İş Emri`, `Bilgi`, ...)** ve **esnek form alanları** (kademeli açılır liste, tekli açılır liste, radyo buton, metin, sayı, tarih, onay kutusu ve koşullu alanlar) ile veri toplaması, harita üzerinde kendi ve yetkili kapsamındaki diğer kullanıcıların kayıtlarını katman bazlı görüntülemesi ve kayıtları **.NET 10 Oracle REST API** üzerinden Oracle veritabanına aktarması için tasarlanmış uçtan uca bir çözümdür.
 
 ---
 
 ## 1. Monorepo Klasör Yapısı
 
 ```text
-info_track_app/
+info_track_app_rn/
 ├── README.md                                  # Bu doküman
-├── database/                                  # Oracle 19c/21c/23ai DDL, DML, View ve Migration scriptleri
-│   ├── 01_ddl_schema.sql                      # Tüm ana tablolar, kısıtlar (PK/FK/UK/CK) ve indeksler
+├── icon.jpeg / icon_koyu.jpeg / splash_screen.jpeg # SİZ marka görselleri
+├── scripts/
+│   ├── build_rn_android.sh                    # React Native Debug / Release / Both APK derleme scripti
+│   └── build_all.sh                           # Eski Kotlin + Backend toplu derleme scripti
+├── database/                                  # Oracle 19c/21c/23ai DDL, DML, View ve idempotent Migration scriptleri
+│   ├── 01_ddl_schema.sql                      # Ana tablolar, kısıtlar (PK/FK/UK/CK) ve indeksler
 │   ├── 02_dml_seed_data.sql                   # Varsayılan IT_APP_CONFIG ayarları ve 2/3 seviyeli örnek ağaçlar
 │   ├── 03_views.sql                           # Raporlama görünümü (VW_IT_FIELD_RECORDS_DETAIL)
-│   ├── 04_migration_gps_fallback.sql          # İdempotent migration: GPS fallback & recovery kolonları
-│   ├── 05_migration_user_debug_tabs.sql       # İdempotent migration: Kullanıcı bazlı IT_USER_CONFIG (GNSS/Ağ)
-│   ├── 06_migration_soft_delete.sql           # İdempotent migration: Soft-delete (IS_DELETED / DELETED_AT)
-│   ├── 07_migration_amount.sql                # İdempotent migration: AMOUNT (Miktar) kolonu
-│   ├── 08_migration_manual_location_and_theme.sql # İdempotent migration: MANUAL_ADJUSTED kısıt güncellemesi
-│   ├── 09_migration_orig_gps_upstream_photo_quality.sql # İdempotent migration: ORIG_* GPS yedeği, UPSTREAM_KBPS, PHOTO_QUALITY_LEVEL
-│   ├── 10_migration_operational_configs.sql   # İdempotent migration: OTP limit, harita URL/merkez, GPS tazelik/saklama, HTTP timeout, sync floor
-│   └── 11_migration_system_log.sql            # İdempotent migration: Birleşik IT_SYSTEM_LOG tablosu ve telemetri ayarları
+│   ├── 04_migration_gps_fallback.sql          # GPS fallback & recovery kolonları
+│   ├── 05_migration_user_debug_tabs.sql       # Kullanıcı bazlı IT_USER_CONFIG (GNSS/Ağ)
+│   ├── 06_migration_soft_delete.sql           # Soft-delete (IS_DELETED / DELETED_AT)
+│   ├── 07_migration_amount.sql                # AMOUNT (Miktar) kolonu
+│   ├── 08_migration_manual_location_and_theme.sql # MANUAL_ADJUSTED kısıt güncellemesi
+│   ├── 09_migration_orig_gps_upstream_photo_quality.sql # ORIG_* GPS yedeği, UPSTREAM_KBPS, PHOTO_QUALITY_LEVEL
+│   ├── 10_migration_operational_configs.sql   # OTP limit, harita URL/merkez, GPS tazelik/saklama, HTTP timeout
+│   ├── 11_migration_system_log.sql            # Birleşik IT_SYSTEM_LOG tablosu ve telemetri ayarları
+│   ├── 12_migration_map_nearby_config.sql     # MAP_NEARBY_RADIUS_METERS & MAP_NEARBY_MAX_RECORDS ayarları
+│   ├── 13_migration_dynamic_tasks_and_roles.sql # Dinamik Görev/Form motoru + Konum bazlı Rol/Yetki tabloları
+│   ├── 14_migration_telemetry_ios_source.sql  # IT_SYSTEM_LOG.SOURCE için 'IOS' kısıt güncellemesi
+│   ├── 15_migration_wkt_geometry.sql          # GEOMETRY_TYPE + GEOMETRY_WKT (OGC WKT) kolonları ve X/Y göçü
+│   └── 16_seed_test_roles_users_tasks.sql     # Genişletilmiş test rolleri, konum birimleri, kullanıcılar ve görevler
 ├── backend/
 │   └── InfoTrack.Api/                         # .NET 10 ASP.NET Core Minimal REST API
 │       ├── InfoTrack.Api.csproj               # .NET 10, Dapper, Oracle.ManagedDataAccess.Core, JWT, LDAP
-│       ├── appsettings.json                   # Oracle bağlantı dizesi, Urls (0.0.0.0:5000), Auth ve FileUpload ayarları
-│       ├── Properties/launchSettings.json     # Geliştirme çalışma profili (http://0.0.0.0:5000)
-│       ├── Program.cs                         # DI, JWT/koşullu kimlik doğrulama middleware ve tüm REST uçları
-│       ├── Models/Dtos.cs                     # Tüm istek/yanıt veri transfer nesneleri (DTO)
-│       ├── Services/ConfigMapper.cs           # IT_APP_CONFIG + IT_USER_CONFIG -> TypedAppConfigDto eşleyici
-│       ├── Services/AuthServices.cs           # LDAP bind doğrulama, SMS OTP üretimi/doğrulama ve 16 saatlik JWT
+│       ├── appsettings.json                   # Oracle bağlantı dizesi, Urls (0.0.0.0:5000), Auth ve FileUpload
+│       ├── Program.cs                         # DI, JWT/koşullu auth middleware, loglama ve tüm REST uçları
+│       ├── Models/Dtos.cs                     # Bootstrap, Task, Role, Nearby, Record ve Telemetry DTO'ları
+│       ├── Services/ConfigMapper.cs           # IT_APP_CONFIG + IT_USER_CONFIG -> TypedAppConfigDto
+│       ├── Services/AuthServices.cs           # LDAP bind, SMS OTP ve 16 saatlik JWT
 │       └── Repositories/
 │           ├── IFieldRepository.cs            # Veri erişim sözleşmesi
-│           ├── OracleFieldRepository.cs       # Gerçek Oracle SQL (Dapper + MERGE + soft-delete) uygulaması
-│           └── InMemoryFieldRepository.cs     # Oracle olmadan yerel test için bellek içi yedek depo
-└── android/                                   # Android 7.0 (API 24) – Android 17 uyumlu Jetpack Compose (Material 3)
-    ├── version.properties                     # Her APK derlemesinde otomatik artan sürüm dosyası
-    ├── settings.gradle.kts                    # Proje adı (SIZ)
-    ├── build.gradle.kts                       # Root Gradle eklentileri
-    └── app/
-        ├── build.gradle.kts                   # Otomatik sürüm artırma, debug/release ayarları, R8, APK adlandırma
-        ├── proguard-rules.pro                 # Release R8 karartma, log temizleme, WebView/JobService koruma kuralları
-        └── src/
-            ├── debug/res/xml/network_security_config.xml   # Debug: yerel Wi-Fi testleri için HTTP açık
-            ├── release/res/xml/network_security_config.xml # Release: yalnızca HTTPS (cleartext kapalı, pinning şablonu)
-            └── main/
-            ├── AndroidManifest.xml            # İzinler, cleartext dev ayarı ve FieldSyncJobService kaydı
-            ├── res/values/strings.xml         # Uygulama adı: "SİZ"
-            └── java/com/androsensor/
-                ├── MainActivity.kt            # Başlangıç izin akışı, tema sarmalayıcı, alt menü ve sekme yönlendirme
-                ├── MainViewModel.kt           # Merkezi durum yönetimi, GPS önbellekleme, kayıt/silme/senkronizasyon
-                ├── api/InfoTrackApiClient.kt  # .NET 10 REST API istemcisi (HttpURLConnection + org.json)
-                ├── data/
-                │   ├── FieldModels.kt         # DropdownItem, AppConfig, ThemeMode, AppColorScheme, Entity modelleri
-                │   ├── LocalFieldDataStore.kt # Yerel gömülü veritabanı arayüzü (DuckDB takılabilir mimari)
-                │   └── SqliteFieldDataStore.kt# SQLite (DB v3) uygulaması: dropdown, kayıt, fotoğraf, GPS breadcrumb
-                ├── camera/
-                │   ├── GeoPhotoManager.kt     # EXIF GPS yazma, GUID_<sıra>.jpg adlandırma, Pictures/SIZ kaydı
-                │   └── CameraCaptureSheet.kt  # CameraX vizörü, canlı/önbellek GPS rozeti, doğruluk uyarısı/engeli
-                ├── location/
-                │   ├── LocationModels.kt      # GNSS uydu, takımyıldız ve konum durum modelleri
-                │   └── LocationTelemetryManager.kt # AOSP LocationManager + GnssStatus.Callback (GMS bağımsız)
-                ├── network/
-                │   ├── NetworkModels.kt       # Wi-Fi, Hücresel (5G/4G/3G/2G), RX/TX hız modelleri
-                │   └── NetworkTelemetryManager.kt # ConnectivityManager, TrafficStats, TelephonyManager, WifiManager
-                ├── sync/
-                │   ├── NetworkQualityEvaluator.kt # Oracle kurallarına göre ağ kalitesi uygunluk denetimi
-                │   └── FieldSyncJobService.kt # Periyodik JobScheduler arka plan aktarım ve fotoğraf saklama temizliği
-                └── ui/
-                    ├── Components.kt          # TelemetryCard, SectionCard, SignalBars ortak bileşenleri
-                    ├── FieldCaptureTab.kt     # "Kayıt Al" ekranı (fotoğraf, harita, kademeli listeler, not/miktar/maliyet)
-                    ├── CaptureLocationMapView.kt # Kayıt ekranı pinch-zoom OSM mini/tam haritası + manuel konum seçimi
-                    ├── RecordsTab.kt          # "Kayıtlar" ekranı (arama, harita/liste görünümü, fotoğraf önizleme, silme)
-                    ├── RecordsBasemapView.kt  # Kayıtlar sekmesi pinch-zoom OSM altlık haritası ve işaretçiler
-                    ├── SettingsTab.kt         # "Ayarlar" ekranı (tema, renk paleti, API URL, politikalar, LDAP/SMS, sürüm)
-                    ├── LocationTab.kt         # "GNSS" test/debug sekmesi (uydu C/N0, doğruluk dağılımı)
-                    ├── NetworkTab.kt          # "Ağ" test/debug sekmesi (RX/TX grafiği, sinyal kalitesi)
-                    └── theme/Theme.kt         # Sistem/Açık/Koyu tema ve 5 renk paleti (Okyanus, Zümrüt, Kehribar, Yakut, Mor)
+│           ├── OracleFieldRepository.cs       # Gerçek Oracle SQL (Dapper + MERGE + CONNECT BY kapsam filtresi)
+│           └── InMemoryFieldRepository.cs     # Oracle olmadan yerel test için bellek içi depo
+├── mobile/                                    # Aktif React Native + Expo (SDK 58, TypeScript) — Android & iOS (Telefon + Tablet)
+│   ├── app.json                               # Expo yapılandırması (supportsTablet: true, iOS/Android izinleri)
+│   ├── package.json                           # Bağımlılıklar ve npm run apk:debug / apk:release / apk:both
+│   ├── App.tsx                                # Kök kabuk: Telefon alt menü / Tablet sol ray, açılış ekranı, canlı GNSS rozeti
+│   ├── assets/                                # siz-icon.jpeg, siz-icon-dark.jpeg, siz-splash.jpeg
+│   ├── android/                               # Expo prebuild ile üretilmiş yerel Gradle projesi (version.properties, keystore desteği)
+│   └── src/
+│       ├── types/                             # field.ts (Task, Field, Role, UnifiedMapRecord), location.ts, network.ts
+│       ├── data/                              # sqliteStore.ts (expo-sqlite + AsyncStorage), seedDropdowns.ts, seedTasks.ts
+│       ├── api/infoTrackApiClient.ts          # .NET 10 REST API istemcisi (GZIP telemetri, nearby, bootstrap, auth)
+│       ├── sync/networkQualityEvaluator.ts    # Oracle ağ kalitesi kuralları denetleyicisi
+│       ├── telemetry/telemetryManager.ts      # 3 katmanlı telemetri (CRASH / OPERATIONAL / ANALYTICS)
+│       ├── services/                          # locationService.ts, networkService.ts, geoPhotoService.ts
+│       ├── context/AppContext.tsx             # Merkezi durum yönetimi, başlangıç izinleri, görev hatırlama, GPS önbellek/kurtarma
+│       ├── hooks/useResponsive.ts             # Telefon (dikey/yatay) vs Tablet (shortestSide >= 600dp) düzen ayrımı
+│       ├── theme/                             # palettes.ts (5 palet × Açık/Koyu), ThemeContext.tsx
+│       ├── components/
+│       │   ├── CaptureLocationMap.tsx         # Tam ekran OSM haritası, üst katman canlı GPS, renkli DB pinleri, katman aç/kapa
+│       │   ├── DynamicTaskForm.tsx            # DB tabanlı dinamik form motoru (8 alan türü + koşullu görünürlük + zorunluluk)
+│       │   ├── CameraCaptureModal.tsx         # expo-camera vizörü, canlı/önbellek GPS rozeti, doğruluk uyarısı/engeli
+│       │   └── CommonUI.tsx                   # SectionCard, TelemetryTile, SignalBars, PillBadge, StatusSnackbar
+│       └── screens/
+│           ├── FieldCaptureScreen.tsx         # Birleşik Harita + Ekle + Bilgi Getir/Listele + Nokta Detay ekranı
+│           ├── LocationScreen.tsx             # GNSS test/debug sekmesi
+│           ├── NetworkScreen.tsx              # Ağ kalitesi test/debug sekmesi
+│           └── SettingsScreen.tsx             # Tema, API URL, Rol/Konum Kapsamı, Politikalar, LDAP/SMS
+└── android/                                   # Eski Kotlin Jetpack Compose referans uygulaması (arşiv / referans)
 ```
 
 ---
 
 ## 2. Veritabanı Mimarisi (`/database` — Oracle 19c+)
 
-### Tablolar
+### Ana Tablolar
 | Tablo | Amaç | Önemli Kolonlar ve Kurallar |
 |---|---|---|
 | **`IT_DROPDOWN_ITEM`** | Dinamik N-seviyeli üst-alt açılır liste kataloğu | `ID`, `PARENT_ID` (self-FK), `LEVEL_NO`, `CODE` (UK), `NAME`, `SORT_ORDER`, `IS_ACTIVE`, `DEFAULT_UNIT_COST`, `CURRENCY_CODE`, yedek alanlar (`SPARE_STR_1..3`, `SPARE_NUM_1..3`, `SPARE_FLAG_1..2`, `EXTRA_JSON`). |
 | **`IT_APP_CONFIG`** | Sunucudan cihaza aktarılan global politikalar | `CONFIG_KEY` (PK), `CONFIG_VALUE`, `VALUE_TYPE`, `CATEGORY`, `DESCRIPTION`. |
-| **`IT_USER_CONFIG`** | Kullanıcı bazlı test/debug yetkisi | `USERNAME` (PK), `SHOW_DEBUG_TABS` (`0`/`1`), `NOTES`. Global `SHOW_DEBUG_TABS` ayarını kullanıcı bazında ezer. |
-| **`IT_FIELD_RECORD`** | Saha kayıtları ana tablosu | `RECORD_GUID` (PK), `LEVEL1_ITEM_ID` (zorunlu), `LEVEL2_ITEM_ID`, `LEVEL3_ITEM_ID`, `SELECTED_ITEM_ID`, `DROPDOWN_PATH_JSON`, `NOTES`, `AMOUNT` (varsayılan `1`), `ESTIMATED_COST`, birincil konum (`LATITUDE`, `LONGITUDE`, `ACCURACY_METERS`, `LOCATION_SOURCE`, `LOCATION_FIX_AGE_SECONDS`), manuel düzeltmede orijinal sistem GPS yedeği (`ORIG_LATITUDE`, `ORIG_LONGITUDE`, `ORIG_ACCURACY_METERS`, `ORIG_LOCATION_PROVIDER`, `ORIG_LOCATION_SOURCE`), çıkış telafi konumu (`RECOVERY_LATITUDE`, `RECOVERY_LONGITUDE`, `RECOVERY_ACCURACY_METERS`, `RECOVERY_CAPTURED_AT`), ağ telemetrisi (`DOWNSTREAM_KBPS`, `UPSTREAM_KBPS`), soft-delete (`IS_DELETED` `0`/`1`, `DELETED_AT`). |
-| **`IT_FIELD_PHOTO`** | Kayda bağlı fotoğraf üstverileri | `PHOTO_GUID` (PK), `RECORD_GUID` (FK), `SEQUENCE_NO`, `FILE_NAME` (`<recordGuid>_<seq>.jpg`), `LOCAL_DEVICE_PATH`, fotoğrafın kendi GPS/doğruluk/kaynak bilgileri, `IS_PRIMARY_LOCATION`, `UPLOAD_STATUS` (`LOCAL_ONLY`), `IS_DELETED`. `(RECORD_GUID, SEQUENCE_NO)` üzerinde `UK_IT_PHOTO_REC_SEQ` benzersiz indeksi vardır. |
-| **`IT_SMS_OTP`** | LDAP sonrası SMS doğrulama kodları | `OTP_ID`, `USERNAME`, `PHONE_NUMBER`, `OTP_HASH` (SHA-256), `EXPIRES_AT`, `VERIFIED_AT`, `ATTEMPT_COUNT`. |
-| **`IT_AUTH_SESSION`** | 16 saatlik oturum denetim tablosu | `SESSION_GUID`, `USERNAME`, `PHONE_NUMBER`, `DEVICE_ID`, `ISSUED_AT`, `EXPIRES_AT`, `REVOKED_AT`. |
-| **`IT_SYSTEM_LOG`** | Birleşik 3 katmanlı Android telemetri + .NET 10 API log tablosu | `LOG_GUID` (PK), `SOURCE` (`ANDROID`/`API`), `LAYER` (`CRASH`/`OPERATIONAL`/`ANALYTICS`/`API`), `LOG_LEVEL`, `CATEGORY`, `EVENT_NAME`, `MESSAGE`, `STACK_TRACE`, `PAYLOAD_JSON`, `USERNAME`, `DEVICE_ID`, `APP_VERSION`, `OS_VERSION`, `SCREEN_NAME`, `CORRELATION_ID`, `HTTP_METHOD`, `HTTP_PATH`, `HTTP_STATUS_CODE`, `DURATION_MS`, `OCCURRED_AT`, `RECEIVED_AT`. |
+| **`IT_USER_CONFIG`** | Kullanıcı bazlı test/debug yetkisi | `USERNAME` (PK), `SHOW_DEBUG_TABS` (`0`/`1`), `NOTES`. |
+| **`IT_ORG_UNIT`** | Konum hiyerarşisi (`GENEL` → `BOLGE` → `IL` → `MUDURLUK`) | `ID` (PK), `PARENT_ID` (self-FK), `SCOPE_TYPE`, `CODE` (UK), `NAME`, `IS_ACTIVE`. |
+| **`IT_ROLE`** | Rol tanımları (`ADMIN`, `GENERAL_USER`, `NORMAL_USER`, ...) | `ID` (PK), `CODE` (UK), `NAME`, `CAN_VIEW_ALL_IN_SCOPE` (`0`/`1`), `CAN_DELETE_ANY_IN_SCOPE` (`0`/`1`), `SHOW_DEBUG_TABS` (`0`/`1`). |
+| **`IT_USER_ROLE_SCOPE`** | Kullanıcı ↔ Rol + Konum Kapsamı ataması | `USERNAME`, `ROLE_ID` (FK), `ORG_UNIT_ID` (FK), `IS_ACTIVE`. |
+| **`IT_TASK_TYPE`** | Girdi/Görev kategorileri (`İş Emri`, `Bilgi`, ...) | `ID` (PK), `CODE` (UK), `NAME`, `COLOR_HEX`, `SORT_ORDER`, `IS_ACTIVE`. |
+| **`IT_TASK_DEFINITION`** | Görev başlıkları ve fotoğraf/form kuralları | `ID` (PK), `TASK_TYPE_ID` (FK), `CODE` (UK), `NAME`, `DESCRIPTION`, `MIN_PHOTO_COUNT` (varsayılan `1`), `SHOW_AMOUNT_COST` (`0`/`1`), `SORT_ORDER`, `IS_ACTIVE`. |
+| **`IT_TASK_FIELD`** | Görev içi sıralı dinamik form alanları | `ID` (PK), `TASK_ID` (FK), `CODE`, `LABEL`, `FIELD_TYPE` (`TEXT`, `TEXTAREA`, `NUMBER`, `DATE`, `DROPDOWN`, `CASCADING_DROPDOWN`, `RADIO`, `CHECKBOX`), `SORT_ORDER`, `IS_REQUIRED` (`0`/`1`), `PLACEHOLDER`, `DEFAULT_VALUE`, `UNIT_LABEL`, `DROPDOWN_ROOT_ID`, `OPTIONS_JSON`, `PARENT_FIELD_ID` (self-FK), `VISIBLE_WHEN_VALUE`, `MIN_VALUE`, `MAX_VALUE`. |
+| **`IT_TASK_ROLE_ACCESS`** | Görev ↔ Rol (+ opsiyonel `ORG_UNIT_ID`) yetkisi | `TASK_ID` (FK), `ROLE_ID` (FK), `ORG_UNIT_ID` (opsiyonel FK), `CAN_CREATE` (`0`/`1`), `CAN_VIEW` (`0`/`1`). |
+| **`IT_FIELD_RECORD`** | Saha kayıtları ana tablosu | `RECORD_GUID` (PK), `USERNAME`, `TASK_ID`, `TASK_TYPE_CODE`, `TASK_NAME`, `ORG_UNIT_ID`, `DYNAMIC_VALUES_JSON`, `GEOMETRY_TYPE` (`POINT`/`LINESTRING`/`POLYGON`...), `GEOMETRY_WKT` (`CLOB`, ör. `POINT (32.8541 39.9208)`), `LEVEL1_ITEM_ID`..`LEVEL3_ITEM_ID`, `SELECTED_ITEM_ID`, `DROPDOWN_PATH_JSON`, `NOTES`, `AMOUNT`, `ESTIMATED_COST`, birincil/orijinal/çıkış GPS kolonları, ağ telemetrisi, `IS_DELETED` (`0`/`1`), `DELETED_AT`. |
+| **`IT_FIELD_RECORD_VALUE`** | Dinamik alan değerleri (normalize SQL/BI tablosu) | `RECORD_GUID` (FK), `FIELD_ID`, `FIELD_CODE`, `FIELD_LABEL`, `FIELD_TYPE`, `VALUE_TEXT`, `VALUE_NUM`, `VALUE_DATE`, `SELECTED_ITEM_ID`, `VALUE_JSON`. |
+| **`IT_FIELD_PHOTO`** | Kayda bağlı fotoğraf üstverileri | `PHOTO_GUID` (PK), `RECORD_GUID` (FK), `SEQUENCE_NO`, `FILE_NAME` (`<recordGuid>_<seq>.jpg`), `LOCAL_DEVICE_PATH`, GPS/doğruluk bilgileri, `IS_PRIMARY_LOCATION`, `UPLOAD_STATUS`, `IS_DELETED`. |
+| **`IT_SMS_OTP`** / **`IT_AUTH_SESSION`** | LDAP + SMS OTP ve 16 saatlik oturum tabloları | `OTP_HASH` (SHA-256), `EXPIRES_AT`, `ATTEMPT_COUNT`, `SESSION_GUID`. |
+| **`IT_SYSTEM_LOG`** | Birleşik mobil + .NET 10 API log tablosu | `LOG_GUID` (PK), `SOURCE` (`ANDROID`/`IOS`/`API`), `LAYER` (`CRASH`/`OPERATIONAL`/`ANALYTICS`/`API`), `LOG_LEVEL`, `EVENT_NAME`, `STACK_TRACE`, `DURATION_MS`. |
 
-### `IT_APP_CONFIG` Varsayılan Politikaları
+### Yeni Kurulum / Migration Sırası
+- Yeni kurulumda: `01_ddl_schema.sql` → `02_dml_seed_data.sql` → `03_views.sql` → `11_migration_system_log.sql` → `12_migration_map_nearby_config.sql` → `13_migration_dynamic_tasks_and_roles.sql` → `14_migration_telemetry_ios_source.sql` → `15_migration_wkt_geometry.sql` → *(test verileri için)* `16_seed_test_roles_users_tasks.sql`.
+- Mevcut veritabanında: `04`–`16` arası tüm migration/seed scriptleri **idempotent** (tekrar çalıştırılabilir) olarak yazılmıştır. `15_migration_wkt_geometry.sql` mevcut tüm `LATITUDE`/`LONGITUDE` satırlarını otomatik olarak `POINT (lon lat)` WKT formatına taşır.
+
+### Öne Çıkan `IT_APP_CONFIG` Politikaları
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
-| `AUTH_ENABLED` | `false` | LDAP + SMS kimlik doğrulaması (ilk test sürümünde kapalı). |
-| `AUTH_SESSION_VALIDITY_HOURS` | `16` | Oturumun yeniden doğrulama gerektirmeden geçerli olacağı saat. |
-| `AUTH_SMS_OTP_EXPIRY_MINUTES` | `5` | SMS doğrulama kodunun geçerlilik süresi (dakika). |
-| `AUTH_MAX_OTP_ATTEMPTS` | `5` | Hatalı SMS OTP deneme üst limiti. |
-| `PHOTO_RETENTION_DAYS` | `30` | Senkronize edilmiş yerel fotoğrafların cihazda tutulma süresi (gün). |
-| `PHOTO_QUALITY_LEVEL` | `BALANCED` | Fotoğraf kayıt kalitesi: `MAXIMUM` (cihazın tam sensör çözünürlüğü, %100 kayıpsız yeniden sıkıştırmasız), `HIGH` (%90, 2560px), `BALANCED` (%82, 1920px), `COMPACT` (%72, 1280px). |
-| `CAMERA_AF_TIMEOUT_MS` | `900` | Deklanşör sonrası otomatik odaklanma (AF) için maks. bekleme süresi (ms, `0..5000`; `0` ise beklemeden çeker; UI'da gösterilmez, DB'den yönetilir). |
+| `MAP_NEARBY_RADIUS_METERS` | `5000` | Haritada cihaz konumu etrafında gösterilecek `IS_DELETED = 0` DB kayıtlarının yarıçapı (metre). |
+| `MAP_NEARBY_MAX_RECORDS` | `200` | Harita sorgusunda tek seferde dönecek maksimum yakın DB kaydı sayısı. |
+| `PHOTO_QUALITY_LEVEL` | `BALANCED` | `MAXIMUM` (%100 tam çöz.), `HIGH` (%90, 2560px), `BALANCED` (%82, 1920px), `COMPACT` (%72, 1280px). |
 | `GPS_REQUIRED_ACCURACY_METERS` | `15.0` | Hedef yatay GPS doğruluğu (metre). |
-| `GPS_BLOCK_ON_POOR_ACCURACY` | `false` | `true` ise düşük doğrulukta fotoğraf çekimini engeller; `false` ise uyarır. |
-| `GPS_BREADCRUMB_INTERVAL_SECONDS` | `10` | İyi GPS konumlarının yerel önbelleğe kaydedilme aralığı (sn). |
-| `GPS_LIVE_FRESHNESS_SECONDS` | `30` | Canlı GPS konumunun taze sayılacağı maks. süre (sn). |
-| `GPS_BREADCRUMB_RETENTION_MINUTES` | `60` | Yerel SQLite `gps_breadcrumbs` iz geçmişinin saklama süresi (dk). |
-| `GPS_CACHE_FALLBACK_ENABLED` | `true` | Kapalı alan/bodrumda canlı GPS yokken son iyi önbellek konumuna düşmeyi açar/kapatır. |
-| `GPS_CACHE_MAX_AGE_MINUTES` | `15` | Kapalı alan/bodrum fallback için önbellekteki konumun maks. yaşı (dk). |
-| `GPS_RECOVERY_ENABLED` | `true` | GPS geri geldiğinde son çevrimdışı kayıtlara `RECOVERY_*` çıkış konumu eklemeyi açar/kapatır. |
-| `GPS_RECOVERY_WINDOW_MINUTES` | `10` | GPS geri geldiğinde son çevrimdışı kayıtlara çıkış konumu ekleme penceresi (dk). |
-| `SYNC_MIN_NETWORK_TYPE` | `CELLULAR_4G` | Arka plan aktarımı için minimum ağ türü (`ANY`, `CELLULAR_3G`, `CELLULAR_4G`, `WIFI_ONLY`). |
-| `SYNC_REQUIRE_VALIDATED_INTERNET` | `true` | `NET_CAPABILITY_VALIDATED` zorunluluğu. |
-| `SYNC_MIN_SIGNAL_LEVEL` | `2` | Minimum sinyal çubuğu (`0..4`). |
-| `SYNC_MIN_DOWNSTREAM_KBPS` | `500` | Minimum indirme bant genişliği (Kbps). |
-| `SYNC_MIN_UPSTREAM_KBPS` | `250` | Minimum yükleme (upload) bant genişliği (Kbps). |
-| `SYNC_INTERVAL_MINUTES` | `15` | Periyodik `JobScheduler` senkronizasyon aralığı (dk). |
-| `SYNC_MIN_PERIODIC_INTERVAL_MINUTES` | `15` | Periyodik senkronizasyon alt sınır sınırı (dk; Android OS alt limiti 15 dk). |
-| `HTTP_CONNECT_TIMEOUT_MS` | `8000` | Android API istekleri için HTTP bağlantı zaman aşımı (ms). |
-| `HTTP_READ_TIMEOUT_MS` | `15000` | Android API istekleri için HTTP okuma zaman aşımı (ms). |
-| `MAP_TILE_URL_TEMPLATE` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Kayıtlar ve Kayıt Al haritalarında kullanılan XYZ altlık harita URL şablonu. |
-| `MAP_DEFAULT_CENTER_LAT` / `LON` | `39.9208` / `32.8541` | GPS veya kayıt yokken haritanın açılacağı varsayılan merkez koordinatı. |
-| `FILE_UPLOAD_ENABLED` | `false` | v1 test sürümünde kapalı; fotoğraf ikili verisi yüklenmez, yalnızca üstveri Oracle'a yazılır. |
-| `FILE_UPLOAD_API_URL` | `https://files.example.local/api/v1/fileupload` | Gelecekte bağlanacak harici dosya yükleme servisi adresi. |
-| `SHOW_DEBUG_TABS` | `false` | Global varsayılan olarak GNSS/Ağ test sekmeleri gizlidir; `IT_USER_CONFIG` ile kullanıcı bazında açılır. |
-| `TELEMETRY_ENABLED` | `true` | Android çökme ve operasyonel telemetri toplama ana anahtarı. |
-| `TELEMETRY_MIN_LOG_LEVEL` | `INFO` | Kaydedilecek minimum operasyonel log seviyesi (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
-| `TELEMETRY_ANALYTICS_ENABLED` | `true` | Katman 3 kullanıcı davranış analitiği (ekran geçişi, form süresi, GPS pin sürükleme mesafesi). |
-| `TELEMETRY_BATCH_SIZE` | `100` | GZIP toplu aktarımda tek seferde gönderilecek maks. log satırı. |
-| `TELEMETRY_LOCAL_MAX_ROWS` | `2000` | Yerel SQLite `app_telemetry_logs` tablosu halka tampon (ring-buffer) sınırı. |
-| `API_LOG_ENABLED` | `true` | .NET 10 arka uç HTTP istek ve hata loglarının `IT_SYSTEM_LOG` tablosuna asenkron yazımı. |
-
-### Görünüm & Migration Sırası
-- Yeni kurulumda sırasıyla: `01_ddl_schema.sql` → `02_dml_seed_data.sql` → `03_views.sql` (ve test kullanıcısına debug sekmesi için `05_migration_user_debug_tabs.sql`).
-- Mevcut veritabanını güncellemek için tüm migration scriptleri (`04`–`08`) **idempotent** (tekrar çalıştırılabilir) olarak yazılmıştır.
+| `GPS_BLOCK_ON_POOR_ACCURACY` | `false` | `true` ise düşük doğrulukta fotoğraf çekimini engeller. |
+| `GPS_CACHE_FALLBACK_ENABLED` / `MAX_AGE_MINUTES` | `true` / `15` | Kapalı alan/bodrumda son 15 dk içindeki iyi GPS önbelleğini kullanır. |
+| `GPS_RECOVERY_ENABLED` / `WINDOW_MINUTES` | `true` / `10` | Dışarı çıkıldığında son 10 dk'daki kayıtlara `RECOVERY_*` çıkış konumu ekler. |
+| `SYNC_MIN_NETWORK_TYPE` | `CELLULAR_4G` | Arka plan/otomatik aktarım için min. ağ türü (`ANY`, `CELLULAR_3G`, `CELLULAR_4G`, `WIFI_ONLY`). |
+| `SHOW_DEBUG_TABS` | `false` | `GNSS` ve `Ağ` test sekmeleri (kullanıcı bazında `IT_USER_CONFIG` ile ezilebilir). |
 
 ---
 
-## 3. .NET 10 Oracle REST API (`/backend/InfoTrack.Api`)
+## 3. Veritabanından Örnek Görev, Dinamik Alan ve Rol Tanımlama (SQL)
 
-### Yapılandırma (`appsettings.json`)
-- `Urls`: `http://0.0.0.0:5000` (aynı Wi-Fi üzerindeki Android cihazlardan erişim için).
-- `Database:UseInMemoryFallback`: `false` (Oracle'a bağlanır: `127.0.0.1:1521/FREEPDB1`, kullanıcı/şema `app_user`). `true` yapılırsa Oracle olmadan bellek içi test deposu kullanılır.
-- `Auth:Enabled`: `false` (ilk test sürümünde tüm uçlar `TEST_USER` kimliğiyle çalışır; `true` yapıldığında 16 saatlik JWT Bearer zorunlu olur).
+Aşağıdaki örnekler Oracle'da yeni bir görev türü, esnek form alanları (kademeli liste + koşullu metin kutusu + radyo + sayı + tarih) ve rol/kapsam atamalarını doğrudan veritabanından nasıl ekleyeceğinizi gösterir. Mobil uygulama **Ayarlar → Ayarları Çek** (veya `Listele → Tanımları Çek`) yapıldığında yeni görevler kod değişikliği olmadan anında görünür.
 
-### REST API Uç Noktaları (`Program.cs`)
+### Örnek 1: Yeni Görev Türü Ekleme (`IT_TASK_TYPE`)
+```sql
+INSERT INTO IT_TASK_TYPE (ID, CODE, NAME, COLOR_HEX, SORT_ORDER, IS_ACTIVE)
+VALUES (3, 'DENETIM', 'Periyodik Denetim', '#8B5CF6', 30, 1);
+COMMIT;
+```
+
+### Örnek 2: Yeni Görev Oluşturma (`IT_TASK_DEFINITION`)
+> **Not:** Fotoğraf ve Notlar alanı her görevde otomatik olarak gösterilir. `MIN_PHOTO_COUNT` ile bu görev için zorunlu minimum fotoğraf sayısını (`0`, `1`, `2`, `3`...) belirleyebilirsiniz (varsayılan `1`).
+```sql
+INSERT INTO IT_TASK_DEFINITION (
+    ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION,
+    MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER, IS_ACTIVE
+) VALUES (
+    2001, 1, 'TASK_CABLE_INSPECTION', 'Kablo Hattı Kontrolü',
+    'Kademeli kategori sonrası koşullu metin kutusu, radyo ve sayısal ölçüm örneği.',
+    2,   -- En az 2 fotoğraf zorunlu
+    0,   -- Miktar/Maliyet kutularını gizle (Notlar her zaman açık)
+    40, 1
+);
+COMMIT;
+```
+
+### Örnek 3: Göreve Dinamik Alanlar Ekleme (`IT_TASK_FIELD`)
+Desteklenen `FIELD_TYPE` değerleri:
+- `CASCADING_DROPDOWN` (Mevcut `IT_DROPDOWN_ITEM` ağacını kullanır; isteğe bağlı `DROPDOWN_ROOT_ID` ile yalnızca belirli bir dal gösterilebilir, ör. `400` = sadece `Cable` alt dalları)
+- `DROPDOWN` (Tek seviyeli seçim — seçenekler `OPTIONS_JSON` içinde JSON dizisi olarak verilir)
+- `RADIO` (Radyo buton grubu — seçenekler `OPTIONS_JSON` içinde)
+- `TEXT` (Tek satır metin kutusu)
+- `TEXTAREA` (Çok satır metin kutusu)
+- `NUMBER` (Sayısal giriş, isteğe bağlı `UNIT_LABEL`, `MIN_VALUE`, `MAX_VALUE`)
+- `DATE` (Tarih girişi + hızlı "Bugün" butonu)
+- `CHECKBOX` (Evet/Hayır anahtarı)
+
+> **Zorunluluk (`IS_REQUIRED`):** `1` = zorunlu (`*` ile gösterilir, dolmadan Kaydet aktif olmaz), `0` = isteğe bağlı.  
+> **Koşullu Alanlar (`PARENT_FIELD_ID` + `VISIBLE_WHEN_VALUE`):** Önce ana alanları (`PARENT_FIELD_ID IS NULL`), ardından onlara bağlı koşullu alanları ekleyin. Koşullu bir alan yalnızca üst alanı eşleştiğinde görünür ve yalnızca görünürken `IS_REQUIRED = 1` kontrolü uygulanır.
+
+```sql
+-- 1. Adım: Ana (üst) alanlar
+INSERT INTO IT_TASK_FIELD (
+    ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED,
+    PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON
+) VALUES (
+    20011, 2001, 'CABLE_TREE', 'Kablo Arıza Katmanı', 'CASCADING_DROPDOWN',
+    10, 1, NULL, NULL, NULL, 400, NULL   -- DROPDOWN_ROOT_ID = 400 -> sadece Cable ağacı
+);
+
+INSERT INTO IT_TASK_FIELD (
+    ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED,
+    PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON
+) VALUES (
+    20012, 2001, 'SPAN_LENGTH', 'Hasarlı Hat Uzunluğu', 'NUMBER',
+    20, 1, 'Örn: 25', NULL, 'm', NULL, NULL
+);
+
+INSERT INTO IT_TASK_FIELD (
+    ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED,
+    PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON
+) VALUES (
+    20013, 2001, 'SAFETY_RISK', 'Güvenlik Riski Var mı?', 'RADIO',
+    30, 1, NULL, 'Hayır', NULL, NULL, '["Hayır","Orta Risk","Yüksek Risk"]'
+);
+
+INSERT INTO IT_TASK_FIELD (
+    ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER
+) VALUES (
+    20014, 2001, 'TARGET_DATE', 'Planlanan Müdahale Tarihi', 'DATE',
+    40, 0, 'YYYY-AA-GG'
+);
+
+-- 2. Adım: Koşullu alanlar (PARENT_FIELD_ID ile üst alana bağlı)
+-- Örnek A: Kademeli dropdown'da "Outer Jacket Torn" (veya CODE: CABLE_OH_JACKET) seçilirse metin kutusu açılır
+INSERT INTO IT_TASK_FIELD (
+    ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED,
+    PLACEHOLDER, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE
+) VALUES (
+    20015, 2001, 'SHEATH_DETAIL', 'Kılıf Hasar Detayı', 'TEXT',
+    15, 1, 'Yırtık boyutunu / ek ihtiyacını yazın...', 20011, 'CABLE_OH_JACKET'
+);
+
+-- Örnek B: Radyo butonda "Yüksek Risk" seçilirse zorunlu açıklama kutusu açılır
+INSERT INTO IT_TASK_FIELD (
+    ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED,
+    PLACEHOLDER, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE
+) VALUES (
+    20016, 2001, 'RISK_ACTION', 'Alınan Acil Önlem', 'TEXTAREA',
+    35, 1, 'Şerit çekildi, ekip bilgilendirildi...', 20013, 'Yüksek Risk'
+);
+COMMIT;
+```
+
+### Örnek 4: Görevi Rollere Atama ve Kullanıcıya Konum Kapsamı Verme
+```sql
+-- Görevi ADMIN (1) ve NORMAL_USER (3) rollerine ata (ORG_UNIT_ID = NULL -> tüm lokasyonlar)
+INSERT INTO IT_TASK_ROLE_ACCESS (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
+VALUES (2001, 1, NULL, 1, 1);
+
+INSERT INTO IT_TASK_ROLE_ACCESS (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
+VALUES (2001, 3, NULL, 1, 1);
+
+-- Örnek kullanıcıya "Ankara İli" (ID=101) kapsamında NORMAL_USER (ID=3) rolü ata
+-- Bu kullanıcı Ankara İli ve altındaki Çankaya İşletme Müd. (ID=1011) kayıtlarını görebilir;
+-- İstanbul Bölgesi kayıtlarını göremez ve yalnızca kendi oluşturduğu kayıtları silebilir.
+INSERT INTO IT_USER_ROLE_SCOPE (USERNAME, ROLE_ID, ORG_UNIT_ID, IS_ACTIVE)
+VALUES ('ahmet.yilmaz', 3, 101, 1);
+COMMIT;
+```
+
+### Örnek 5: Özel Rol & Konum Birimi Oluşturma Scripti
+```sql
+-- 1. Yeni Konum Birimi (ör. Karadeniz Bölgesi -> Trabzon İli -> Ortahisar Müd.)
+INSERT INTO IT_ORG_UNIT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME)
+VALUES (40, 1, 'BOLGE', 'BOLGE_KARADENIZ', 'Karadeniz Bölgesi');
+INSERT INTO IT_ORG_UNIT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME)
+VALUES (401, 40, 'IL', 'IL_TRABZON', 'Trabzon İli');
+INSERT INTO IT_ORG_UNIT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME)
+VALUES (4011, 401, 'MUDURLUK', 'MUD_TRABZON_ORTAHISAR', 'Ortahisar İşletme Müd.');
+
+-- 2. Yeni Rol (ör. yalnızca kendi kayıtlarını görebilen taşeron ekibi)
+INSERT INTO IT_ROLE (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS)
+VALUES (6, 'CONTRACTOR', 'Taşeron Ekip', 'Sadece kendi kayıtlarını görür ve atanan bakım görevlerini girer.', 0, 0, 0);
+
+-- 3. Kullanıcıya Rol + Konum Atama
+INSERT INTO IT_USER_ROLE_SCOPE (USERNAME, ROLE_ID, ORG_UNIT_ID, IS_ACTIVE)
+VALUES ('taseron.trabzon', 6, 4011, 1);
+
+-- 4. Role Görev Atama
+INSERT INTO IT_TASK_ROLE_ACCESS (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
+VALUES (1005, 6, NULL, 1, 1);
+COMMIT;
+```
+
+### Hazır Test Kullanıcıları ve Yetki Matrisi (`16_seed_test_roles_users_tasks.sql`)
+`Auth:Enabled = false` test modunda **Ayarlar → Test Kullanıcısı** alanına aşağıdaki kullanıcı adlarından birini yazıp **"Kullanıcıyı Uygula ve Yetkileri Çek"** butonuna basarak kimlik doğrulama olmadan tüm rol, konum kapsamı ve görev kombinasyonlarını anında test edebilirsiniz *(isteklere otomatik `X-Test-Username` başlığı eklenir; `Auth:Enabled = true` yapıldığında bu başlık tamamen yok sayılır ve JWT zorunlu olur)*:
+
+| Test Kullanıcısı | Rol (`IT_ROLE`) | Konum Kapsamı (`IT_ORG_UNIT`) | Haritada Görebildiği Kayıtlar | Atanan Görevler | Debug Sekmeleri |
+|---|---|---|---|---|---|
+| **`TEST_USER`** | `ADMIN` | `Genel Merkez` (`GENEL`) | Tüm Türkiye kayıtları | Tümü (`1001`–`1006`) | Açık |
+| **`bolge.icanadolu`** | `GENERAL_USER` | `İç Anadolu Bölgesi` (`BOLGE`) | Ankara + Konya + alt Müdürlükler | Tümü (`1001`–`1006`) | Kapalı |
+| **`il.ankara`** | `NORMAL_USER` | `Ankara İli` (`IL`) | Ankara + Çankaya + Keçiören | `1001, 1003, 1005, 1006` | Kapalı |
+| **`mud.cankaya`** | `NORMAL_USER` | `Çankaya İşletme Müd.` (`MUDURLUK`) | Yalnızca Çankaya | `1001, 1003, 1005, 1006` | Kapalı |
+| **`saha.gizli`** | `FIELD_PRIVATE` | `Ankara İli` (`IL`, `CAN_VIEW_ALL_IN_SCOPE=0`) | **Yalnızca kendi kayıtları** | `1001, 1003, 1005, 1006` | Kapalı |
+| **`denetci.marmara`** | `AUDITOR` | `Marmara Bölgesi` (`BOLGE`) | İstanbul + Bursa + alt Müdürlükler | Denetim & Bilgi (`1002, 1003, 1004, 1006`) | Açık |
+| **`mud.kadikoy`** | `NORMAL_USER` | `Kadıköy İşletme Müd.` (`MUDURLUK`) | Yalnızca Kadıköy | `1001, 1003, 1005, 1006` | Kapalı |
+
+---
+
+## 4. .NET 10 Oracle REST API (`/backend/InfoTrack.Api`)
+
 | Metot & Yol | İşlev ve Mantık Akışı |
 |---|---|
 | `GET /health` | Servis sağlık durumu, aktif depo modu (`oracle` / `in-memory-test`) ve `authEnabled` bilgisini döner. |
 | `GET /api/v1/auth/status` | Kimlik doğrulamanın açık/kapalı olduğunu ve oturum süresini (16 saat) bildirir. |
-| `POST /api/v1/auth/login` | **1. Adım**: `LdapAuthService.AuthenticateAsync` ile LDAP bind doğrular, kullanıcının telefonunu okur, 6 haneli OTP üretir, SHA-256 özetini `IT_SMS_OTP` tablosuna yazar ve `ISmsSender` üzerinden SMS gönderir. |
-| `POST /api/v1/auth/verify-sms` | **2. Adım**: OTP kodunu, süresini ve deneme sayısını doğrular; `IT_AUTH_SESSION` kaydı açar ve 16 saat geçerli HS256 JWT döner. |
-| `GET /api/v1/bootstrap?username=` | Android uygulamasının yerel veritabanını besleyen ana uç: aktif `IT_DROPDOWN_ITEM` ağacını, ham `IT_APP_CONFIG` satırlarını ve kullanıcı bazlı `IT_USER_CONFIG.SHOW_DEBUG_TABS` çözümlemesi yapılmış `TypedAppConfigDto` nesnesini döner. |
-| `GET /api/v1/dropdowns` | Aktif tüm açılır liste öğelerini (yedek alanlar ve birim maliyetlerle) döner. |
-| `GET /api/v1/config?username=` | Çözümlenmiş ayarları ve ham config satırlarını döner. |
-| `POST /api/v1/records` | Tekil saha kaydı + fotoğraf üstverilerini `RECORD_GUID` üzerinden idempotent `MERGE INTO IT_FIELD_RECORD` ve `IT_FIELD_PHOTO` içine yazar. |
-| `POST /api/v1/records/batch` | Android çevrimdışı kuyruğundan gelen toplu kayıtları tek tek işler, başarılı `syncedRecordGuids` listesini ve varsa hataları döner. |
-| `GET /api/v1/records?limit=50` | `IS_DELETED = 0` olan son kayıtları fotoğraf sayılarıyla listeler. |
-| `DELETE /api/v1/records/{recordGuid}` | **Soft-Delete**: Transaction içinde `IT_FIELD_RECORD.IS_DELETED = 1, DELETED_AT = SYSTIMESTAMP` ve `IT_FIELD_PHOTO.IS_DELETED = 1` olarak günceller. |
-| `POST /api/v1/telemetry/batch` | GZIP sıkıştırmalı (`Content-Encoding: gzip`) Android 3 katmanlı telemetri (`CRASH`, `OPERATIONAL`, `ANALYTICS`) kayıtlarını idempotent olarak `IT_SYSTEM_LOG` tablosuna yazar. |
-| `GET /api/v1/telemetry/recent?layer=&level=&limit=` | `IT_SYSTEM_LOG` tablosundan son Android ve API loglarını katman/seviye filtresiyle listeler. |
-| `POST /api/v1/fileupload/stub` | İleride bağlanacak harici `fileupload` API için varsayılan/stub uç. |
+| `POST /api/v1/auth/login` | **1. Adım**: LDAP bind doğrular, 6 haneli SMS OTP üretir ve `IT_SMS_OTP` tablosuna yazar. |
+| `POST /api/v1/auth/verify-sms` | **2. Adım**: OTP doğrular, `IT_AUTH_SESSION` açar ve 16 saatlik HS256 JWT döner. |
+| `GET /api/v1/bootstrap?username=` | Mobil uygulamanın yerel önbelleğini besler: `dropdownItems`, `config` (`TypedAppConfigDto`), `taskTypes`, kullanıcı rolüne göre filtrelenmiş `tasks` (sıralı `fields` ile) ve `userAccess` (rol + `CONNECT BY` konum kapsamı). |
+| `POST /api/v1/records` & `/records/batch` | Tekil/toplu kayıt + fotoğraf üstverileri + normalize `IT_FIELD_RECORD_VALUE` satırlarını `RECORD_GUID` üzerinden idempotent `MERGE` ile kaydeder. |
+| `GET /api/v1/records/nearby?lat=&lon=&radiusMeters=&limit=` | `IS_DELETED = 0` kayıtlarını `MAP_NEARBY_RADIUS_METERS` yarıçapı, kullanıcının rolü (`CAN_VIEW_ALL_IN_SCOPE`), konum kapsamı (`GENEL`/`BOLGE`/`IL`/`MUDURLUK` alt ağacı) ve görev yetkilerine göre filtreleyerek döner. |
+| `DELETE /api/v1/records/{recordGuid}` | **Sahiplik Kontrollü Soft-Delete**: Yalnızca kaydı oluşturan kullanıcı (aksi halde `403 Forbidden`) kaydı ve bağlı fotoğrafları `IS_DELETED = 1` olarak işaretler. |
+| `POST /api/v1/telemetry/batch` | GZIP sıkıştırmalı (`Content-Encoding: gzip`) 3 katmanlı mobil telemetri (`ANDROID` / `IOS`) kayıtlarını `IT_SYSTEM_LOG` tablosuna yazar. |
 
 ---
 
-## 4. Android Uygulaması — SİZ (Saha İz) (`/android`)
+## 5. React Native + Expo Uygulaması (`/mobile`) — Android & iOS (Telefon & Tablet)
 
-### Otomatik Sürümleme (`version.properties` & `app/build.gradle.kts`)
-- Her `./gradlew assembleDebug`, `assembleRelease`, `bundleDebug` veya `bundleRelease` çalıştırıldığında `android/version.properties` içindeki `VERSION_PATCH` ve `VERSION_CODE` otomatik olarak **+1** artırılır.
-- Üretilen APK adı otomatik olarak **`SIZ-v<MAJOR>.<MINOR>.<PATCH>-debug.apk`** olur (ör. `SIZ-v1.0.1-debug.apk`).
-- `BuildConfig.VERSION_NAME` ve `BuildConfig.VERSION_CODE` değerleri **Ayarlar → Uygulama Bilgisi** kartında canlı gösterilir.
+### Uyarlanabilir Arayüz (Telefon & Tablet)
+- **Telefonlar (Dikey ve Yatay — `shortestSide < 600dp`)**: Alt gezinme çubuğu (`Harita` | `Ayarlar`, debug yetkisi varsa `Harita` | `GNSS` | `Ağ` | `Ayarlar`) ve alttan yukarı açılan yarı saydam katmanlı paneller.
+- **Tabletler (`shortestSide >= 600dp`, iPad / Android Tablet)**: Sol gezinme rayı (geniş yatay ekranlarda etiketli geniş ray) ve haritanın sağında yüzen 420dp paneller.
+- **Başlangıç İzin Akışı (`AppContext.tsx`)**: İlk açılışta eksik olan **Konum**, **Kamera** ve **Galeri (SIZ albümü)** izinlerini sırayla ister; konum izni verilir verilmez takip başlar.
 
-### Başlangıç İzin Akışı (`MainActivity.kt`)
-- Uygulama ilk açıldığında (`LaunchedEffect(Unit)`) eksik olan **Kamera**, **Hassas/Yaklaşık Konum**, **Telefon Durumu** (hücresel ağ kalitesi için) ve Android 7–9 cihazlarda **Depolama** izinlerini otomatik olarak ister.
-- Konum izni verilir verilmez `viewModel.ensureLocationTrackingStarted()` çağrılarak GNSS takibi hemen başlatılır.
-
-### Alt Menü (NavigationBar) ve Yetkilendirme
-- **Normal Kullanıcılar (`showDebugTabs = false`)**: `Kayıt Al` | `Kayıtlar` | `Ayarlar`.
-- **Test / Admin Kullanıcıları (`showDebugTabs = true`, `IT_USER_CONFIG` ile açılır)**: `Kayıt Al` | `Kayıtlar` | `GNSS` | `Ağ` | `Ayarlar`.
-
----
-
-### Sekme 1: `Kayıt Al` (`FieldCaptureTab.kt`, `CameraCaptureSheet.kt`, `CaptureLocationMapView.kt`)
-
-| UI Elemanı / Buton | Davranış ve Mantık Akışı |
+### Birleşik `Harita` Sekmesi (`FieldCaptureScreen.tsx` & `CaptureLocationMap.tsx`)
+| UI Elemanı / Özellik | Davranış |
 |---|---|
-| **Canlı GNSS Başlık Şeridi** | Düzeltilmiş konum varsa onu, yoksa Silinmeyen Foto #1 konumunu, yoksa canlı GNSS koordinatlarını, doğruluk (`±m`), hedef doğruluk ve uydu sayısını (`kullanılan/toplam`) gösterir. |
-| **İlk Konumlu Fotoğrafı Çek / Fotoğraf Ekle** | `CameraCaptureDialog` (CameraX) açar. Her fotoğraf çekiminde benzersiz `photoGuid` ve `<recordGuid>_<sıra>.jpg` dosya adı üretilir, EXIF GPS etiketleri yazılır ve `Pictures/SIZ` altına kaydedilir. |
-| **Kamera Vizörü & Doğruluk Kuralı** | Canlı GPS doğruluk ≤ hedef ise yeşil (`CANLI`), bodrum/kapalı alanda canlı GPS yok veya bozuksa son 15 dk içindeki 10sn önbellek konumunu mavi (`ÖNBELLEK GPS`) olarak kullanır. `GPS_BLOCK_ON_POOR_ACCURACY=true` ve ne canlı ne önbellek iyi konum yoksa deklanşörü kilitler. |
-| **Fotoğraf Galerisi & `×` Sil Butonu** | Çekilen fotoğraflar yatay şeritte listelenir. İlk silinmeyen fotoğraf her zaman **`ANA KONUM`** rozeti taşır; ilk fotoğraf silinirse 2. fotoğraf otomatik olarak yeni `ANA KONUM` olur. |
-| **Konum Doğrulama Haritası (`CaptureLocationMapView`)** | OpenStreetMap altlığı (çevrimdışıyken koordinat ızgarası), iki parmakla yakınlaştırma (**pinch-to-zoom**), sürükleme ve sağ altta `+`/`−`/`⌖` butonları. Mavi nokta+daire = canlı GPS, yeşil pin = Foto #1, turuncu pin = Foto #2+, kırmızı pin = manuel seçilen konum. |
-| **Konumu Düzelt → Tamam / Vazgeç / Orijinal GPS** | **Konumu Düzelt** butonuna basıldığında düzenleme modu açılır; haritaya dokunularak nokta seçilir ve üst çubuk **Tamam** / **Vazgeç** butonlarına dönüşür. **Tamam** seçilen noktayı `LOCATION_SOURCE = 'MANUAL_ADJUSTED'` olarak onaylar; **Orijinal GPS** ham fotoğraf konumuna döndürür. **Büyüt** ikonu haritayı tam ekran açar (`×` kapatma butonu sağ üstte, zoom butonları sağ altta çakışmaz). |
-| **Dinamik Kademeli Açılır Listeler (`1. Seviye`, `2. Seviye`, `3. Seviye`...)** | Yerel SQLite'daki `IT_DROPDOWN_ITEM` ağacından üst seçime göre alt seviyeleri dinamik üretir. Her seçili kutunun sağındaki **`×` Temizle** butonu o seviyeyi ve altındaki tüm alt seviyeleri tek dokunuşla temizler. `DEFAULT_UNIT_COST` tanımlı öğe seçildiğinde maliyeti otomatik önerir. |
-| **Notlar, Miktar (`−` / Elle Giriş / `+`) ve Maliyet** | Her zaman görünürdür. **Miktar** hem `−`/`+` butonlarıyla hem de ortadaki sayı kutusuna dokunarak doğrudan klavyeden düzenlenebilir. Miktar değiştiğinde katalogdan gelen birim maliyet varsa `Maliyet = birim maliyet × miktar` otomatik güncellenir; kullanıcı maliyeti elle değiştirebilir. |
-| **Temizle / Kaydet Butonları** | **Kaydet** en az 1 fotoğraf ve en az 1. seviye seçimi yapıldığında aktif olur. Kayıt SQLite'a (`PENDING`) yazılır; ağ kalitesi uygunsa anında Oracle API'ye aktarılır, değilse kuyruğa alınır. |
+| **Üst Bildirim ve İlerleme Çubuğu** | Üst başlığın hemen altında yer alır (alt butonları asla kapatmaz). Aktarım/sorgulama sırasında canlı ilerleme metni + spinner gösterir; dokunulduğunda **son 10 dakikalık bildirim geçmişini** zaman damgasıyla açar. Tüm ağ/sunucu hataları kullanıcı dostu Türkçe mesajlara çevrilir. |
+| **Tam Ekran Altlık Harita & Sağ Üst Kontroller** | OpenStreetMap (çevrimdışı koordinat ızgarası yedekli). Canlı mavi GPS imleci özel `liveGpsTopPane` (`zIndex: 750`) katmanında her zaman tüm pinlerin **en üstünde** görünür. `+` / `−` / `⌖` yakınlaştırma butonları yalnızca haritanın **sağ üst** köşesindedir. Leaflet/OSM bağlantıları harita içinde değil cihazın varsayılan tarayıcısında açılır. |
+| **Sol Üst Katman Anahtarları** | Canlı koordinat rozeti + tek dokunuşla açılıp kapanabilen harita katmanları: **`Konumum`** (Mavi), **`Benim`** (Turkuaz — kendi DB kayıtları), **`Diğer DB`** (Mor — diğer kullanıcıların DB kayıtları), **`Bekleyen`** (Sarı — yerel bekleyen kayıtlar). |
+| **Sağ Alt `+ Ekle` & `Bilgi Getir` / `Listele`** | **`+ Ekle`** kayıt panelini açar (klavye açıldığında panel otomatik genişler ve kaydırma alanı klavye yüksekliği kadar boşluk bırakır, metin kutuları klavye arkasında kalmaz). Başlangıçta hiç kayıt yokken altında **`Bilgi Getir`** butonu görünür (manuel DB çekimi). Kayıt yüklendiğinde buton **`Listele (N)`** olur. |
+| **Görev Seçici (Hatırlama Özellikli)** | `Ekle` panelinin en üstünde aktif görev (`İş Emri` / `Bilgi` / `Periyodik Denetim` / `Planlı Bakım` rozeti, `Min N Foto` rozeti ve **Değiştir** butonu) yer alır. Son seçilen görev cihazda saklanır; aynı türde art arda hızlı kayıt alınabilir. |
+| **Esnek Form + Her Zaman Açık Fotoğraf & Notlar** | 1) **Saha Fotoğrafları** (görevin `minPhotoCount` kuralını uygular, varsayılan `1`, `0` ile isteğe bağlı yapılabilir), 2) **Dinamik Görev Alanları** (`DynamicTaskForm` — DB sırasına göre 8 alan türü + koşullu alanlar + `IS_REQUIRED` kontrolü), 3) **Notlar** (her zaman görünür; `showAmountCost = true` ise Miktar/Maliyet ile birlikte). Konumlar OGC **WKT** (`POINT (lon lat)`) + `GEOMETRY_TYPE` olarak kaydedilir. |
+| **Birleşik Kompakt `Listele` & Satır İçi Detay** | Ayrı bir detay penceresi yoktur. Haritadaki bir noktaya tıklandığında veya `Listele` içindeki kompakt karta (sol: fotoğraf küçük resmi, sağ: çok satırlı başlık ve özet bilgi) dokunulduğunda harita o noktaya odaklanır ve kartın altında **satır içi detay** (notlar, tüm dinamik form değerleri, WKT konum, galeri ve yalnızca oluşturan için `Kaydı Sil`) açılır. |
+
+### `Ayarlar`, `GNSS` ve `Ağ` Sekmeleri
+- **Ayarlar (`SettingsScreen.tsx`)**: Tema modu (`Sistem` / `Açık` / `Koyu`), 5 renk paleti (`Okyanus`, `Zümrüt`, `Kehribar`, `Yakut`, `Mor`), Oracle API adresi + **Ayarları Çek**, fotoğraf kalitesi, aktif **Rol / Konum Kapsamı** ve atanan görev sayısı, `Yakın DB Kayıt Yarıçapı`, eski fotoğraf temizliği ve 2 adımlı **LDAP + SMS OTP** girişi.
+- **GNSS (`LocationScreen.tsx`) & Ağ (`NetworkScreen.tsx`)**: Yalnızca `showDebugTabs = true` iken görünür. iOS'ta CoreLocation ham uydu listesini (C/N0) paylaşmadığı için çapraz platform konum/doğruluk metrikleri ve bilgilendirici platform notu gösterilir.
 
 ---
 
-### Sekme 2: `Kayıtlar` (`RecordsTab.kt`, `RecordsBasemapView.kt`)
+## 6. Derleme ve Çalıştırma Komutları
 
-| UI Elemanı / Buton | Davranış ve Mantık Akışı |
-|---|---|
-| **Arama Çubuğu** | Kayıtları kategori yolu, not, kayıt GUID, aktarım durumu veya fotoğraf dosya adına göre anlık filtreler (`×` ile temizlenir). |
-| **Görünüm Seçici (`Liste` / `Harita+Liste` / `Tam Harita`)** | Kayıtları salt liste, üstte altlık harita + altta liste veya tam ekran harita olarak gösterir. |
-| **Altlık Harita (`RecordsBasemapView`)** | Pinch-zoom ve sürükleme destekli OSM haritasında tüm konumlu kayıtları (yeşil = aktarıldı, amber = bekliyor, kırmızı = seçili) ve varsa kesikli çizgiyle çıkış/recovery GPS noktasını gösterir. İşaretçiye dokununca bilgi kartı açılır. |
-| **Aktar (`N`) / Tanımları Çek / Şimdi Zorla Aktar** | `NetworkQualityEvaluator` ile ağ kalitesini kontrol ederek bekleyen kayıtları `/api/v1/records/batch` ucuna gönderir. **Tanımları Çek** `/api/v1/bootstrap` üzerinden en güncel dropdown ve politikaları indirir. |
-| **Kayıt Kartı Fotoğraf Şeridi** | Her kaydın çekilmiş fotoğraflarını küçük resimler halinde gösterir; dokunulduğunda **tam ekran fotoğraf önizleme** (dosya adı, koordinat, doğruluk, kaynak) açılır. |
-| **Haritada Gör & Sil (`Çöp Kutusu`)** | **Haritada Gör** haritayı o kayda odaklar. **Sil** onay penceresi açar; onaylanınca cihazdaki fotoğrafları ve SQLite kaydını siler, kayıt aktarılmışsa Oracle API'ye `DELETE /api/v1/records/{guid}` göndererek `IS_DELETED = 1` yapar. |
+### Ön Gereksinimler
+- **Node.js 22+** (Expo SDK 58 / React Native 0.88 için önerilir: `nvm install 22 && nvm use 22`; `build_rn_android.sh` scripti Node 20 üzerinde de uyumluluk katmanı ile çalışır).
+- **.NET 10 SDK** (Backend API için).
+- **Android SDK** (`mobile/android/local.properties` içinde `sdk.dir` tanımlı).
 
----
+### 1. .NET 10 Backend API Çalıştırma
+```bash
+cd backend/InfoTrack.Api
+dotnet build -c Release
+dotnet run
+```
+*(Aynı Wi-Fi'deki telefon/tabletten erişim için güvenlik duvarında `5000/tcp` portunu açın ve uygulamada **Ayarlar** ekranından `http://<PC-WIFI-IP>:5000` adresini girip **Ayarları Çek** butonuna basın.)*
 
-### Sekme 3 & 4 (Test / Debug): `GNSS` (`LocationTab.kt`) ve `Ağ` (`NetworkTab.kt`)
-- Yalnızca `showDebugTabs = true` yetkisine sahip kullanıcılarda görünür.
-- **GNSS**: Canlı enlem/boylam/yükseklik/hız/yön, yatay/dikey doğruluk, kullanılan/görünen uydu sayısı, takımyıldız dağılımı (GPS, GLONASS, Galileo, BeiDou, QZSS, SBAS, NavIC) ve uydu başına `C/N0` sinyal çubukları.
-- **Ağ**: Aktif taşıyıcı (Wi-Fi/Hücresel/Ethernet), doğrulanmış internet, ölçülü bağlantı, 24 saniyelik canlı RX/TX hız grafiği, operatör, 5G/4G/3G nesli, dBm/ASU/çubuk seviyesi ve Wi-Fi RSSI/frekans/bağlantı hızı.
+### 2. React Native Geliştirme Sunucusu (Android & iOS)
+```bash
+cd mobile
+npm start          # Metro / Expo geliştirme sunucusu
+npm run android    # Bağlı Android cihaz veya emülatörde çalıştır
+npm run ios        # macOS üzerinde iOS Simulator'da çalıştır
+```
 
----
+### 3. Android APK Derleme (Otomatik Sürüm Artırmalı — `mobile/android/version.properties`)
+Her APK derlemesinde `VERSION_PATCH` ve `VERSION_CODE` otomatik **+1** artar ve dosya `SIZ-v<MAJOR>.<MINOR>.<PATCH>-<debug|release>.apk` olarak adlandırılır.
 
-### Sekme 5: `Ayarlar` (`SettingsTab.kt`)
+```bash
+# Kök dizinden:
+./scripts/build_rn_android.sh release   # Bağımsız (standalone, Metro gerektirmez) Release APK
+./scripts/build_rn_android.sh debug     # Metro bağlantılı Debug APK
+./scripts/build_rn_android.sh both      # Her ikisi aynı sürüm numarasıyla
 
-| Kart / Eleman | İşlev |
-|---|---|
-| **Görünüm ve Tema Ayarları** | **Tema Modu** (`Sistem` / `Açık` / `Koyu`) ve **5 Renk Paleti** (`Okyanus`, `Zümrüt`, `Kehribar`, `Yakut`, `Mor`) seçimi anında uygulanır ve cihazda saklanır. |
-| **Oracle REST API (.NET 10)** | API Base URL girişi (ör. `http://192.168.1.107:5000`), **Adresi Kaydet** ve **Ayarları Çek** (`/api/v1/bootstrap`). |
-| **Saha, GPS ve Senkronizasyon Politikaları** | GPS doğruluğu (m), fotoğraf saklama süresi (gün), oturum süresi (saat), düşük doğrulukta çekimi engelleme anahtarı, aktif debug sekme durumu, kapalı alan GPS önbellek özeti, ağ kalitesi kuralları ve **Eski Fotoğrafları Şimdi Temizle** butonu. |
-| **LDAP + SMS Doğrulama** | Kimlik doğrulama aç/kapa anahtarı, LDAP kullanıcı/şifre girişi (**1. Adım**), 6 haneli SMS OTP doğrulama (**2. Adım**), 16 saatlik oturum bitiş bilgisi ve **Oturumu Kapat**. |
-| **Uygulama Bilgisi** | `SİZ — Saha İz`, otomatik artan sürüm (`Sürüm: vX.Y.Z (Derleme N)`) ve cihaz Android sürüm/API bilgisi. |
+# Veya mobile/ dizininden:
+cd mobile
+npm run apk:release
+npm run apk:debug
+npm run apk:both
+```
 
----
+**Çıktı APK Yolları:**
+- Release (bağımsız kurulum için önerilen): `mobile/android/app/build/outputs/apk/release/SIZ-v<MAJOR>.<MINOR>.<PATCH>-release.apk`
+- Debug (canlı Metro geliştirme): `mobile/android/app/build/outputs/apk/debug/SIZ-v<MAJOR>.<MINOR>.<PATCH>-debug.apk`
 
-## 5. Çevrimdışı ve Kapalı Alan (Bodrum) GPS Mantık Akışı
-
-1. **10 Saniyelik Önbellekleme (`MainViewModel.observeLocationForBreadcrumbsAndRecovery`)**: GNSS doğruluğu hedef eşiğin altındayken her `10` saniyede bir SQLite `gps_breadcrumbs` tablosuna konum kaydedilir (60 dk'dan eski izler otomatik temizlenir).
-2. **Bodrum / GPS Yokken Çekim**: Canlı GPS yoksa veya 30 saniyeden eskiyse/düşük doğruluktaysa, kamera otomatik olarak son 15 dakika içindeki en güncel iyi önbellek konumunu (`CACHED_LAST_GOOD` + kaç saniye önce alındığı bilgisiyle) fotoğrafa ve kayda ekler.
-3. **Dışarı Çıkınca GPS Geri Gelmesi**: Kullanıcı binadan çıkıp iyi bir GNSS konumu yakalandığında, son `10` dakika içinde `CACHED_LAST_GOOD` veya `NONE` olarak kaydedilmiş kayıtlara otomatik olarak `RECOVERY_LATITUDE / RECOVERY_LONGITUDE / RECOVERY_ACCURACY_METERS / RECOVERY_CAPTURED_AT` eklenir ve kayıt yeniden `PENDING` işaretlenerek Oracle'a güncellenir.
-4. **Yaşam Döngüsü Uyumlu GNSS & Ağ Kurtarma (`MainActivity` + `LocationTelemetryManager`)**:
-   - Uygulama arka plana geçtiğinde (`ON_STOP`) GNSS dinleyicileri temiz şekilde durdurulur (gece boyunca Android Doze'un dinleyiciyi askıda/zombi bırakmasını ve pil tüketimini önler).
-   - Uygulama tekrar öne geldiğinde (`ON_RESUME`) `restartTracking()` ile `GPS_PROVIDER`, `NETWORK_PROVIDER` ve Android 12+ `FUSED_PROVIDER` taze olarak yeniden kaydedilir, ağ telemetrisi yenilenir ve bekleyen çevrimdışı kayıtlar uygunsa otomatik aktarılır.
-   - `onProviderEnabled()` konum servisi sonradan açıldığında takibi otomatik yeniden başlatır; kaba ağ konumlarının taze (<10 sn) ve daha hassas GPS konumunu ezmesi engellenir.
-5. **Arka Plan Senkronizasyonu (`FieldSyncJobService` — `JobScheduler`)**:
-   - **Periyodik Görev (`JOB_ID_PERIODIC = 4102`)** ve çevrimdışı kayıt alındığında tetiklenen **Anlık Ağ-Bağımlı Görev (`JOB_ID_IMMEDIATE = 4103`, üstel backoff)** birlikte çalışır.
-   - Her iki görev de `RECEIVE_BOOT_COMPLETED` + `setPersisted(true)` ile cihaz yeniden başlatılsa bile korunur.
-6. **Üç Katmanlı Telemetri ve Birleşik Loglama (`TelemetryManager.kt` + `ApiLogBackgroundQueue.cs` → `IT_SYSTEM_LOG`)**:
-   - **Katman 1 — Çökmeler ve Sistem Hataları (`CRASH`)**: `UncaughtExceptionHandler` çökme anında son 25 eylem izini (breadcrumb) ve stack trace'i `filesDir/crashes/` içine yazar; Android 11+ (API 30+) cihazlarda `ActivityManager.getHistoricalProcessExitReasons` ile **ANR**, **Native JNI çökmesi** ve **Low-Memory Kill** olayları da yakalanır. Çökme logları herhangi bir internet bağlantısında **anında** Oracle'a gönderilir.
-   - **Katman 2 — Operasyonel ve Senkronizasyon Logları (`OPERATIONAL`)**: HTTP durum/süreleri, arka plan `JobScheduler` sonuçları ve GPS kurtarma olayları yerel SQLite `app_telemetry_logs` tablosunda tutulur ve ağ kalitesi uygun olduğunda **GZIP sıkıştırmalı** toplu paketle aktarılır.
-   - **Katman 3 — Kullanıcı Davranışı Analitiği (`ANALYTICS`)**: Ekran geçişleri (`screen_view`), form tamamlama süresi (`record_saved`), liste temizleme (`dropdown_cleared`), fotoğraf silme (`photo_deleted`) ve manuel GPS düzeltme mesafesi (`gps_pin_adjusted`, Haversine metre) yapılandırılmış JSON olarak kuyruklanır ve GZIP ile aktarılır.
-   - **Katman 4 — .NET 10 Arka Uç API Logları (`API`)**: `ApiRequestLoggingMiddleware` ve sınırlı `Channel<SystemLogItemDto>` kullanan `ApiLogBackgroundQueue`, API yanıt süresini etkilemeden her HTTP isteğini ve yakalanmayan sunucu hatasını `IT_SYSTEM_LOG` tablosuna asenkron yazar.
-
----
-
-## 6. Debug vs. Sertleştirilmiş (Hardened) Release APK Güvenlik Farkları
-
-| Özellik | Debug APK (`assembleDebug`) | Sertleştirilmiş Release APK (`assembleRelease`) |
-|---|---|---|
-| **R8 Kod Karartma (Obfuscation)** | Kapalı (`isMinifyEnabled = false`) | Açık (`isMinifyEnabled = true`, `-repackageclasses 'o'`, kaynak dosya adları gizli) |
-| **Kaynak Küçültme (Resource Shrinking)** | Kapalı (~18 MB) | Açık (`isShrinkResources = true`, ~2.6 MB) |
-| **Log Temizleme** | Loglar açık | `Log.v/d/i/w` çağrıları derlemede silinir (`proguard-rules.pro`) |
-| **Ağ Güvenliği (`network_security_config.xml`)** | Cleartext HTTP açık (yerel Wi-Fi `http://192.168.1.107:5000` testi için) | Yalnızca HTTPS (`cleartextTrafficPermitted="false"`, isteğe bağlı TLS certificate pinning şablonu) |
-| **Android Yedekleme (`allowBackup`)** | `false` (SQLite ve oturum verisi `adb backup` ile alınamaz) | `false` |
-| **Debuggable** | `true` | `false` |
-| **Varsayılan GNSS/Ağ Sekmeleri** | `true` (test için açık) | `false` (yalnızca Oracle `IT_USER_CONFIG` ile kullanıcı bazlı açılır) |
-
-### Release APK İmzalamak İçin (Üretim)
-1. Bir kez imza anahtarı (keystore) oluşturun:
-   ```bash
-   cd android
-   keytool -genkey -v -keystore siz-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias siz
-   ```
-2. `android/keystore.properties` dosyasını oluşturun *(Git'e eklemeyin)*:
+#### Üretim Release APK İmzalamak İçin
+1. `mobile/android/` içine imza anahtarınızı (`siz-release.jks`) yerleştirin ve `mobile/android/keystore.properties` dosyasını oluşturun *(Git'e eklemeyin)*:
    ```properties
    storeFile=siz-release.jks
    storePassword=SIFRENIZ
    keyAlias=siz
    keyPassword=SIFRENIZ
    ```
-   Bu dosya mevcut olduğunda `./gradlew assembleRelease` otomatik olarak imzalı `SIZ-vX.Y.Z-release.apk` üretir.
+   Bu dosya mevcut olduğunda `./scripts/build_rn_android.sh release` otomatik olarak üretim anahtarınızla imzalar; dosya yoksa yerel testler için debug anahtarıyla imzalar.
+2. **Üretim HTTPS Güvenliği:** Yerel Wi-Fi HTTP testleri için [AndroidManifest.xml](file:///home/neshe/Documents/info_track_app_rn/mobile/android/app/src/main/AndroidManifest.xml) içinde `android:usesCleartextTraffic="true"` açıktır; mağaza/üretim yayınından önce HTTPS'e geçip `false` yapın.
+
+#### Sorun Giderme: Gradle Daemon Çökmesi veya `0% INITIALIZING` Takılması
+Uzun süre çalışan bir Gradle 9.4.1 daemon'ı JVM çökmesi (`Gradle build daemon disappeared unexpectedly` / `hs_err_pid*.log`) yaşadığında arka planda takılı kalan daemon `~/.gradle/caches` kilidini tutabilir ve sonraki derlemeler `0% INITIALIZING` adımında bekleyebilir.
+- `mobile/android/gradle.properties` içinde bellek sınırı `-Xmx4096m -XX:MaxMetaspaceSize=1024m` olarak artırılmıştır.
+- Takılma yaşandığında eski daemon'ları temizleyip derlemeyi yeniden başlatın:
+  ```bash
+  cd mobile
+  ./android/gradlew -p ./android --stop
+  # --stop yanıt vermezse:
+  pkill -f GradleDaemon
+  npm run apk:release
+  ```
+
+### 4. iOS Derleme ve Gerçek iPhone'da Test Etme
+
+iOS `.ipa` derlemesi Apple tarafından yalnızca **macOS + Xcode** üzerinde desteklenir. Linux/Windows kullanıyorsanız **Expo Go** (anında test) veya **EAS Build** (bulut macOS derlemesi) ile Mac olmadan iPhone'da test edebilirsiniz.
+
+#### Yöntem A — En Hızlı Test (Mac Gerekmez, Apple Developer Hesabı Gerekmez): Expo Go
+1. iPhone'a App Store'dan **Expo Go** uygulamasını yükleyin (iPhone ve geliştirme bilgisayarı aynı Wi-Fi ağında olmalıdır).
+2. Bilgisayarda Node 22+ ile Metro sunucusunu başlatın:
+   ```bash
+   nvm use 22
+   cd mobile
+   npm start
+   ```
+3. iPhone kamerasıyla terminaldeki QR kodu okutup **Expo Go** içinde açın.
+4. Uygulamada **Ayarlar → Oracle REST API** alanına `http://<PC-WIFI-IP>:5000` yazıp **Ayarları Çek**'e dokunun.
+
+#### Yöntem B — Bağımsız `.ipa` Derleme ve iPhone'a Yükleme (Linux/Windows'tan — EAS Build)
+> **Gereksinimler:** Ücretsiz [Expo hesabı](https://expo.dev) ve ücretli **Apple Developer Program** hesabı ($99/yıl — gerçek iPhone'a imzalı Ad-Hoc veya TestFlight kurulumu için Apple zorunlu tutar).
+
+1. EAS CLI kurun ve giriş yapın:
+   ```bash
+   npm install -g eas-cli
+   eas login
+   ```
+2. `mobile/` içinde EAS yapılandırmasını oluşturun (`eas.json`):
+   ```bash
+   cd mobile
+   eas build:configure
+   ```
+   Örnek `mobile/eas.json`:
+   ```json
+   {
+     "build": {
+       "preview": {
+         "distribution": "internal",
+         "ios": { "simulator": false }
+       },
+       "production": {
+         "ios": { "simulator": false }
+       }
+     }
+   }
+   ```
+3. **Ad-Hoc (doğrudan iPhone'a QR ile kurulum):**
+   ```bash
+   eas device:create                      # iPhone UDID kaydı (telefonla QR okutulur)
+   eas build -p ios --profile preview     # Bulutta imzalı .ipa üretir
+   ```
+   Derleme bitince Expo'nun verdiği QR kodu iPhone ile okutup uygulamayı doğrudan kurabilirsiniz.
+4. **TestFlight (ekip içi dağıtım):**
+   ```bash
+   eas build -p ios --profile production
+   eas submit -p ios                      # App Store Connect -> TestFlight'a gönderir
+   ```
+
+#### Yöntem C — macOS + Xcode Üzerinde Yerel Derleme (USB ile Doğrudan iPhone'a)
+> **Gereksinimler:** macOS, **Xcode**, **CocoaPods** (`sudo gem install cocoapods`) ve ücretsiz Apple ID (7 günlük kişisel imza) veya Apple Developer hesabı.
+
+1. `mobile/ios/` yerel Xcode projesini oluşturun ve CocoaPods bağımlılıklarını kurun:
+   ```bash
+   cd mobile
+   npx expo prebuild --platform ios
+   cd ios && pod install && cd ..
+   ```
+2. **USB bağlı iPhone'da doğrudan çalıştırma:**
+   - iPhone'da **Ayarlar → Gizlilik ve Güvenlik → Geliştirici Modu (Developer Mode)** seçeneğini açın.
+   - `mobile/ios/SZ.xcworkspace` (veya `.xcworkspace`) dosyasını **Xcode** ile açın → **Signing & Capabilities** sekmesinde **Team** (Apple ID) seçin ve benzersiz bir **Bundle Identifier** doğrulayın (`com.androsensor.siz`).
+   - Xcode üst çubuğundan bağlı iPhone'u seçip **Run (▶)** veya terminalden:
+     ```bash
+     npx expo run:ios --device --configuration Release
+     ```
+   - İlk kurulumda iPhone'da **Ayarlar → Genel → VPN ve Aygıt Yönetimi** altından geliştirici sertifikasına güvenin.
+3. **Not:** Yerel Wi-Fi HTTP testi için [app.json](file:///home/neshe/Documents/info_track_app_rn/mobile/app.json) içinde `NSAppTransportSecurity.NSAllowsArbitraryLoads = true` tanımlıdır; App Store yayını öncesi HTTPS'e geçip bu ayarı kaldırın.
 
 ---
 
-## 7. Manuel Derleme ve Çalıştırma Komutları
-
-### Tek Komutla Tüm Projeyi Derleme (Backend + Debug APK + Release APK)
-```bash
-./scripts/build_all.sh
-```
-
-### Adım Adım Manuel Derleme
-
-#### 1. Oracle Veritabanı (`127.0.0.1:1521/FREEPDB1`, `app_user`)
-SQL Developer / DBeaver / SQL*Plus ile `database/` altındaki `01_ddl_schema.sql`, `02_dml_seed_data.sql`, `03_views.sql` (mevcut DB ise ilgili `04`–`09` migration scriptlerini) çalıştırın.
-
-#### 2. .NET 10 Backend API Derleme ve Çalıştırma
-```bash
-cd backend/InfoTrack.Api
-dotnet build -c Release
-dotnet run
-```
-*(Aynı Wi-Fi'deki telefondan erişim için güvenlik duvarında `sudo ufw allow 5000/tcp` açın ve Android **Ayarlar** ekranında `http://<PC-WIFI-IP>:5000` adresini girin.)*
-
-#### 3. Android APK Derleme (Her Derlemede Otomatik Sürüm Artar)
-```bash
-cd android
-
-# Yalnızca Debug APK (test / yerel HTTP):
-./gradlew assembleDebug
-
-# Yalnızca Sertleştirilmiş Release APK (R8 + HTTPS-only):
-./gradlew assembleRelease
-
-# İki APK'yı aynı sürüm numarasıyla tek seferde üretme:
-./gradlew assembleDebug assembleRelease
-```
-
-**Çıktı APK Yolları:**
-- Debug: `android/app/build/outputs/apk/debug/SIZ-v<MAJOR>.<MINOR>.<PATCH>-debug.apk`
-- Release: `android/app/build/outputs/apk/release/SIZ-v<MAJOR>.<MINOR>.<PATCH>-release.apk` *(keystore yoksa `-release-unsigned.apk`)*
-
+> **Not (`/android` Klasörü):** Kök dizindeki `android/` klasörü orijinal Kotlin (Jetpack Compose) referans uygulamasını içerir ve yalnızca karşılaştırma/arşiv amacıyla korunmaktadır; aktif geliştirme `mobile/` altında sürdürülmektedir.

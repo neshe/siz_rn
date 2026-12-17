@@ -56,6 +56,8 @@ public static class ConfigMapper
             MapTileUrlTemplate = GetString("MAP_TILE_URL_TEMPLATE", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
             MapDefaultCenterLat = GetDouble("MAP_DEFAULT_CENTER_LAT", 39.9208),
             MapDefaultCenterLon = GetDouble("MAP_DEFAULT_CENTER_LON", 32.8541),
+            MapNearbyRadiusMeters = GetInt("MAP_NEARBY_RADIUS_METERS", 5000),
+            MapNearbyMaxRecords = GetInt("MAP_NEARBY_MAX_RECORDS", 200),
             FileUploadEnabled = GetBool("FILE_UPLOAD_ENABLED", fallback.GetValue<bool>("FileUpload:Enabled")),
             FileUploadApiUrl = GetString("FILE_UPLOAD_API_URL", fallback["FileUpload:ExternalUploadUrl"] ?? "https://files.example.local/api/v1/fileupload"),
             ShowDebugTabs = userShowDebugTabsOverride ?? globalShowDebug,

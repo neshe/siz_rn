@@ -335,6 +335,7 @@ export interface DynamicFieldValueItem {
 
 export interface FieldRecordEntity {
   recordGuid: string;
+  createdBy: string | null;
   taskId: number | null;
   taskTypeCode: string | null;
   taskName: string | null;

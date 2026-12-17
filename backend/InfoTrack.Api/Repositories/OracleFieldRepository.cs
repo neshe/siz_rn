@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using Dapper;
 using InfoTrack.Api.Models;
 using Oracle.ManagedDataAccess.Client;
@@ -90,12 +92,19 @@ public sealed class OracleFieldRepository : IFieldRepository
                     LEVEL3_ITEM_ID        = :Level3ItemId,
                     SELECTED_ITEM_ID      = :SelectedItemId,
                     DROPDOWN_PATH_JSON    = :DropdownPathJson,
+                    TASK_ID               = :TaskId,
+                    TASK_TYPE_CODE        = :TaskTypeCode,
+                    TASK_NAME             = :TaskName,
+                    ORG_UNIT_ID           = :OrgUnitId,
+                    DYNAMIC_VALUES_JSON   = :DynamicValuesJson,
                     NOTES                 = :Notes,
                     AMOUNT                = :Amount,
                     ESTIMATED_COST        = :EstimatedCost,
                     CURRENCY_CODE         = :CurrencyCode,
                     LATITUDE                 = :Latitude,
                     LONGITUDE                = :Longitude,
+                    GEOMETRY_TYPE            = :GeometryType,
+                    GEOMETRY_WKT             = :GeometryWkt,
                     ALTITUDE_METERS          = :AltitudeMeters,
                     ACCURACY_METERS          = :AccuracyMeters,
                     LOCATION_PROVIDER        = :LocationProvider,
@@ -123,9 +132,10 @@ public sealed class OracleFieldRepository : IFieldRepository
             WHEN NOT MATCHED THEN
                 INSERT (
                     RECORD_GUID, USERNAME, DEVICE_ID,
+                    TASK_ID, TASK_TYPE_CODE, TASK_NAME, ORG_UNIT_ID, DYNAMIC_VALUES_JSON,
                     LEVEL1_ITEM_ID, LEVEL2_ITEM_ID, LEVEL3_ITEM_ID, SELECTED_ITEM_ID, DROPDOWN_PATH_JSON,
                     NOTES, AMOUNT, ESTIMATED_COST, CURRENCY_CODE,
-                    LATITUDE, LONGITUDE, ALTITUDE_METERS, ACCURACY_METERS, LOCATION_PROVIDER,
+                    LATITUDE, LONGITUDE, GEOMETRY_TYPE, GEOMETRY_WKT, ALTITUDE_METERS, ACCURACY_METERS, LOCATION_PROVIDER,
                     LOCATION_SOURCE, LOCATION_FIX_AGE_SECONDS,
                     ORIG_LATITUDE, ORIG_LONGITUDE, ORIG_ACCURACY_METERS, ORIG_LOCATION_PROVIDER, ORIG_LOCATION_SOURCE,
                     USED_SATELLITES, TOTAL_SATELLITES,
@@ -134,9 +144,10 @@ public sealed class OracleFieldRepository : IFieldRepository
                     CAPTURED_AT, SYNCED_AT, STATUS
                 ) VALUES (
                     :RecordGuid, :Username, :DeviceId,
+                    :TaskId, :TaskTypeCode, :TaskName, :OrgUnitId, :DynamicValuesJson,
                     :Level1ItemId, :Level2ItemId, :Level3ItemId, :SelectedItemId, :DropdownPathJson,
                     :Notes, :Amount, :EstimatedCost, :CurrencyCode,
-                    :Latitude, :Longitude, :AltitudeMeters, :AccuracyMeters, :LocationProvider,
+                    :Latitude, :Longitude, :GeometryType, :GeometryWkt, :AltitudeMeters, :AccuracyMeters, :LocationProvider,
                     :LocationSource, :LocationFixAgeSeconds,
                     :OrigLatitude, :OrigLongitude, :OrigAccuracyMeters, :OrigLocationProvider, :OrigLocationSource,
                     :UsedSatellites, :TotalSatellites,
@@ -146,11 +157,25 @@ public sealed class OracleFieldRepository : IFieldRepository
                 )
             """;
 
+        var access = await GetUserAccessProfileAsync(username, ct);
+        var effectiveOrgUnitId = request.OrgUnitId ?? (access.OrgUnitId > 0 ? access.OrgUnitId : null);
+        var effectiveGeomType = string.IsNullOrWhiteSpace(request.GeometryType) ? "POINT" : request.GeometryType.Trim().ToUpperInvariant();
+        var effectiveGeomWkt = !string.IsNullOrWhiteSpace(request.GeometryWkt)
+            ? request.GeometryWkt.Trim()
+            : (request.Longitude.HasValue && request.Latitude.HasValue
+                ? string.Format(CultureInfo.InvariantCulture, "POINT ({0:0.#######} {1:0.#######})", request.Longitude.Value, request.Latitude.Value)
+                : null);
+
         await conn.ExecuteAsync(new CommandDefinition(mergeRecordSql, new
         {
             request.RecordGuid,
             Username = username,
             request.DeviceId,
+            request.TaskId,
+            request.TaskTypeCode,
+            request.TaskName,
+            OrgUnitId = effectiveOrgUnitId,
+            request.DynamicValuesJson,
             request.Level1ItemId,
             request.Level2ItemId,
             request.Level3ItemId,
@@ -162,6 +187,8 @@ public sealed class OracleFieldRepository : IFieldRepository
             request.CurrencyCode,
             request.Latitude,
             request.Longitude,
+            GeometryType = effectiveGeomType,
+            GeometryWkt = effectiveGeomWkt,
             request.AltitudeMeters,
             request.AccuracyMeters,
             request.LocationProvider,
@@ -232,6 +259,48 @@ public sealed class OracleFieldRepository : IFieldRepository
             }, transaction: tx, cancellationToken: ct));
         }
 
+        // Persist normalized dynamic field values in IT_FIELD_RECORD_VALUE (if migration 13 applied)
+        if (request.DynamicValues.Count > 0)
+        {
+            try
+            {
+                await conn.ExecuteAsync(
+                    new CommandDefinition("DELETE FROM IT_FIELD_RECORD_VALUE WHERE RECORD_GUID = :RecordGuid",
+                        new { request.RecordGuid }, transaction: tx, cancellationToken: ct));
+
+                const string insertValSql = """
+                    INSERT INTO IT_FIELD_RECORD_VALUE (
+                        RECORD_GUID, FIELD_ID, FIELD_CODE, FIELD_LABEL, FIELD_TYPE,
+                        VALUE_TEXT, VALUE_NUM, VALUE_DATE, SELECTED_ITEM_ID, VALUE_JSON
+                    ) VALUES (
+                        :RecordGuid, :FieldId, :FieldCode, :FieldLabel, :FieldType,
+                        :ValueText, :ValueNum, :ValueDate, :SelectedItemId, :ValueJson
+                    )
+                    """;
+
+                foreach (var val in request.DynamicValues)
+                {
+                    await conn.ExecuteAsync(new CommandDefinition(insertValSql, new
+                    {
+                        request.RecordGuid,
+                        val.FieldId,
+                        val.FieldCode,
+                        val.FieldLabel,
+                        val.FieldType,
+                        val.ValueText,
+                        val.ValueNum,
+                        ValueDate = val.ValueDate?.UtcDateTime,
+                        val.SelectedItemId,
+                        val.ValueJson
+                    }, transaction: tx, cancellationToken: ct));
+                }
+            }
+            catch (OracleException ex) when (ex.Number == 942)
+            {
+                // Table not created yet; JSON copy on IT_FIELD_RECORD still holds values
+            }
+        }
+
         await tx.CommitAsync(ct);
 
         return new FieldRecordResponseDto
@@ -244,10 +313,44 @@ public sealed class OracleFieldRepository : IFieldRepository
         };
     }
 
-    public async Task<bool> DeleteFieldRecordAsync(string recordGuid, CancellationToken ct = default)
+    public async Task<(bool Deleted, bool Forbidden, string? OwnerUsername)> DeleteFieldRecordAsync(
+        string recordGuid,
+        string requestingUsername,
+        CancellationToken ct = default)
     {
         await using var conn = CreateConnection();
         await conn.OpenAsync(ct);
+
+        const string ownerSql = """
+            SELECT USERNAME AS Username, ORG_UNIT_ID AS OrgUnitId
+            FROM IT_FIELD_RECORD
+            WHERE RECORD_GUID = :RecordGuid
+              AND IS_DELETED = 0
+            """;
+
+        var row = await conn.QueryFirstOrDefaultAsync<dynamic>(
+            new CommandDefinition(ownerSql, new { RecordGuid = recordGuid }, cancellationToken: ct));
+
+        if (row is null)
+        {
+            return (false, false, null);
+        }
+
+        string owner = (string)row.USERNAME;
+        long? recordOrgUnitId = row.ORGUNITID == null ? null : Convert.ToInt64(row.ORGUNITID);
+        var isOwner = string.Equals(owner, requestingUsername, StringComparison.OrdinalIgnoreCase);
+
+        if (!isOwner)
+        {
+            var access = await GetUserAccessProfileAsync(requestingUsername, ct);
+            var adminInScope = access.CanDeleteAnyInScope &&
+                (!recordOrgUnitId.HasValue || access.AllowedOrgUnitIds.Count == 0 || access.AllowedOrgUnitIds.Contains(recordOrgUnitId.Value));
+            if (!adminInScope)
+            {
+                return (false, true, owner);
+            }
+        }
+
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         const string softDeleteRecordSql = """
@@ -265,14 +368,333 @@ public sealed class OracleFieldRepository : IFieldRepository
               AND IS_DELETED = 0
             """;
 
-        var affected = await conn.ExecuteAsync(new CommandDefinition(softDeleteRecordSql, new { RecordGuid = recordGuid }, transaction: tx, cancellationToken: ct));
+        var affected = await conn.ExecuteAsync(
+            new CommandDefinition(softDeleteRecordSql, new { RecordGuid = recordGuid }, transaction: tx, cancellationToken: ct));
         if (affected > 0)
         {
             await conn.ExecuteAsync(new CommandDefinition(softDeletePhotosSql, new { RecordGuid = recordGuid }, transaction: tx, cancellationToken: ct));
         }
 
         await tx.CommitAsync(ct);
-        return affected > 0;
+        return (affected > 0, false, owner);
+    }
+
+    public async Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT ID AS Id, CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex, SORT_ORDER AS SortOrder
+            FROM IT_TASK_TYPE
+            WHERE IS_ACTIVE = 1
+            ORDER BY SORT_ORDER ASC, ID ASC
+            """;
+        try
+        {
+            await using var conn = CreateConnection();
+            return (await conn.QueryAsync<TaskTypeDto>(new CommandDefinition(sql, cancellationToken: ct))).ToList();
+        }
+        catch (OracleException ex) when (ex.Number == 942)
+        {
+            return [];
+        }
+    }
+
+    public async Task<UserAccessProfileDto> GetUserAccessProfileAsync(string username, CancellationToken ct = default)
+    {
+        var profile = new UserAccessProfileDto
+        {
+            Username = string.IsNullOrWhiteSpace(username) ? "TEST_USER" : username,
+            RoleCode = "ADMIN",
+            RoleName = "Yönetici (Admin)",
+            OrgUnitId = 1,
+            OrgUnitScopeType = "GENEL",
+            OrgUnitName = "Genel Merkez",
+            CanViewAllInScope = true,
+            CanDeleteAnyInScope = false
+        };
+
+        try
+        {
+            await using var conn = CreateConnection();
+            const string userSql = """
+                SELECT
+                    r.ID                      AS RoleId,
+                    r.CODE                    AS RoleCode,
+                    r.NAME                    AS RoleName,
+                    r.CAN_VIEW_ALL_IN_SCOPE   AS CanViewAllInScope,
+                    r.CAN_DELETE_ANY_IN_SCOPE AS CanDeleteAnyInScope,
+                    o.ID                      AS OrgUnitId,
+                    o.SCOPE_TYPE              AS OrgUnitScopeType,
+                    o.NAME                    AS OrgUnitName
+                FROM IT_USER_ROLE_SCOPE urs
+                INNER JOIN IT_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
+                INNER JOIN IT_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
+                WHERE UPPER(urs.USERNAME) = UPPER(:Username)
+                  AND urs.IS_ACTIVE = 1
+                FETCH FIRST 1 ROWS ONLY
+                """;
+            var row = await conn.QueryFirstOrDefaultAsync<dynamic>(
+                new CommandDefinition(userSql, new { Username = profile.Username }, cancellationToken: ct));
+
+            if (row != null)
+            {
+                long roleId = Convert.ToInt64(row.ROLEID);
+                profile.RoleCode = (string)row.ROLECODE;
+                profile.RoleName = (string)row.ROLENAME;
+                profile.CanViewAllInScope = Convert.ToInt32(row.CANVIEWALLINSCOPE) == 1;
+                profile.CanDeleteAnyInScope = Convert.ToInt32(row.CANDELETEANYINSCOPE) == 1;
+                profile.OrgUnitId = Convert.ToInt64(row.ORGUNITID);
+                profile.OrgUnitScopeType = (string)row.ORGUNITSCOPETYPE;
+                profile.OrgUnitName = (string)row.ORGUNITNAME;
+
+                // Resolve descendant Org Unit IDs using Oracle hierarchical query
+                const string orgTreeSql = """
+                    SELECT ID
+                    FROM IT_ORG_UNIT
+                    WHERE IS_ACTIVE = 1
+                    START WITH ID = :OrgUnitId
+                    CONNECT BY PRIOR ID = PARENT_ID
+                    """;
+                var orgIds = await conn.QueryAsync<long>(
+                    new CommandDefinition(orgTreeSql, new { profile.OrgUnitId }, cancellationToken: ct));
+                profile.AllowedOrgUnitIds = orgIds.ToList();
+
+                const string taskAccessSql = """
+                    SELECT DISTINCT TASK_ID
+                    FROM IT_TASK_ROLE_ACCESS
+                    WHERE ROLE_ID = :RoleId
+                      AND CAN_VIEW = 1
+                      AND (ORG_UNIT_ID IS NULL OR ORG_UNIT_ID = :OrgUnitId)
+                    """;
+                var taskIds = await conn.QueryAsync<long>(
+                    new CommandDefinition(taskAccessSql, new { RoleId = roleId, profile.OrgUnitId }, cancellationToken: ct));
+                profile.AllowedViewTaskIds = taskIds.ToList();
+            }
+        }
+        catch (OracleException ex) when (ex.Number == 942)
+        {
+            // Migration 13 not yet applied; keep default permissive profile
+        }
+
+        return profile;
+    }
+
+    public async Task<List<TaskDefinitionDto>> GetTasksForUserAsync(string username, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var conn = CreateConnection();
+            const string taskSql = """
+                SELECT DISTINCT
+                    t.ID               AS Id,
+                    t.TASK_TYPE_ID     AS TaskTypeId,
+                    tt.CODE            AS TaskTypeCode,
+                    tt.NAME            AS TaskTypeName,
+                    tt.COLOR_HEX       AS TaskTypeColorHex,
+                    t.CODE             AS Code,
+                    t.NAME             AS Name,
+                    t.DESCRIPTION      AS Description,
+                    t.MIN_PHOTO_COUNT  AS MinPhotoCount,
+                    t.SHOW_AMOUNT_COST AS ShowAmountCost,
+                    t.SORT_ORDER       AS SortOrder,
+                    NVL(tra.CAN_CREATE, 1) AS CanCreate,
+                    NVL(tra.CAN_VIEW, 1)   AS CanView
+                FROM IT_TASK_DEFINITION t
+                INNER JOIN IT_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
+                LEFT JOIN IT_USER_ROLE_SCOPE urs ON UPPER(urs.USERNAME) = UPPER(:Username) AND urs.IS_ACTIVE = 1
+                LEFT JOIN IT_TASK_ROLE_ACCESS tra ON tra.TASK_ID = t.ID AND tra.ROLE_ID = urs.ROLE_ID
+                    AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = urs.ORG_UNIT_ID)
+                WHERE t.IS_ACTIVE = 1
+                  AND (urs.ID IS NULL OR (tra.ID IS NOT NULL AND tra.CAN_CREATE = 1))
+                ORDER BY t.SORT_ORDER ASC, t.ID ASC
+                """;
+            var tasks = (await conn.QueryAsync<TaskDefinitionDto>(
+                new CommandDefinition(taskSql, new { Username = username }, cancellationToken: ct))).ToList();
+
+            if (tasks.Count == 0) return tasks;
+
+            const string fieldSql = """
+                SELECT
+                    ID                 AS Id,
+                    TASK_ID            AS TaskId,
+                    CODE               AS Code,
+                    LABEL              AS Label,
+                    FIELD_TYPE         AS FieldType,
+                    SORT_ORDER         AS SortOrder,
+                    IS_REQUIRED        AS IsRequired,
+                    PLACEHOLDER        AS Placeholder,
+                    DEFAULT_VALUE      AS DefaultValue,
+                    UNIT_LABEL         AS UnitLabel,
+                    DROPDOWN_ROOT_ID   AS DropdownRootId,
+                    OPTIONS_JSON       AS OptionsJson,
+                    PARENT_FIELD_ID    AS ParentFieldId,
+                    VISIBLE_WHEN_VALUE AS VisibleWhenValue,
+                    MIN_VALUE          AS MinValue,
+                    MAX_VALUE          AS MaxValue
+                FROM IT_TASK_FIELD
+                WHERE IS_ACTIVE = 1
+                ORDER BY SORT_ORDER ASC, ID ASC
+                """;
+            var allFields = (await conn.QueryAsync<TaskFieldDto>(new CommandDefinition(fieldSql, cancellationToken: ct))).ToList();
+            var byTask = allFields.GroupBy(f => f.TaskId).ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var task in tasks)
+            {
+                if (byTask.TryGetValue(task.Id, out var list))
+                {
+                    task.Fields = list;
+                }
+            }
+            return tasks;
+        }
+        catch (OracleException ex) when (ex.Number == 942)
+        {
+            return [];
+        }
+    }
+
+    public async Task<List<NearbyFieldRecordDto>> GetNearbyRecordsAsync(
+        string requestingUsername,
+        double? latitude,
+        double? longitude,
+        double radiusMeters,
+        int limit = 200,
+        CancellationToken ct = default)
+    {
+        var access = await GetUserAccessProfileAsync(requestingUsername, ct);
+        var hasCenter = latitude.HasValue && longitude.HasValue && radiusMeters > 0;
+        double minLat = -90, maxLat = 90, minLon = -180, maxLon = 180;
+        if (hasCenter)
+        {
+            var latDeg = radiusMeters / 111_320.0;
+            var cosLat = Math.Max(0.1, Math.Cos(latitude!.Value * Math.PI / 180.0));
+            var lonDeg = radiusMeters / (111_320.0 * cosLat);
+            minLat = latitude.Value - latDeg;
+            maxLat = latitude.Value + latDeg;
+            minLon = longitude!.Value - lonDeg;
+            maxLon = longitude.Value + lonDeg;
+        }
+
+        const string sql = """
+            SELECT
+                r.RECORD_GUID              AS RecordGuid,
+                r.USERNAME                 AS Username,
+                r.TASK_ID                  AS TaskId,
+                r.TASK_TYPE_CODE           AS TaskTypeCode,
+                r.TASK_NAME                AS TaskName,
+                r.ORG_UNIT_ID              AS OrgUnitId,
+                r.LEVEL1_ITEM_ID           AS Level1ItemId,
+                r.LEVEL2_ITEM_ID           AS Level2ItemId,
+                r.LEVEL3_ITEM_ID           AS Level3ItemId,
+                r.SELECTED_ITEM_ID         AS SelectedItemId,
+                r.DROPDOWN_PATH_JSON       AS DropdownPathJson,
+                r.DYNAMIC_VALUES_JSON      AS DynamicValuesJson,
+                NVL(r.NOTES, '')           AS Notes,
+                NVL(r.AMOUNT, 1)           AS Amount,
+                r.ESTIMATED_COST           AS EstimatedCost,
+                NVL(r.CURRENCY_CODE, 'USD') AS CurrencyCode,
+                NVL(r.GEOMETRY_TYPE, 'POINT') AS GeometryType,
+                r.GEOMETRY_WKT             AS GeometryWkt,
+                r.LATITUDE                 AS Latitude,
+                r.LONGITUDE                AS Longitude,
+                r.ACCURACY_METERS          AS AccuracyMeters,
+                NVL(r.LOCATION_SOURCE, 'LIVE_GPS') AS LocationSource,
+                r.RECOVERY_LATITUDE        AS RecoveryLatitude,
+                r.RECOVERY_LONGITUDE       AS RecoveryLongitude,
+                r.RECOVERY_ACCURACY_METERS AS RecoveryAccuracyMeters,
+                r.CAPTURED_AT              AS CapturedAt,
+                r.SYNCED_AT                AS SyncedAtUtc,
+                NVL(r.STATUS, 'SUBMITTED') AS Status,
+                (SELECT COUNT(*) FROM IT_FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PhotoCount
+            FROM IT_FIELD_RECORD r
+            WHERE r.IS_DELETED = 0
+              AND r.LATITUDE IS NOT NULL
+              AND r.LONGITUDE IS NOT NULL
+              AND (:HasCenter = 0 OR (r.LATITUDE BETWEEN :MinLat AND :MaxLat AND r.LONGITUDE BETWEEN :MinLon AND :MaxLon))
+            ORDER BY r.CAPTURED_AT DESC
+            """;
+
+        await using var conn = CreateConnection();
+        var rows = (await conn.QueryAsync<NearbyFieldRecordDto>(
+            new CommandDefinition(sql, new
+            {
+                HasCenter = hasCenter ? 1 : 0,
+                MinLat = minLat,
+                MaxLat = maxLat,
+                MinLon = minLon,
+                MaxLon = maxLon
+            }, cancellationToken: ct))).ToList();
+
+        var allowedOrgs = new HashSet<long>(access.AllowedOrgUnitIds);
+        var allowedTasks = new HashSet<long>(access.AllowedViewTaskIds);
+
+        var scoped = new List<NearbyFieldRecordDto>();
+        foreach (var row in rows)
+        {
+            var isOwner = string.Equals(row.Username, requestingUsername, StringComparison.OrdinalIgnoreCase);
+
+            // Role/Location scope enforcement
+            if (!isOwner)
+            {
+                if (!access.CanViewAllInScope) continue;
+                if (allowedOrgs.Count > 0 && row.OrgUnitId.HasValue && !allowedOrgs.Contains(row.OrgUnitId.Value))
+                    continue;
+                if (allowedTasks.Count > 0 && row.TaskId.HasValue && !allowedTasks.Contains(row.TaskId.Value))
+                    continue;
+            }
+
+            row.DropdownPathLabel = !string.IsNullOrWhiteSpace(row.DropdownPathJson)
+                ? ParseDropdownPathLabel(row.DropdownPathJson)
+                : (!string.IsNullOrWhiteSpace(row.TaskName) ? row.TaskName : "Kayıt");
+
+            if (hasCenter && row.Latitude.HasValue && row.Longitude.HasValue)
+            {
+                row.DistanceMeters = Math.Round(
+                    HaversineMeters(latitude!.Value, longitude!.Value, row.Latitude.Value, row.Longitude.Value), 1);
+                if (row.DistanceMeters.Value > radiusMeters) continue;
+            }
+
+            scoped.Add(row);
+        }
+
+        IEnumerable<NearbyFieldRecordDto> ordered = hasCenter
+            ? scoped.OrderBy(r => r.DistanceMeters ?? double.MaxValue)
+            : scoped;
+
+        return ordered.Take(Math.Clamp(limit, 1, 500)).ToList();
+    }
+
+    private static string ParseDropdownPathLabel(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return "Kayıt";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                var names = new List<string>();
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    if (el.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String)
+                    {
+                        var s = n.GetString();
+                        if (!string.IsNullOrWhiteSpace(s)) names.Add(s);
+                    }
+                }
+                if (names.Count > 0) return string.Join(" > ", names);
+            }
+        }
+        catch { }
+        return "Kayıt";
+    }
+
+    private static double HaversineMeters(double lat1, double lon1, double lat2, double lon2)
+    {
+        const double R = 6371000.0;
+        var dLat = (lat2 - lat1) * Math.PI / 180.0;
+        var dLon = (lon2 - lon1) * Math.PI / 180.0;
+        var a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                Math.Cos(lat1 * Math.PI / 180.0) * Math.Cos(lat2 * Math.PI / 180.0) *
+                Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+        return R * 2.0 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1.0 - a));
     }
 
     public async Task<bool?> GetUserShowDebugTabsAsync(string username, CancellationToken ct = default)

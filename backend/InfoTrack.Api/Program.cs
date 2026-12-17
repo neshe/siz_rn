@@ -148,7 +148,11 @@ app.Use(async (context, next) =>
     {
         if (context.User.Identity?.IsAuthenticated != true)
         {
-            var claims = new[] { new Claim(ClaimTypes.Name, "TEST_USER") };
+            var testUserHeader = context.Request.Headers["X-Test-Username"].FirstOrDefault();
+            var effectiveTestUser = !string.IsNullOrWhiteSpace(testUserHeader)
+                ? testUserHeader.Trim()
+                : "TEST_USER";
+            var claims = new[] { new Claim(ClaimTypes.Name, effectiveTestUser) };
             context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestBypass"));
         }
         await next();
@@ -213,13 +217,19 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
     var rawConfigs = await repo.GetAppConfigEntriesAsync(ct);
     var userDebugOverride = await repo.GetUserShowDebugTabsAsync(effectiveUser, ct);
     var typed = ConfigMapper.ToTypedConfig(rawConfigs, cfg, userDebugOverride);
+    var taskTypes = await repo.GetTaskTypesAsync(ct);
+    var tasks = await repo.GetTasksForUserAsync(effectiveUser, ct);
+    var userAccess = await repo.GetUserAccessProfileAsync(effectiveUser, ct);
 
     return Results.Ok(new BootstrapResponseDto
     {
         ServerTimestampUtc = DateTimeOffset.UtcNow,
         Config = typed,
         RawConfig = rawConfigs,
-        DropdownItems = dropdowns
+        DropdownItems = dropdowns,
+        TaskTypes = taskTypes,
+        Tasks = tasks,
+        UserAccess = userAccess
     });
 });
 
@@ -243,8 +253,8 @@ api.MapPost("/records", async (FieldRecordRequestDto req, HttpContext http, IFie
 {
     if (string.IsNullOrWhiteSpace(req.RecordGuid))
         return Results.BadRequest(new { error = "RecordGuid is required." });
-    if (req.Level1ItemId <= 0)
-        return Results.BadRequest(new { error = "At least Level 1 dropdown selection is required." });
+    if ((req.Level1ItemId ?? 0) <= 0 && (req.TaskId ?? 0) <= 0)
+        return Results.BadRequest(new { error = "At least a TaskId or Level 1 dropdown selection is required." });
 
     var username = http.User.Identity?.Name ?? "TEST_USER";
     var saved = await repo.UpsertFieldRecordAsync(req, username, ct);
@@ -259,9 +269,9 @@ api.MapPost("/records/batch", async (BatchSyncRequestDto batch, HttpContext http
 
     foreach (var rec in batch.Records)
     {
-        if (string.IsNullOrWhiteSpace(rec.RecordGuid) || rec.Level1ItemId <= 0)
+        if (string.IsNullOrWhiteSpace(rec.RecordGuid) || ((rec.Level1ItemId ?? 0) <= 0 && (rec.TaskId ?? 0) <= 0))
         {
-            errors.Add($"Skipped invalid record '{rec.RecordGuid}': missing RecordGuid or Level1ItemId.");
+            errors.Add($"Skipped invalid record '{rec.RecordGuid}': missing RecordGuid or TaskId/Level1ItemId.");
             continue;
         }
         await repo.UpsertFieldRecordAsync(rec, username, ct);
@@ -279,11 +289,44 @@ api.MapPost("/records/batch", async (BatchSyncRequestDto batch, HttpContext http
 api.MapGet("/records", async (int? limit, IFieldRepository repo, CancellationToken ct) =>
     Results.Ok(await repo.GetRecentRecordsAsync(Math.Clamp(limit ?? 50, 1, 200), ct)));
 
-api.MapDelete("/records/{recordGuid}", async (string recordGuid, IFieldRepository repo, CancellationToken ct) =>
+api.MapGet("/records/nearby", async (
+    double? lat,
+    double? lon,
+    double? radiusMeters,
+    int? limit,
+    HttpContext http,
+    IFieldRepository repo,
+    IConfiguration cfg,
+    CancellationToken ct) =>
+{
+    var requestingUser = http.User.Identity?.Name ?? "TEST_USER";
+    var rawConfigs = await repo.GetAppConfigEntriesAsync(ct);
+    var typed = ConfigMapper.ToTypedConfig(rawConfigs, cfg);
+    var effectiveRadius = radiusMeters.HasValue && radiusMeters.Value > 0
+        ? radiusMeters.Value
+        : typed.MapNearbyRadiusMeters;
+    var effectiveLimit = Math.Clamp(limit ?? typed.MapNearbyMaxRecords, 1, 500);
+    var items = await repo.GetNearbyRecordsAsync(requestingUser, lat, lon, effectiveRadius, effectiveLimit, ct);
+    return Results.Ok(new
+    {
+        radiusMeters = effectiveRadius,
+        count = items.Count,
+        records = items
+    });
+});
+
+api.MapDelete("/records/{recordGuid}", async (string recordGuid, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(recordGuid))
         return Results.BadRequest(new { error = "RecordGuid is required." });
-    var deleted = await repo.DeleteFieldRecordAsync(recordGuid, ct);
+    var username = http.User.Identity?.Name ?? "TEST_USER";
+    var (deleted, forbidden, owner) = await repo.DeleteFieldRecordAsync(recordGuid, username, ct);
+    if (forbidden)
+    {
+        return Results.Json(
+            new { recordGuid, deleted = false, error = "Bu kaydı yalnızca oluşturan kullanıcı silebilir.", ownerUsername = owner },
+            statusCode: StatusCodes.Status403Forbidden);
+    }
     return Results.Ok(new { recordGuid, deleted });
 });
 

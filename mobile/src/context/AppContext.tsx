@@ -912,6 +912,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const record: FieldRecordEntity = {
       recordGuid: d.recordGuid,
+      createdBy: currentUsername,
       taskId: task?.id ?? null,
       taskTypeCode: task?.taskTypeCode ?? null,
       taskName: task?.name ?? null,
@@ -1010,11 +1011,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const out: UnifiedMapRecord[] = [];
     const seen = new Set<string>();
 
-    // 1. Local records (always owned by this device's user)
+    // 1. Local records (preserve actual creator even when switching test user in Ayarlar)
     for (const loc of savedRecords) {
       seen.add(loc.recordGuid);
       const remoteMatch = remoteRecords.find((r) => r.recordGuid === loc.recordGuid);
-      const owner = remoteMatch?.username || currentUsername;
+      const owner = remoteMatch?.username || loc.createdBy || 'TEST_USER';
       const isMine = owner.toUpperCase() === me;
       const recOrgId = remoteMatch?.orgUnitId ?? loc.orgUnitId;
       const canDelete = isMine || canAdminDeleteOrg(recOrgId);
@@ -1213,6 +1214,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await localStore.saveUserAccess(payload.userAccess);
         setUserAccess(payload.userAccess);
       }
+      // Clear cached remote records from any previous test user so map/list reflect the new user's scope
+      setRemoteRecords([]);
       const items = await localStore.getAllDropdownItems();
       setDropdownItems(items);
       setAppConfig(merged);

@@ -64,6 +64,8 @@ public sealed class TypedAppConfigDto
     public string MapTileUrlTemplate { get; set; } = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
     public double MapDefaultCenterLat { get; set; } = 39.9208;
     public double MapDefaultCenterLon { get; set; } = 32.8541;
+    public int MapNearbyRadiusMeters { get; set; } = 5000;
+    public int MapNearbyMaxRecords { get; set; } = 200;
     public bool FileUploadEnabled { get; set; } = false;
     public string FileUploadApiUrl { get; set; } = "https://files.example.local/api/v1/fileupload";
     public bool ShowDebugTabs { get; set; } = false;
@@ -81,6 +83,84 @@ public sealed class BootstrapResponseDto
     public TypedAppConfigDto Config { get; set; } = new();
     public List<AppConfigEntryDto> RawConfig { get; set; } = [];
     public List<DropdownItemDto> DropdownItems { get; set; } = [];
+    public List<TaskTypeDto> TaskTypes { get; set; } = [];
+    public List<TaskDefinitionDto> Tasks { get; set; } = [];
+    public UserAccessProfileDto? UserAccess { get; set; }
+}
+
+// --- Dynamic Task / Form & Role-Location Scope DTOs ---
+public sealed class TaskTypeDto
+{
+    public long Id { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string ColorHex { get; set; } = "#0284C7";
+    public int SortOrder { get; set; }
+}
+
+public sealed class TaskFieldDto
+{
+    public long Id { get; set; }
+    public long TaskId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string FieldType { get; set; } = "TEXT"; // TEXT | TEXTAREA | NUMBER | DATE | DROPDOWN | CASCADING_DROPDOWN | RADIO | CHECKBOX
+    public int SortOrder { get; set; }
+    public bool IsRequired { get; set; }
+    public string? Placeholder { get; set; }
+    public string? DefaultValue { get; set; }
+    public string? UnitLabel { get; set; }
+    public long? DropdownRootId { get; set; }
+    public string? OptionsJson { get; set; }
+    public long? ParentFieldId { get; set; }
+    public string? VisibleWhenValue { get; set; }
+    public decimal? MinValue { get; set; }
+    public decimal? MaxValue { get; set; }
+}
+
+public sealed class TaskDefinitionDto
+{
+    public long Id { get; set; }
+    public long TaskTypeId { get; set; }
+    public string TaskTypeCode { get; set; } = string.Empty;
+    public string TaskTypeName { get; set; } = string.Empty;
+    public string TaskTypeColorHex { get; set; } = "#0284C7";
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public int MinPhotoCount { get; set; } = 1;
+    public bool ShowAmountCost { get; set; } = true;
+    public int SortOrder { get; set; }
+    public bool CanCreate { get; set; } = true;
+    public bool CanView { get; set; } = true;
+    public List<TaskFieldDto> Fields { get; set; } = [];
+}
+
+public sealed class UserAccessProfileDto
+{
+    public string Username { get; set; } = string.Empty;
+    public string RoleCode { get; set; } = "NORMAL_USER";
+    public string RoleName { get; set; } = "Saha Kullanıcısı";
+    public long OrgUnitId { get; set; }
+    public string OrgUnitScopeType { get; set; } = "GENEL"; // GENEL | BOLGE | IL | MUDURLUK
+    public string OrgUnitName { get; set; } = "Genel Merkez";
+    public bool CanViewAllInScope { get; set; } = true;
+    public bool CanDeleteAnyInScope { get; set; } = false;
+    public List<long> AllowedOrgUnitIds { get; set; } = [];
+    public List<long> AllowedViewTaskIds { get; set; } = [];
+}
+
+public sealed class FieldRecordValueDto
+{
+    public long? FieldId { get; set; }
+    public string FieldCode { get; set; } = string.Empty;
+    public string FieldLabel { get; set; } = string.Empty;
+    public string FieldType { get; set; } = "TEXT";
+    public string? ValueText { get; set; }
+    public decimal? ValueNum { get; set; }
+    public DateTimeOffset? ValueDate { get; set; }
+    public long? SelectedItemId { get; set; }
+    public string? ValueJson { get; set; }
 }
 
 public sealed class FieldPhotoDto
@@ -108,17 +188,25 @@ public sealed class FieldRecordRequestDto
 {
     public string RecordGuid { get; set; } = string.Empty;
     public string? DeviceId { get; set; }
-    public long Level1ItemId { get; set; }
+    public long? TaskId { get; set; }
+    public string? TaskTypeCode { get; set; }
+    public string? TaskName { get; set; }
+    public long? OrgUnitId { get; set; }
+    public long? Level1ItemId { get; set; }
     public long? Level2ItemId { get; set; }
     public long? Level3ItemId { get; set; }
-    public long SelectedItemId { get; set; }
+    public long? SelectedItemId { get; set; }
     public string? DropdownPathJson { get; set; }
+    public string? DynamicValuesJson { get; set; }
+    public List<FieldRecordValueDto> DynamicValues { get; set; } = [];
     public string? Notes { get; set; }
     public decimal Amount { get; set; } = 1;
     public decimal? EstimatedCost { get; set; }
     public string CurrencyCode { get; set; } = "USD";
 
-    // Location of the total record = location of FIRST UNDELETED photo
+    // Location of the total record = location of FIRST UNDELETED photo (plus OGC WKT for POINT/LINESTRING/POLYGON)
+    public string GeometryType { get; set; } = "POINT";
+    public string? GeometryWkt { get; set; }
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
     public double? AltitudeMeters { get; set; }
@@ -161,6 +249,41 @@ public sealed class FieldRecordResponseDto
     public string Status { get; set; } = "SUBMITTED";
     public DateTimeOffset SyncedAtUtc { get; set; }
     public int PhotoCount { get; set; }
+}
+
+public sealed class NearbyFieldRecordDto
+{
+    public string RecordGuid { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public long? TaskId { get; set; }
+    public string? TaskTypeCode { get; set; }
+    public string? TaskName { get; set; }
+    public long? OrgUnitId { get; set; }
+    public long? Level1ItemId { get; set; }
+    public long? Level2ItemId { get; set; }
+    public long? Level3ItemId { get; set; }
+    public long? SelectedItemId { get; set; }
+    public string DropdownPathLabel { get; set; } = string.Empty;
+    public string? DropdownPathJson { get; set; }
+    public string? DynamicValuesJson { get; set; }
+    public string Notes { get; set; } = string.Empty;
+    public decimal Amount { get; set; } = 1;
+    public decimal? EstimatedCost { get; set; }
+    public string CurrencyCode { get; set; } = "USD";
+    public string GeometryType { get; set; } = "POINT";
+    public string? GeometryWkt { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+    public double? AccuracyMeters { get; set; }
+    public string LocationSource { get; set; } = "LIVE_GPS";
+    public double? RecoveryLatitude { get; set; }
+    public double? RecoveryLongitude { get; set; }
+    public double? RecoveryAccuracyMeters { get; set; }
+    public DateTimeOffset CapturedAt { get; set; }
+    public DateTimeOffset? SyncedAtUtc { get; set; }
+    public string Status { get; set; } = "SUBMITTED";
+    public int PhotoCount { get; set; }
+    public double? DistanceMeters { get; set; }
 }
 
 public sealed class BatchSyncRequestDto
