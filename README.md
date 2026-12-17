@@ -1,6 +1,6 @@
-# SİZ (Saha İz) — Çapraz Platform Saha Veri Toplama, Dinamik Görev ve Konum Sistemi
+# SİZ (Sahanın İzi) — Çapraz Platform Saha Veri Toplama, Dinamik Görev ve Konum Sistemi
 
-**SİZ (Saha İz)**, saha ekiplerinin **Android ve iOS** (telefon ve tablet uyumlu) cihazlarda **çevrimdışı öncelikli (offline-first)** olarak geo-etiketli fotoğraf çekmesi, Oracle veritabanından dinamik olarak yönetilen **görev türleri (`İş Emri`, `Bilgi`, `Denetim`, `Acil Arıza`, `Kazı / Çalışma`, ...)** ve **esnek form alanları** (kademeli açılır liste, tekli açılır liste, radyo buton, metin, çok satırlı metin, sayı, tarih, onay kutusu ve koşullu alanlar) ile veri toplaması, harita üzerinde görev türüne özel vektör ikonlarla kendi ve yetkili kapsamındaki diğer kullanıcıların kayıtlarını katman bazlı görüntülemesi ve verileri **.NET 10 Oracle REST API** üzerinden Oracle veritabanına aktarması için tasarlanmış uçtan uca bir çözümdür.
+**SİZ (Sahanın İzi)**, saha ekiplerinin **Android ve iOS** (telefon ve tablet uyumlu) cihazlarda **çevrimdışı öncelikli (offline-first)** olarak geo-etiketli fotoğraf çekmesi, Oracle veritabanından dinamik olarak yönetilen **görev türleri (`İş Emri`, `Bilgi`, `Denetim`, `Acil Arıza`, `Kazı / Çalışma`, ...)** ve **esnek form alanları** (kademeli açılır liste, tekli açılır liste, radyo buton, metin, çok satırlı metin, sayı, tarih, onay kutusu ve koşullu alanlar) ile veri toplaması, harita üzerinde görev türüne özel vektör ikonlarla kendi ve yetkili kapsamındaki diğer kullanıcıların kayıtlarını katman bazlı görüntülemesi ve verileri **.NET 10 Oracle REST API** üzerinden Oracle veritabanına aktarması için tasarlanmış uçtan uca bir çözümdür.
 
 ---
 
@@ -380,6 +380,7 @@ COMMIT;
 | `GET /api/v1/records/nearby?lat=&lon=&radiusMeters=&limit=` | `IS_DELETED = 0` kayıtlarını yarıçap, `CAN_VIEW_ALL_IN_SCOPE`, konum alt ağacı ve görev `CAN_VIEW` yetkisine göre filtreleyerek döner. |
 | `DELETE /api/v1/records/{recordGuid}` | **Sahiplik / Admin Kontrollü Soft-Delete**: Kaydı oluşturan kullanıcı veya kapsam içi `CAN_DELETE_ANY_IN_SCOPE = 1` Admin (aksi halde `403 Forbidden`) kaydı ve bağlı fotoğrafları `IS_DELETED = 1` yapar. |
 | `POST /api/v1/telemetry/batch` | Düz JSON (`application/json`) veya GZIP (`Content-Encoding: gzip`) 3 katmanlı mobil telemetri (`ANDROID` / `IOS`) kayıtlarını `IT_SYSTEM_LOG` tablosuna yazar. |
+| `GET /admin` & `/api/v1/admin/*` | **SİZ Yönetim & Konfigürasyon Stüdyosu**: `wwwroot/admin/index.html` web arayüzü ve canlı CRUD uçları (`snapshot`, `configs`, `org-units`, `roles`, `user-scopes`, `user-configs`, `task-types`, `tasks`, `roles/{id}/task-access`, `dropdowns`). |
 
 ### 8.2 Hızlı `curl` Smoke Testleri
 ```bash

@@ -420,4 +420,127 @@ public sealed class InMemoryFieldRepository : IFieldRepository
             query = query.Where(l => l.LogLevel.Equals(level, StringComparison.OrdinalIgnoreCase));
         return Task.FromResult(query.OrderByDescending(l => l.OccurredAt).Take(Math.Clamp(limit, 1, 500)).ToList());
     }
+
+    // --- Admin Configuration Studio (In-Memory) ---
+    private readonly List<OrgUnitDto> _orgUnits =
+    [
+        new() { Id = 1, ParentId = null, ScopeType = "GENEL", Code = "GENEL_MERKEZ", Name = "Genel Merkez" },
+        new() { Id = 10, ParentId = 1, ScopeType = "BOLGE", Code = "BOLGE_IC_ANADOLU", Name = "İç Anadolu Bölgesi" },
+        new() { Id = 20, ParentId = 1, ScopeType = "BOLGE", Code = "BOLGE_MARMARA", Name = "Marmara Bölgesi" },
+        new() { Id = 101, ParentId = 10, ScopeType = "IL", Code = "IL_ANKARA", Name = "Ankara İli" },
+        new() { Id = 201, ParentId = 20, ScopeType = "IL", Code = "IL_ISTANBUL", Name = "İstanbul İli" },
+        new() { Id = 1011, ParentId = 101, ScopeType = "MUDURLUK", Code = "MUD_ANKARA_CANKAYA", Name = "Çankaya İşletme Müd." },
+    ];
+
+    private readonly List<RoleDto> _roles =
+    [
+        new() { Id = 1, Code = "ADMIN", Name = "Yönetici (Admin)", CanViewAllInScope = true, CanDeleteAnyInScope = true, ShowDebugTabs = true },
+        new() { Id = 2, Code = "GENERAL_USER", Name = "Bölge / Genel Kullanıcı", CanViewAllInScope = true, CanDeleteAnyInScope = false, ShowDebugTabs = false },
+        new() { Id = 3, Code = "NORMAL_USER", Name = "Saha Kullanıcısı", CanViewAllInScope = true, CanDeleteAnyInScope = false, ShowDebugTabs = false },
+        new() { Id = 4, Code = "FIELD_PRIVATE", Name = "Saha (Sadece Kendi)", CanViewAllInScope = false, CanDeleteAnyInScope = false, ShowDebugTabs = false },
+    ];
+
+    private readonly List<UserRoleScopeDto> _userScopes =
+    [
+        new() { Id = 1, Username = "TEST_USER", RoleId = 1, OrgUnitId = 1 },
+        new() { Id = 2, Username = "il.ankara", RoleId = 3, OrgUnitId = 101 },
+        new() { Id = 3, Username = "saha.gizli", RoleId = 4, OrgUnitId = 101 },
+    ];
+
+    private readonly List<UserConfigDto> _userConfigs = [];
+    private readonly List<TaskRoleAccessDto> _taskRoleAccess =
+    [
+        new() { TaskId = 1001, RoleId = 1, CanCreate = true, CanView = true },
+        new() { TaskId = 1002, RoleId = 1, CanCreate = true, CanView = true },
+        new() { TaskId = 1003, RoleId = 1, CanCreate = true, CanView = true },
+        new() { TaskId = 1001, RoleId = 3, CanCreate = true, CanView = true },
+        new() { TaskId = 1003, RoleId = 3, CanCreate = true, CanView = true },
+    ];
+
+    public Task<AdminSnapshotDto> GetAdminSnapshotAsync(CancellationToken ct = default)
+        => Task.FromResult(new AdminSnapshotDto
+        {
+            Configs = _configs.ToList(),
+            OrgUnits = _orgUnits.ToList(),
+            Roles = _roles.ToList(),
+            UserRoleScopes = _userScopes.ToList(),
+            UserConfigs = _userConfigs.ToList(),
+            TaskTypes = _taskTypes.OrderBy(t => t.SortOrder).ToList(),
+            Tasks = _tasks.OrderBy(t => t.SortOrder).ToList(),
+            TaskRoleAccess = _taskRoleAccess.ToList(),
+            DropdownItems = _dropdowns.OrderBy(d => d.LevelNo).ThenBy(d => d.SortOrder).ToList()
+        });
+
+    public Task SaveAdminConfigsAsync(List<AppConfigEntryDto> configs, CancellationToken ct = default)
+    {
+        foreach (var c in configs)
+        {
+            var idx = _configs.FindIndex(x => x.ConfigKey.Equals(c.ConfigKey, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) _configs[idx] = c; else _configs.Add(c);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task UpsertOrgUnitAsync(OrgUnitDto unit, CancellationToken ct = default)
+    {
+        var idx = _orgUnits.FindIndex(x => x.Id == unit.Id);
+        if (idx >= 0) _orgUnits[idx] = unit; else _orgUnits.Add(unit);
+        return Task.CompletedTask;
+    }
+
+    public Task UpsertRoleAsync(RoleDto role, CancellationToken ct = default)
+    {
+        var idx = _roles.FindIndex(x => x.Id == role.Id);
+        if (idx >= 0) _roles[idx] = role; else _roles.Add(role);
+        return Task.CompletedTask;
+    }
+
+    public Task UpsertUserRoleScopeAsync(UserRoleScopeDto scope, CancellationToken ct = default)
+    {
+        if (scope.Id <= 0) scope.Id = _userScopes.Count > 0 ? _userScopes.Max(x => x.Id) + 1 : 1;
+        var idx = _userScopes.FindIndex(x => x.Id == scope.Id);
+        if (idx >= 0) _userScopes[idx] = scope; else _userScopes.Add(scope);
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteUserRoleScopeAsync(long id, CancellationToken ct = default)
+    {
+        _userScopes.RemoveAll(x => x.Id == id);
+        return Task.CompletedTask;
+    }
+
+    public Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default)
+    {
+        var idx = _userConfigs.FindIndex(x => x.Username.Equals(userCfg.Username, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) _userConfigs[idx] = userCfg; else _userConfigs.Add(userCfg);
+        return Task.CompletedTask;
+    }
+
+    public Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default)
+    {
+        var idx = _taskTypes.FindIndex(x => x.Id == taskType.Id);
+        if (idx >= 0) _taskTypes[idx] = taskType; else _taskTypes.Add(taskType);
+        return Task.CompletedTask;
+    }
+
+    public Task UpsertTaskWithFieldsAsync(TaskDefinitionDto task, CancellationToken ct = default)
+    {
+        var idx = _tasks.FindIndex(x => x.Id == task.Id);
+        if (idx >= 0) _tasks[idx] = task; else _tasks.Add(task);
+        return Task.CompletedTask;
+    }
+
+    public Task ReplaceTaskRoleAccessForRoleAsync(long roleId, List<TaskRoleAccessDto> entries, CancellationToken ct = default)
+    {
+        _taskRoleAccess.RemoveAll(x => x.RoleId == roleId);
+        _taskRoleAccess.AddRange(entries);
+        return Task.CompletedTask;
+    }
+
+    public Task UpsertDropdownItemAsync(DropdownItemDto item, CancellationToken ct = default)
+    {
+        var idx = _dropdowns.FindIndex(x => x.Id == item.Id);
+        if (idx >= 0) _dropdowns[idx] = item; else _dropdowns.Add(item);
+        return Task.CompletedTask;
+    }
 }

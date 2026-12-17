@@ -374,3 +374,64 @@ public sealed class TelemetryBatchResponseDto
     public int AcceptedCount { get; set; }
     public List<string> AcceptedGuids { get; set; } = [];
 }
+
+// --- Admin Configuration Studio DTOs ---
+public sealed class OrgUnitDto
+{
+    public long Id { get; set; }
+    public long? ParentId { get; set; }
+    public string ScopeType { get; set; } = "IL"; // GENEL | BOLGE | IL | MUDURLUK
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+}
+
+public sealed class RoleDto
+{
+    public long Id { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public bool CanViewAllInScope { get; set; } = true;
+    public bool CanDeleteAnyInScope { get; set; } = false;
+    public bool ShowDebugTabs { get; set; } = false;
+    public bool IsActive { get; set; } = true;
+}
+
+public sealed class UserRoleScopeDto
+{
+    public long Id { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public long RoleId { get; set; }
+    public long OrgUnitId { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public sealed class UserConfigDto
+{
+    public string Username { get; set; } = string.Empty;
+    public bool ShowDebugTabs { get; set; } = false;
+    public string? Notes { get; set; }
+}
+
+public sealed class TaskRoleAccessDto
+{
+    public long TaskId { get; set; }
+    public long RoleId { get; set; }
+    public long? OrgUnitId { get; set; }
+    public bool CanCreate { get; set; } = true;
+    public bool CanView { get; set; } = true;
+}
+
+public sealed class AdminSnapshotDto
+{
+    public List<AppConfigEntryDto> Configs { get; set; } = [];
+    public List<OrgUnitDto> OrgUnits { get; set; } = [];
+    public List<RoleDto> Roles { get; set; } = [];
+    public List<UserRoleScopeDto> UserRoleScopes { get; set; } = [];
+    public List<UserConfigDto> UserConfigs { get; set; } = [];
+    public List<TaskTypeDto> TaskTypes { get; set; } = [];
+    public List<TaskDefinitionDto> Tasks { get; set; } = [];
+    public List<TaskRoleAccessDto> TaskRoleAccess { get; set; } = [];
+    public List<DropdownItemDto> DropdownItems { get; set; } = [];
+}

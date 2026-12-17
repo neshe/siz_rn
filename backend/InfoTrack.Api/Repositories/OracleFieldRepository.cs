@@ -1435,4 +1435,361 @@ public sealed class OracleFieldRepository : IFieldRepository
 
     private static string? Truncate(string? value, int maxLen)
         => string.IsNullOrEmpty(value) || value.Length <= maxLen ? value : value[..maxLen];
+
+    // =========================================================================
+    // Admin Configuration Studio CRUD (Oracle)
+    // =========================================================================
+
+    public async Task<AdminSnapshotDto> GetAdminSnapshotAsync(CancellationToken ct = default)
+    {
+        var snap = new AdminSnapshotDto
+        {
+            Configs = await GetAppConfigEntriesAsync(ct),
+            DropdownItems = await GetActiveDropdownItemsAsync(ct),
+            TaskTypes = await GetTaskTypesAsync(ct)
+        };
+
+        await using var conn = CreateConnection();
+        try
+        {
+            snap.OrgUnits = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
+                SELECT ID AS Id, PARENT_ID AS ParentId, SCOPE_TYPE AS ScopeType,
+                       CODE AS Code, NAME AS Name, IS_ACTIVE AS IsActive
+                FROM IT_ORG_UNIT ORDER BY ID ASC
+                """, cancellationToken: ct))).ToList();
+
+            snap.Roles = (await conn.QueryAsync<RoleDto>(new CommandDefinition("""
+                SELECT ID AS Id, CODE AS Code, NAME AS Name, DESCRIPTION AS Description,
+                       CAN_VIEW_ALL_IN_SCOPE AS CanViewAllInScope,
+                       CAN_DELETE_ANY_IN_SCOPE AS CanDeleteAnyInScope,
+                       SHOW_DEBUG_TABS AS ShowDebugTabs,
+                       IS_ACTIVE AS IsActive
+                FROM IT_ROLE ORDER BY ID ASC
+                """, cancellationToken: ct))).ToList();
+
+            snap.UserRoleScopes = (await conn.QueryAsync<UserRoleScopeDto>(new CommandDefinition("""
+                SELECT ID AS Id, USERNAME AS Username, ROLE_ID AS RoleId,
+                       ORG_UNIT_ID AS OrgUnitId, IS_ACTIVE AS IsActive
+                FROM IT_USER_ROLE_SCOPE ORDER BY USERNAME ASC, ID ASC
+                """, cancellationToken: ct))).ToList();
+
+            snap.TaskRoleAccess = (await conn.QueryAsync<TaskRoleAccessDto>(new CommandDefinition("""
+                SELECT TASK_ID AS TaskId, ROLE_ID AS RoleId, ORG_UNIT_ID AS OrgUnitId,
+                       CAN_CREATE AS CanCreate, CAN_VIEW AS CanView
+                FROM IT_TASK_ROLE_ACCESS ORDER BY ROLE_ID ASC, TASK_ID ASC
+                """, cancellationToken: ct))).ToList();
+
+            var allTasks = (await conn.QueryAsync<TaskDefinitionDto>(new CommandDefinition("""
+                SELECT t.ID AS Id, t.TASK_TYPE_ID AS TaskTypeId,
+                       tt.CODE AS TaskTypeCode, tt.NAME AS TaskTypeName, tt.COLOR_HEX AS TaskTypeColorHex,
+                       NVL(tt.ICON_CODE, CASE WHEN UPPER(tt.CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END) AS TaskTypeIconCode,
+                       t.CODE AS Code, t.NAME AS Name, t.DESCRIPTION AS Description,
+                       t.MIN_PHOTO_COUNT AS MinPhotoCount, t.SHOW_AMOUNT_COST AS ShowAmountCost,
+                       t.SORT_ORDER AS SortOrder, 1 AS CanCreate, 1 AS CanView
+                FROM IT_TASK_DEFINITION t
+                INNER JOIN IT_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID
+                WHERE t.IS_ACTIVE = 1
+                ORDER BY t.SORT_ORDER ASC, t.ID ASC
+                """, cancellationToken: ct))).ToList();
+
+            var allFields = (await conn.QueryAsync<TaskFieldDto>(new CommandDefinition("""
+                SELECT ID AS Id, TASK_ID AS TaskId, CODE AS Code, LABEL AS Label, FIELD_TYPE AS FieldType,
+                       SORT_ORDER AS SortOrder, IS_REQUIRED AS IsRequired, PLACEHOLDER AS Placeholder,
+                       DEFAULT_VALUE AS DefaultValue, UNIT_LABEL AS UnitLabel, DROPDOWN_ROOT_ID AS DropdownRootId,
+                       OPTIONS_JSON AS OptionsJson, PARENT_FIELD_ID AS ParentFieldId,
+                       VISIBLE_WHEN_VALUE AS VisibleWhenValue, MIN_VALUE AS MinValue, MAX_VALUE AS MaxValue
+                FROM IT_TASK_FIELD WHERE IS_ACTIVE = 1
+                ORDER BY TASK_ID ASC, SORT_ORDER ASC, ID ASC
+                """, cancellationToken: ct))).ToList();
+
+            var byTask = allFields.GroupBy(f => f.TaskId).ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var t in allTasks)
+            {
+                if (byTask.TryGetValue(t.Id, out var fList)) t.Fields = fList;
+            }
+            snap.Tasks = allTasks;
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904) { }
+
+        try
+        {
+            snap.UserConfigs = (await conn.QueryAsync<UserConfigDto>(new CommandDefinition("""
+                SELECT USERNAME AS Username, SHOW_DEBUG_TABS AS ShowDebugTabs, NOTES AS Notes
+                FROM IT_USER_CONFIG ORDER BY USERNAME ASC
+                """, cancellationToken: ct))).ToList();
+        }
+        catch (OracleException ex) when (ex.Number == 942) { }
+
+        return snap;
+    }
+
+    public async Task SaveAdminConfigsAsync(List<AppConfigEntryDto> configs, CancellationToken ct = default)
+    {
+        if (configs.Count == 0) return;
+        const string sql = """
+            MERGE INTO IT_APP_CONFIG t
+            USING (SELECT :ConfigKey AS CONFIG_KEY FROM DUAL) s
+            ON (t.CONFIG_KEY = s.CONFIG_KEY)
+            WHEN MATCHED THEN
+                UPDATE SET CONFIG_VALUE = :ConfigValue,
+                           VALUE_TYPE   = NVL(:ValueType, t.VALUE_TYPE),
+                           CATEGORY     = NVL(:Category, t.CATEGORY),
+                           DESCRIPTION  = NVL(:Description, t.DESCRIPTION),
+                           UPDATED_AT   = SYSTIMESTAMP
+            WHEN NOT MATCHED THEN
+                INSERT (CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY, DESCRIPTION)
+                VALUES (:ConfigKey, :ConfigValue, NVL(:ValueType, 'STRING'), NVL(:Category, 'GENERAL'), :Description)
+            """;
+        await using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        foreach (var c in configs)
+        {
+            await conn.ExecuteAsync(new CommandDefinition(sql, c, transaction: tx, cancellationToken: ct));
+        }
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task UpsertOrgUnitAsync(OrgUnitDto unit, CancellationToken ct = default)
+    {
+        const string sql = """
+            MERGE INTO IT_ORG_UNIT t
+            USING (SELECT :Id AS ID FROM DUAL) s
+            ON (t.ID = s.ID)
+            WHEN MATCHED THEN
+                UPDATE SET PARENT_ID = :ParentId, SCOPE_TYPE = :ScopeType, CODE = :Code, NAME = :Name, IS_ACTIVE = :IsActive
+            WHEN NOT MATCHED THEN
+                INSERT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME, IS_ACTIVE)
+                VALUES (:Id, :ParentId, :ScopeType, :Code, :Name, :IsActive)
+            """;
+        await using var conn = CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            unit.Id, unit.ParentId, unit.ScopeType, unit.Code, unit.Name,
+            IsActive = unit.IsActive ? 1 : 0
+        }, cancellationToken: ct));
+    }
+
+    public async Task UpsertRoleAsync(RoleDto role, CancellationToken ct = default)
+    {
+        const string sql = """
+            MERGE INTO IT_ROLE t
+            USING (SELECT :Id AS ID FROM DUAL) s
+            ON (t.ID = s.ID)
+            WHEN MATCHED THEN
+                UPDATE SET CODE = :Code, NAME = :Name, DESCRIPTION = :Description,
+                           CAN_VIEW_ALL_IN_SCOPE = :CanViewAllInScope,
+                           CAN_DELETE_ANY_IN_SCOPE = :CanDeleteAnyInScope,
+                           SHOW_DEBUG_TABS = :ShowDebugTabs,
+                           IS_ACTIVE = :IsActive
+            WHEN NOT MATCHED THEN
+                INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS, IS_ACTIVE)
+                VALUES (:Id, :Code, :Name, :Description, :CanViewAllInScope, :CanDeleteAnyInScope, :ShowDebugTabs, :IsActive)
+            """;
+        await using var conn = CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            role.Id, role.Code, role.Name, role.Description,
+            CanViewAllInScope = role.CanViewAllInScope ? 1 : 0,
+            CanDeleteAnyInScope = role.CanDeleteAnyInScope ? 1 : 0,
+            ShowDebugTabs = role.ShowDebugTabs ? 1 : 0,
+            IsActive = role.IsActive ? 1 : 0
+        }, cancellationToken: ct));
+    }
+
+    public async Task UpsertUserRoleScopeAsync(UserRoleScopeDto scope, CancellationToken ct = default)
+    {
+        await using var conn = CreateConnection();
+        if (scope.Id > 0)
+        {
+            const string upd = """
+                UPDATE IT_USER_ROLE_SCOPE
+                SET USERNAME = :Username, ROLE_ID = :RoleId, ORG_UNIT_ID = :OrgUnitId, IS_ACTIVE = :IsActive
+                WHERE ID = :Id
+                """;
+            var n = await conn.ExecuteAsync(new CommandDefinition(upd, new
+            {
+                scope.Id, scope.Username, scope.RoleId, scope.OrgUnitId,
+                IsActive = scope.IsActive ? 1 : 0
+            }, cancellationToken: ct));
+            if (n > 0) return;
+        }
+        const string ins = """
+            MERGE INTO IT_USER_ROLE_SCOPE t
+            USING (SELECT :Username AS USERNAME, :RoleId AS ROLE_ID, :OrgUnitId AS ORG_UNIT_ID FROM DUAL) s
+            ON (UPPER(t.USERNAME) = UPPER(s.USERNAME) AND t.ROLE_ID = s.ROLE_ID AND t.ORG_UNIT_ID = s.ORG_UNIT_ID)
+            WHEN MATCHED THEN UPDATE SET IS_ACTIVE = :IsActive
+            WHEN NOT MATCHED THEN INSERT (USERNAME, ROLE_ID, ORG_UNIT_ID, IS_ACTIVE) VALUES (:Username, :RoleId, :OrgUnitId, :IsActive)
+            """;
+        await conn.ExecuteAsync(new CommandDefinition(ins, new
+        {
+            scope.Username, scope.RoleId, scope.OrgUnitId,
+            IsActive = scope.IsActive ? 1 : 0
+        }, cancellationToken: ct));
+    }
+
+    public async Task DeleteUserRoleScopeAsync(long id, CancellationToken ct = default)
+    {
+        await using var conn = CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition("DELETE FROM IT_USER_ROLE_SCOPE WHERE ID = :Id", new { Id = id }, cancellationToken: ct));
+    }
+
+    public async Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default)
+    {
+        const string sql = """
+            MERGE INTO IT_USER_CONFIG t
+            USING (SELECT :Username AS USERNAME FROM DUAL) s
+            ON (UPPER(t.USERNAME) = UPPER(s.USERNAME))
+            WHEN MATCHED THEN UPDATE SET SHOW_DEBUG_TABS = :ShowDebugTabs, NOTES = :Notes
+            WHEN NOT MATCHED THEN INSERT (USERNAME, SHOW_DEBUG_TABS, NOTES) VALUES (:Username, :ShowDebugTabs, :Notes)
+            """;
+        await using var conn = CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            userCfg.Username,
+            ShowDebugTabs = userCfg.ShowDebugTabs ? 1 : 0,
+            userCfg.Notes
+        }, cancellationToken: ct));
+    }
+
+    public async Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default)
+    {
+        const string sql = """
+            MERGE INTO IT_TASK_TYPE t
+            USING (SELECT :Id AS ID FROM DUAL) s
+            ON (t.ID = s.ID)
+            WHEN MATCHED THEN
+                UPDATE SET CODE = :Code, NAME = :Name, COLOR_HEX = :ColorHex, ICON_CODE = :IconCode, SORT_ORDER = :SortOrder, IS_ACTIVE = 1
+            WHEN NOT MATCHED THEN
+                INSERT (ID, CODE, NAME, COLOR_HEX, ICON_CODE, SORT_ORDER, IS_ACTIVE)
+                VALUES (:Id, :Code, :Name, :ColorHex, :IconCode, :SortOrder, 1)
+            """;
+        await using var conn = CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            taskType.Id, taskType.Code, taskType.Name,
+            ColorHex = string.IsNullOrWhiteSpace(taskType.ColorHex) ? "#0284C7" : taskType.ColorHex,
+            IconCode = string.IsNullOrWhiteSpace(taskType.IconCode) ? "INFO_CIRCLE" : taskType.IconCode,
+            taskType.SortOrder
+        }, cancellationToken: ct));
+    }
+
+    public async Task UpsertTaskWithFieldsAsync(TaskDefinitionDto task, CancellationToken ct = default)
+    {
+        await using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        const string mergeTask = """
+            MERGE INTO IT_TASK_DEFINITION t
+            USING (SELECT :Id AS ID FROM DUAL) s
+            ON (t.ID = s.ID)
+            WHEN MATCHED THEN
+                UPDATE SET TASK_TYPE_ID = :TaskTypeId, CODE = :Code, NAME = :Name, DESCRIPTION = :Description,
+                           MIN_PHOTO_COUNT = :MinPhotoCount, SHOW_AMOUNT_COST = :ShowAmountCost,
+                           SORT_ORDER = :SortOrder, IS_ACTIVE = 1
+            WHEN NOT MATCHED THEN
+                INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER, IS_ACTIVE)
+                VALUES (:Id, :TaskTypeId, :Code, :Name, :Description, :MinPhotoCount, :ShowAmountCost, :SortOrder, 1)
+            """;
+        await conn.ExecuteAsync(new CommandDefinition(mergeTask, new
+        {
+            task.Id, task.TaskTypeId, task.Code, task.Name, task.Description,
+            task.MinPhotoCount,
+            ShowAmountCost = task.ShowAmountCost ? 1 : 0,
+            task.SortOrder
+        }, transaction: tx, cancellationToken: ct));
+
+        // Soft-deactivate fields removed from this task, then upsert parent fields first, then conditional children
+        var keepIds = task.Fields.Select(f => f.Id).Where(id => id > 0).ToList();
+        await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE IT_TASK_FIELD SET IS_ACTIVE = 0 WHERE TASK_ID = :TaskId",
+            new { TaskId = task.Id }, transaction: tx, cancellationToken: ct));
+
+        const string mergeField = """
+            MERGE INTO IT_TASK_FIELD t
+            USING (SELECT :Id AS ID FROM DUAL) s
+            ON (t.ID = s.ID)
+            WHEN MATCHED THEN
+                UPDATE SET TASK_ID = :TaskId, CODE = :Code, LABEL = :Label, FIELD_TYPE = :FieldType,
+                           SORT_ORDER = :SortOrder, IS_REQUIRED = :IsRequired, PLACEHOLDER = :Placeholder,
+                           DEFAULT_VALUE = :DefaultValue, UNIT_LABEL = :UnitLabel, DROPDOWN_ROOT_ID = :DropdownRootId,
+                           OPTIONS_JSON = :OptionsJson, PARENT_FIELD_ID = :ParentFieldId,
+                           VISIBLE_WHEN_VALUE = :VisibleWhenValue, MIN_VALUE = :MinValue, MAX_VALUE = :MaxValue,
+                           IS_ACTIVE = 1
+            WHEN NOT MATCHED THEN
+                INSERT (ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER,
+                        DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON, PARENT_FIELD_ID,
+                        VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE, IS_ACTIVE)
+                VALUES (:Id, :TaskId, :Code, :Label, :FieldType, :SortOrder, :IsRequired, :Placeholder,
+                        :DefaultValue, :UnitLabel, :DropdownRootId, :OptionsJson, :ParentFieldId,
+                        :VisibleWhenValue, :MinValue, :MaxValue, 1)
+            """;
+
+        // Parents first so self-FK FK_IT_TFIELD_PARENT never fails
+        var orderedFields = task.Fields.OrderBy(f => f.ParentFieldId.HasValue ? 1 : 0).ThenBy(f => f.SortOrder).ToList();
+        foreach (var f in orderedFields)
+        {
+            await conn.ExecuteAsync(new CommandDefinition(mergeField, new
+            {
+                f.Id, TaskId = task.Id, f.Code, f.Label, f.FieldType, f.SortOrder,
+                IsRequired = f.IsRequired ? 1 : 0,
+                f.Placeholder, f.DefaultValue, f.UnitLabel, f.DropdownRootId,
+                f.OptionsJson, f.ParentFieldId, f.VisibleWhenValue, f.MinValue, f.MaxValue
+            }, transaction: tx, cancellationToken: ct));
+        }
+
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task ReplaceTaskRoleAccessForRoleAsync(long roleId, List<TaskRoleAccessDto> entries, CancellationToken ct = default)
+    {
+        await using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        await conn.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM IT_TASK_ROLE_ACCESS WHERE ROLE_ID = :RoleId",
+            new { RoleId = roleId }, transaction: tx, cancellationToken: ct));
+
+        const string ins = """
+            INSERT INTO IT_TASK_ROLE_ACCESS (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
+            VALUES (:TaskId, :RoleId, :OrgUnitId, :CanCreate, :CanView)
+            """;
+        foreach (var e in entries)
+        {
+            await conn.ExecuteAsync(new CommandDefinition(ins, new
+            {
+                e.TaskId,
+                RoleId = roleId,
+                e.OrgUnitId,
+                CanCreate = e.CanCreate ? 1 : 0,
+                CanView = e.CanView ? 1 : 0
+            }, transaction: tx, cancellationToken: ct));
+        }
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task UpsertDropdownItemAsync(DropdownItemDto item, CancellationToken ct = default)
+    {
+        const string sql = """
+            MERGE INTO IT_DROPDOWN_ITEM t
+            USING (SELECT :Id AS ID FROM DUAL) s
+            ON (t.ID = s.ID)
+            WHEN MATCHED THEN
+                UPDATE SET PARENT_ID = :ParentId, LEVEL_NO = :LevelNo, CODE = :Code, NAME = :Name,
+                           DESCRIPTION = :Description, SORT_ORDER = :SortOrder, IS_ACTIVE = :IsActive,
+                           DEFAULT_UNIT_COST = :DefaultUnitCost, CURRENCY_CODE = :CurrencyCode
+            WHEN NOT MATCHED THEN
+                INSERT (ID, PARENT_ID, LEVEL_NO, CODE, NAME, DESCRIPTION, SORT_ORDER, IS_ACTIVE, DEFAULT_UNIT_COST, CURRENCY_CODE)
+                VALUES (:Id, :ParentId, :LevelNo, :Code, :Name, :Description, :SortOrder, :IsActive, :DefaultUnitCost, :CurrencyCode)
+            """;
+        await using var conn = CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            item.Id, item.ParentId, item.LevelNo, item.Code, item.Name, item.Description,
+            item.SortOrder, IsActive = item.IsActive ? 1 : 0, item.DefaultUnitCost,
+            CurrencyCode = string.IsNullOrWhiteSpace(item.CurrencyCode) ? "USD" : item.CurrencyCode
+        }, cancellationToken: ct));
+    }
 }

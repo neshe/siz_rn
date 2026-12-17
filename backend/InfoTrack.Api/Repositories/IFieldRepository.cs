@@ -28,4 +28,17 @@ public interface IFieldRepository
     // Unified Telemetry & API Logging (IT_SYSTEM_LOG)
     Task<List<string>> InsertSystemLogsAsync(IEnumerable<SystemLogItemDto> logs, CancellationToken ct = default);
     Task<List<SystemLogItemDto>> GetRecentSystemLogsAsync(string? layer = null, string? level = null, int limit = 100, CancellationToken ct = default);
+
+    // Admin Configuration Studio CRUD
+    Task<AdminSnapshotDto> GetAdminSnapshotAsync(CancellationToken ct = default);
+    Task SaveAdminConfigsAsync(List<AppConfigEntryDto> configs, CancellationToken ct = default);
+    Task UpsertOrgUnitAsync(OrgUnitDto unit, CancellationToken ct = default);
+    Task UpsertRoleAsync(RoleDto role, CancellationToken ct = default);
+    Task UpsertUserRoleScopeAsync(UserRoleScopeDto scope, CancellationToken ct = default);
+    Task DeleteUserRoleScopeAsync(long id, CancellationToken ct = default);
+    Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default);
+    Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default);
+    Task UpsertTaskWithFieldsAsync(TaskDefinitionDto task, CancellationToken ct = default);
+    Task ReplaceTaskRoleAccessForRoleAsync(long roleId, List<TaskRoleAccessDto> entries, CancellationToken ct = default);
+    Task UpsertDropdownItemAsync(DropdownItemDto item, CancellationToken ct = default);
 }

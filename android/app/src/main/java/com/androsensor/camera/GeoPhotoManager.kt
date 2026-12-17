@@ -65,7 +65,7 @@ object GeoPhotoManager {
                 exif.setGpsInfo(location)
                 exif.setAttribute(
                     ExifInterface.TAG_IMAGE_DESCRIPTION,
-                    "SIZ (Saha İz) | guid=$photoGuid | qual=${photoQualityLevel.name} | src=$locationSource | age=${locationFixAgeSeconds ?: 0}s | acc=${if (location.hasAccuracy()) "${location.accuracy}m" else "n/a"} | provider=${location.provider}"
+                    "SIZ (Sahanın İzi) | guid=$photoGuid | qual=${photoQualityLevel.name} | src=$locationSource | age=${locationFixAgeSeconds ?: 0}s | acc=${if (location.hasAccuracy()) "${location.accuracy}m" else "n/a"} | provider=${location.provider}"
                 )
                 exif.saveAttributes()
             }

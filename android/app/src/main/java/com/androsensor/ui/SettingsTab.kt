@@ -407,7 +407,7 @@ fun SettingsTab(
         item {
             SectionCard(
                 title = "Uygulama Bilgisi",
-                subtitle = "SİZ — Saha İz Saha Veri Toplama Uygulaması"
+                subtitle = "SİZ — Sahanın İzi Saha Veri Toplama Uygulaması"
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

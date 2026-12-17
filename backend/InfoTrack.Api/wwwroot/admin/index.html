@@ -1,0 +1,1266 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SİZ (Sahanın İzi) — Yönetim & Konfigürasyon Stüdyosu</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --surface-3: #0f172a;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #0284c7;
+      --primary-hover: #0369a1;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #8b5cf6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    /* Top Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-badge {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(135deg, #0284c7, #06b6d4);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 900; font-size: 14px; color: #fff;
+    }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 800; }
+    .brand small { display: block; font-size: 11px; color: var(--muted); }
+    .topbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .api-input {
+      background: var(--bg); border: 1px solid var(--border); color: var(--text);
+      padding: 6px 10px; border-radius: 8px; font-size: 12px; width: 210px;
+      font-family: ui-monospace, monospace;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      border: 1px solid var(--border); background: var(--surface-2);
+    }
+    .pill.live { border-color: rgba(16,185,129,0.5); color: #34d399; background: rgba(16,185,129,0.12); }
+    .pill.offline { border-color: rgba(245,158,11,0.5); color: #fbbf24; background: rgba(245,158,11,0.12); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+    /* Tabs */
+    .tabs {
+      display: flex; gap: 4px; padding: 8px 20px 0;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .tab {
+      padding: 9px 14px; font-size: 12.5px; font-weight: 700;
+      color: var(--muted); background: transparent; border: none;
+      border-bottom: 2.5px solid transparent; cursor: pointer; white-space: nowrap;
+      transition: color 0.12s, border-color 0.12s;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: #38bdf8; border-bottom-color: #38bdf8; }
+
+    /* Main Content */
+    main { flex: 1; padding: 18px 20px 40px; max-width: 1460px; width: 100%; margin: 0 auto; }
+    .panel {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px;
+    }
+    .panel-title {
+      font-size: 14px; font-weight: 800; margin: 0 0 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .grid-2 { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+    .grid-3 { display: grid; grid-template-columns: 270px 1fr 340px; gap: 16px; align-items: start; }
+    .grid-equal { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 1120px) {
+      .grid-3 { grid-template-columns: 1fr; }
+      .grid-2, .grid-equal { grid-template-columns: 1fr; }
+    }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 7px 12px; border-radius: 9px; font-size: 12px; font-weight: 700;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      cursor: pointer; transition: background 0.12s, border-color 0.12s;
+    }
+    .btn:hover { background: #334155; }
+    .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn.primary:hover { background: var(--primary-hover); }
+    .btn.success { background: #059669; border-color: #059669; color: #fff; }
+    .btn.danger { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.45); color: #f87171; }
+    .btn.sm { padding: 4px 8px; font-size: 11px; border-radius: 7px; }
+
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+    .field label { font-size: 11px; font-weight: 700; color: var(--muted); }
+    .input, select, textarea {
+      background: var(--surface-3); border: 1px solid var(--border); color: var(--text);
+      padding: 7px 10px; border-radius: 8px; font-size: 12.5px; outline: none; width: 100%;
+    }
+    .input:focus, select:focus, textarea:focus { border-color: #38bdf8; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .row > * { flex: 1; }
+    .switch-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 7px 10px; border-radius: 9px; background: var(--surface-3);
+      border: 1px solid var(--border); margin-bottom: 8px; font-size: 12px; font-weight: 600;
+    }
+    input[type="checkbox"] { width: 16px; height: 16px; accent-color: #0284c7; cursor: pointer; }
+
+    /* List Items & Drag-Drop */
+    .list-item {
+      display: flex; align-items: center; gap: 10px;
+      padding: 9px 11px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface-3);
+      margin-bottom: 7px; cursor: pointer; transition: border-color 0.12s, background 0.12s;
+    }
+    .list-item:hover { border-color: #64748b; }
+    .list-item.selected { border-color: #38bdf8; background: rgba(2,132,199,0.14); }
+    .list-item.drag-over { border: 2px dashed #38bdf8; background: rgba(56,189,248,0.12); }
+    .drag-handle { cursor: grab; color: var(--muted); font-size: 15px; user-select: none; }
+
+    /* Palette chips */
+    .palette-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+    .palette-item {
+      padding: 7px 9px; border-radius: 8px; border: 1px dashed var(--border);
+      background: var(--surface-3); font-size: 11.5px; font-weight: 700;
+      cursor: grab; display: flex; align-items: center; justify-content: space-between;
+    }
+    .palette-item:hover { border-color: #38bdf8; color: #38bdf8; }
+    .drop-zone {
+      min-height: 120px; padding: 10px; border-radius: 12px;
+      border: 1.5px dashed var(--border); background: rgba(15,23,42,0.55);
+    }
+    .drop-zone.drag-active { border-color: #38bdf8; background: rgba(2,132,199,0.08); }
+
+    /* Icon & Color Picker */
+    .icon-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    }
+    .icon-opt {
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      padding: 7px 4px; border-radius: 9px; border: 1.5px solid var(--border);
+      background: var(--surface-3); cursor: pointer; font-size: 9.5px; color: var(--muted);
+      text-align: center;
+    }
+    .icon-opt.active { border-color: #38bdf8; color: #fff; background: rgba(2,132,199,0.18); }
+    .color-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .color-swatch {
+      width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; cursor: pointer;
+    }
+    .color-swatch.active { border-color: #fff; }
+
+    /* Dual-List Select-Move */
+    .dual-wrap { display: grid; grid-template-columns: 1fr 78px 1fr; gap: 10px; align-items: stretch; }
+    @media (max-width: 820px) { .dual-wrap { grid-template-columns: 1fr; } }
+    .dual-box {
+      background: var(--surface-3); border: 1px solid var(--border);
+      border-radius: 11px; padding: 10px; min-height: 280px; max-height: 440px; overflow-y: auto;
+    }
+    .dual-box.drag-active { border: 2px dashed #38bdf8; }
+    .dual-mid { display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+
+    /* Badges & Chips */
+    .badge {
+      display: inline-block; padding: 2px 7px; border-radius: 999px;
+      font-size: 10px; font-weight: 700; border: 1px solid var(--border);
+      background: var(--surface-2); color: #cbd5e1;
+    }
+    .badge.req { background: rgba(239,68,68,0.15); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+    .badge.cond { background: rgba(139,92,246,0.18); color: #c4b5fd; border-color: rgba(139,92,246,0.4); }
+    .chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .opt-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 8px; border-radius: 999px; background: var(--surface-2);
+      border: 1px solid var(--border); font-size: 11.5px;
+    }
+    .opt-chip button {
+      background: none; border: none; color: #f87171; cursor: pointer; font-weight: 800; padding: 0;
+    }
+
+    /* Config Table */
+    .cfg-row {
+      display: grid; grid-template-columns: 260px 220px 1fr; gap: 12px; align-items: center;
+      padding: 10px 12px; border-bottom: 1px solid #1e293b;
+    }
+    @media (max-width: 900px) { .cfg-row { grid-template-columns: 1fr; } }
+    .cfg-key { font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; color: #38bdf8; }
+    .cfg-desc { font-size: 11.5px; color: var(--muted); }
+
+    /* Modal & Toast */
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+      display: none; align-items: center; justify-content: center; z-index: 90; padding: 20px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      max-width: 920px; width: 100%; max-height: 85vh; display: flex; flex-direction: column; padding: 18px; gap: 12px;
+    }
+    .sql-pre {
+      flex: 1; overflow: auto; background: #020617; border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px; font-family: ui-monospace, monospace; font-size: 12px;
+      color: #a7f3d0; white-space: pre;
+    }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 100;
+      padding: 10px 16px; border-radius: 10px; font-size: 12.5px; font-weight: 700;
+      background: #10b981; color: #052e16; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    }
+    .toast.err { background: #ef4444; color: #fff; }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">SİZ</div>
+      <div>
+        <h1>SİZ Yönetim &amp; Konfigürasyon Stüdyosu</h1>
+        <small>Görevler, Dinamik Alanlar, İkon &amp; Renk, Roller, Konum Kapsamı, Açılır Listeler ve IT_APP_CONFIG</small>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="connPill" class="pill offline"><span class="dot"></span><span>Bağlanıyor...</span></span>
+      <input id="apiBaseInput" class="api-input" title="Oracle .NET 10 API Adresi" />
+      <button class="btn" onclick="loadSnapshot()">Yenile</button>
+      <button class="btn primary" onclick="openSqlExport()">SQL Dışa Aktar</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabBar"></nav>
+  <main id="appRoot"></main>
+
+  <div class="modal-bg" id="sqlModal">
+    <div class="modal">
+      <div class="panel-title" style="margin:0;">
+        <span>Üretilen Oracle SQL Scripti (İdempotent MERGE)</span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn primary" onclick="copySql()">Kopyala</button>
+          <button class="btn success" onclick="downloadSql()">.sql İndir</button>
+          <button class="btn" onclick="closeSqlExport()">Kapat</button>
+        </div>
+      </div>
+      <div class="sql-pre" id="sqlOutput"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+// ==================== 16 Built-in Offline SVG Map Icons ====================
+const MAP_ICONS = [
+  { code:'INFO_CIRCLE', label:'Bilgi (i)', svg:'<circle cx="12" cy="7.2" r="1.7" fill="#fff"/><rect x="10.55" y="10.5" width="2.9" height="7.6" rx="1.2" fill="#fff"/>' },
+  { code:'FAULT_WRENCH', label:'Arıza / İş Emri', svg:'<path d="M21.2 18.6l-6.6-6.6a5.4 5.4 0 0 0-7.1-7.1l3.1 3.1-2.5 2.5-3.1-3.1a5.4 5.4 0 0 0 7.1 7.1l6.6 6.6a1.75 1.75 0 0 0 2.5-2.5z" fill="#fff"/>' },
+  { code:'WARNING_TRIANGLE', label:'Uyarı / Risk', svg:'<path d="M12 3.2L2.4 19.8h19.2L12 3.2zm0 5.6c.7 0 1.2.5 1.2 1.2v3.8a1.2 1.2 0 1 1-2.4 0V10c0-.7.5-1.2 1.2-1.2zm0 9.1a1.35 1.35 0 1 1 0-2.7 1.35 1.35 0 0 1 0 2.7z" fill="#fff"/>' },
+  { code:'BROKEN_BOLT', label:'Enerji / Elektrik', svg:'<path d="M13.6 2.5L5.8 13.2h5.1l-1.5 8.3 8.8-11.2h-5.2l.6-7.8z" fill="#fff"/>' },
+  { code:'CONSTRUCTION_CONE', label:'Kazı / Çalışma', svg:'<path d="M10.4 4h3.2l3.8 13.5H20V20H4v-2.5h2.6L10.4 4zm.1 5.5l-.9 3h4.8l-.9-3h-3z" fill="#fff"/>' },
+  { code:'AUDIT_CHECK', label:'Denetim / Onay', svg:'<path d="M9.5 16.6L5.2 12.3l1.7-1.7 2.6 2.6 7.4-7.4 1.7 1.7-9.1 9.1z" fill="#fff"/>' },
+  { code:'CABINET_BOX', label:'Saha Dolabı', svg:'<rect x="5" y="3.5" width="14" height="17" rx="2" fill="none" stroke="#fff" stroke-width="2.1"/><line x1="5" y1="12" x2="19" y2="12" stroke="#fff" stroke-width="1.8"/><circle cx="9" cy="7.8" r="1.3" fill="#fff"/><circle cx="9" cy="16.2" r="1.3" fill="#fff"/>' },
+  { code:'POLE_TOWER', label:'Direk / Anten', svg:'<circle cx="12" cy="7" r="2.2" fill="#fff"/><path d="M12 9.5L8.2 20.5h2.4l1.4-4.5 1.4 4.5h2.4L12 9.5z" fill="#fff"/><path d="M6.8 5.2a6.8 6.8 0 0 0 0 6.2M17.2 5.2a6.8 6.8 0 0 1 0 6.2" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>' },
+  { code:'FIBER_CABLE', label:'Fiber / Kablo', svg:'<circle cx="6.5" cy="17.5" r="2.6" fill="#fff"/><circle cx="17.5" cy="6.5" r="2.6" fill="#fff"/><path d="M8.5 15.5c2.5-2.5 4.5-4.5 7-7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="12" r="1.8" fill="#fff"/>' },
+  { code:'WATER_DROP', label:'Su / Boru', svg:'<path d="M12 3.2C12 3.2 6 10.2 6 14.5a6 6 0 0 0 12 0C18 10.2 12 3.2 12 3.2z" fill="#fff"/>' },
+  { code:'FIRE_ALERT', label:'Acil / Yangın', svg:'<path d="M13.2 3c.5 3.1-1.9 4.7-1.9 7.1 0 1.2.8 2.1 1.9 2.1 1.3 0 2.1-1.2 2.2-2.6 2 1.5 3.1 3.7 3.1 6.1a6.5 6.5 0 0 1-13 0c0-3.7 2.8-7.4 7.7-12.7z" fill="#fff"/>' },
+  { code:'CAMERA_SURVEY', label:'Keşif / Ölçüm', svg:'<path d="M9 4.5L7.4 6.5H4.8A1.8 1.8 0 0 0 3 8.3v9.4a1.8 1.8 0 0 0 1.8 1.8h14.4a1.8 1.8 0 0 0 1.8-1.8V8.3a1.8 1.8 0 0 0-1.8-1.8h-2.6L15 4.5H9zm3 4.3a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4z" fill="#fff"/>' },
+  { code:'PIN_STAR', label:'Önemli Nokta', svg:'<path d="M12 3.3l2.6 5.4 6 .9-4.3 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.3-4.2 6-.9L12 3.3z" fill="#fff"/>' },
+  { code:'SHIELD_SAFE', label:'Güvenlik / İSG', svg:'<path d="M12 3L4.5 6.2v5.4c0 4.8 3.2 8.9 7.5 10.2 4.3-1.3 7.5-5.4 7.5-10.2V6.2L12 3z" fill="#fff"/>' },
+  { code:'TRUCK_CREW', label:'Saha Ekibi', svg:'<path d="M3 6.5h11v8.5H3V6.5zm11 2.5h3.8l2.2 2.8V15h-6V9z" fill="#fff"/><circle cx="7.2" cy="17.2" r="2.1" fill="#fff"/><circle cx="16.8" cy="17.2" r="2.1" fill="#fff"/>' },
+  { code:'COMMENT_NOTE', label:'Saha Notu', svg:'<path d="M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-4.5 3.5V6.5A1.5 1.5 0 0 1 6 5z" fill="#fff"/>' },
+];
+const COLOR_PRESETS = ['#0284C7','#10B981','#8B5CF6','#EF4444','#F59E0B','#06B6D4','#EA580C','#EC4899'];
+const FIELD_TYPES = [
+  { type:'CASCADING_DROPDOWN', label:'Kademeli Liste' },
+  { type:'DROPDOWN', label:'Açılır Liste' },
+  { type:'RADIO', label:'Radyo Buton' },
+  { type:'TEXT', label:'Metin Kutusu' },
+  { type:'TEXTAREA', label:'Çok Satırlı Metin' },
+  { type:'NUMBER', label:'Sayısal Giriş' },
+  { type:'DATE', label:'Tarih' },
+  { type:'CHECKBOX', label:'Onay Kutusu' },
+];
+const ENUM_CONFIGS = {
+  PHOTO_QUALITY_LEVEL: ['MAXIMUM','HIGH','BALANCED','COMPACT'],
+  SYNC_MIN_NETWORK_TYPE: ['ANY','CELLULAR_3G','CELLULAR_4G','WIFI_ONLY'],
+  TELEMETRY_MIN_LOG_LEVEL: ['TRACE','DEBUG','INFO','WARN','ERROR','FATAL'],
+  SERVER_VALIDATION_MODE: ['WARN','STRICT'],
+};
+const TABS = [
+  { id:'tasks', label:'1. Görev & Form Tasarımcısı (Drag & Drop)' },
+  { id:'taskTypes', label:'2. Görev Türleri (Renk & 16 İkon)' },
+  { id:'roles', label:'3. Roller & Görev Yetkileri (Select-Move)' },
+  { id:'usersOrgs', label:'4. Kullanıcılar & Konum Birimleri' },
+  { id:'dropdowns', label:'5. Kademeli Liste (IT_DROPDOWN_ITEM)' },
+  { id:'configs', label:'6. Sistem Ayarları (IT_APP_CONFIG)' },
+];
+
+// ==================== State ====================
+let apiBase = window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:5000';
+let isLiveApi = false;
+let activeTab = 'tasks';
+let state = {
+  configs: [], orgUnits: [], roles: [], userRoleScopes: [], userConfigs: [],
+  taskTypes: [], tasks: [], taskRoleAccess: [], dropdownItems: []
+};
+let selectedTaskId = null;
+let selectedFieldId = null;
+let selectedTaskTypeId = null;
+let selectedRoleId = null;
+let selectedAvailTaskIds = new Set();
+let selectedAssignedTaskIds = new Set();
+let selectedOrgId = null;
+let selectedL1 = null, selectedL2 = null;
+let cfgSearch = '';
+let dragPayload = null;
+
+function pinSvgHtml(iconCode, color, sz=28) {
+  const ic = MAP_ICONS.find(x => x.code === iconCode) || MAP_ICONS[0];
+  const tip = Math.max(5, Math.round(sz * 0.22));
+  const svgSz = Math.round(sz * 0.56);
+  return `<div style="display:inline-flex;flex-direction:column;align-items:center;width:${sz}px;">
+    <div style="width:${sz}px;height:${sz}px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;">
+      <svg width="${svgSz}" height="${svgSz}" viewBox="0 0 24 24">${ic.svg}</svg>
+    </div>
+    <div style="width:0;height:0;margin-top:-2px;border-left:${tip-1}px solid transparent;border-right:${tip-1}px solid transparent;border-top:${tip}px solid ${color};"></div>
+  </div>`;
+}
+
+function showToast(msg, isErr=false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (isErr ? ' err' : '');
+  setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function getDemoSnapshot() {
+  return {
+    configs: [
+      { configKey:'AUTH_ENABLED', configValue:'false', valueType:'BOOLEAN', category:'AUTH', description:'LDAP + SMS doğrulama zorunluluğu' },
+      { configKey:'MAP_NEARBY_RADIUS_METERS', configValue:'5000', valueType:'INTEGER', category:'MAP', description:'Yakın DB kayıt yarıçapı (metre)' },
+      { configKey:'MAP_NEARBY_MAX_RECORDS', configValue:'200', valueType:'INTEGER', category:'MAP', description:'Haritada gösterilecek maks DB kaydı' },
+      { configKey:'PHOTO_QUALITY_LEVEL', configValue:'BALANCED', valueType:'STRING', category:'PHOTO', description:'Fotoğraf sıkıştırma seviyesi' },
+      { configKey:'GPS_REQUIRED_ACCURACY_METERS', configValue:'15.0', valueType:'DECIMAL', category:'GPS', description:'Hedef yatay GPS doğruluğu (m)' },
+      { configKey:'SYNC_MIN_NETWORK_TYPE', configValue:'CELLULAR_4G', valueType:'STRING', category:'SYNC', description:'Otomatik aktarım min. ağ türü' },
+      { configKey:'SERVER_VALIDATION_MODE', configValue:'WARN', valueType:'STRING', category:'VALIDATION', description:'Sunucu tarafı doğrulama modu (WARN / STRICT)' },
+      { configKey:'SHOW_DEBUG_TABS', configValue:'false', valueType:'BOOLEAN', category:'DEBUG', description:'GNSS & Ağ debug sekmeleri' },
+    ],
+    orgUnits: [
+      { id:1, parentId:null, scopeType:'GENEL', code:'GENEL_MERKEZ', name:'Genel Merkez', isActive:true },
+      { id:10, parentId:1, scopeType:'BOLGE', code:'BOLGE_IC_ANADOLU', name:'İç Anadolu Bölgesi', isActive:true },
+      { id:101, parentId:10, scopeType:'IL', code:'IL_ANKARA', name:'Ankara İli', isActive:true },
+      { id:1011, parentId:101, scopeType:'MUDURLUK', code:'MUD_ANKARA_CANKAYA', name:'Çankaya İşletme Müd.', isActive:true },
+    ],
+    roles: [
+      { id:1, code:'ADMIN', name:'Yönetici (Admin)', description:'Tam yetki', canViewAllInScope:true, canDeleteAnyInScope:true, showDebugTabs:true, isActive:true },
+      { id:3, code:'NORMAL_USER', name:'Saha Kullanıcısı', description:'Standart saha personeli', canViewAllInScope:true, canDeleteAnyInScope:false, showDebugTabs:false, isActive:true },
+      { id:4, code:'FIELD_PRIVATE', name:'Saha (Sadece Kendi)', description:'Sadece kendi kayıtlarını görür', canViewAllInScope:false, canDeleteAnyInScope:false, showDebugTabs:false, isActive:true },
+    ],
+    userRoleScopes: [
+      { id:1, username:'TEST_USER', roleId:1, orgUnitId:1, isActive:true },
+      { id:2, username:'il.ankara', roleId:3, orgUnitId:101, isActive:true },
+      { id:3, username:'saha.gizli', roleId:4, orgUnitId:101, isActive:true },
+    ],
+    userConfigs: [],
+    taskTypes: [
+      { id:1, code:'IS_EMRI', name:'İş Emri', colorHex:'#0284C7', iconCode:'FAULT_WRENCH', sortOrder:10 },
+      { id:2, code:'BILGI', name:'Bilgi', colorHex:'#10B981', iconCode:'INFO_CIRCLE', sortOrder:20 },
+      { id:3, code:'DENETIM', name:'Denetim / Kontrol', colorHex:'#8B5CF6', iconCode:'AUDIT_CHECK', sortOrder:30 },
+    ],
+    tasks: [
+      {
+        id:1001, taskTypeId:1, taskTypeCode:'IS_EMRI', taskTypeName:'İş Emri', taskTypeColorHex:'#0284C7', taskTypeIconCode:'FAULT_WRENCH',
+        code:'TASK_INFRA_FAULT', name:'Altyapı Arıza İş Emri', description:'Kademeli arıza seçimi ve aciliyet.',
+        minPhotoCount:1, showAmountCost:true, sortOrder:10,
+        fields:[
+          { id:10011, taskId:1001, code:'FAULT_TREE', label:'Katman ve Arıza', fieldType:'CASCADING_DROPDOWN', sortOrder:10, isRequired:true },
+          { id:10012, taskId:1001, code:'ASSET_CODE', label:'Direk / Ekipman No', fieldType:'TEXT', sortOrder:20, isRequired:false, placeholder:'Örn: DRK-4021' },
+          { id:10013, taskId:1001, code:'PRIORITY', label:'Aciliyet', fieldType:'RADIO', sortOrder:30, isRequired:true, defaultValue:'Orta', optionsJson:'["Düşük","Orta","Acil"]' },
+          { id:10014, taskId:1001, code:'URGENT_REASON', label:'Acil Müdahale Nedeni', fieldType:'TEXT', sortOrder:40, isRequired:true, parentFieldId:10013, visibleWhenValue:'Acil' },
+        ]
+      },
+      {
+        id:1003, taskTypeId:2, taskTypeCode:'BILGI', taskTypeName:'Bilgi', taskTypeColorHex:'#10B981', taskTypeIconCode:'INFO_CIRCLE',
+        code:'TASK_QUICK_INFO', name:'Hızlı Saha Bilgi Girişi', description:'Başlık, bilgi türü ve ölçüm.',
+        minPhotoCount:1, showAmountCost:false, sortOrder:20,
+        fields:[
+          { id:10031, taskId:1003, code:'INFO_TITLE', label:'Bilgi Başlığı', fieldType:'TEXT', sortOrder:10, isRequired:true },
+          { id:10032, taskId:1003, code:'INFO_CATEGORY', label:'Bilgi Türü', fieldType:'DROPDOWN', sortOrder:20, isRequired:true, optionsJson:'["Kazı Çalışması","Yeni Yapı","Engel / Risk","Diğer"]' },
+          { id:10034, taskId:1003, code:'MEASURE_VAL', label:'Ölçüm / Mesafe', fieldType:'NUMBER', sortOrder:30, isRequired:false, unitLabel:'m' },
+        ]
+      }
+    ],
+    taskRoleAccess: [
+      { taskId:1001, roleId:1, orgUnitId:null, canCreate:true, canView:true },
+      { taskId:1003, roleId:1, orgUnitId:null, canCreate:true, canView:true },
+      { taskId:1001, roleId:3, orgUnitId:null, canCreate:true, canView:true },
+    ],
+    dropdownItems: [
+      { id:100, parentId:null, levelNo:1, code:'CABINET', name:'Street Cabinet', sortOrder:10, isActive:true, currencyCode:'USD' },
+      { id:110, parentId:100, levelNo:2, code:'CAB_DOOR', name:'Door Damage', sortOrder:10, isActive:true, defaultUnitCost:120, currencyCode:'USD' },
+      { id:111, parentId:110, levelNo:3, code:'CAB_HINGE', name:'Hinge Broken', sortOrder:10, isActive:true, defaultUnitCost:45, currencyCode:'USD' },
+    ]
+  };
+}
+
+// ==================== API Helpers ====================
+async function apiFetch(path, opts={}) {
+  const url = apiBase.replace(/\/+$/,'') + path;
+  const res = await fetch(url, {
+    headers: { 'Content-Type':'application/json', 'X-Test-Username':'TEST_USER', ...(opts.headers||{}) },
+    ...opts
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+async function loadSnapshot() {
+  apiBase = document.getElementById('apiBaseInput').value.trim() || apiBase;
+  const pill = document.getElementById('connPill');
+  try {
+    state = await apiFetch('/api/v1/admin/snapshot');
+    isLiveApi = true;
+    pill.className = 'pill live';
+    pill.innerHTML = '<span class="dot"></span><span>Canlı API Bağlı</span>';
+    showToast('Oracle / API yapılandırması yüklendi.');
+  } catch (e) {
+    isLiveApi = false;
+    state = getDemoSnapshot();
+    pill.className = 'pill offline';
+    pill.innerHTML = '<span class="dot"></span><span>Çevrimdışı / Demo Mod</span>';
+  }
+  if (!selectedTaskId && state.tasks.length) selectedTaskId = state.tasks[0].id;
+  if (!selectedTaskTypeId && state.taskTypes.length) selectedTaskTypeId = state.taskTypes[0].id;
+  if (!selectedRoleId && state.roles.length) selectedRoleId = state.roles[0].id;
+  if (!selectedOrgId && state.orgUnits.length) selectedOrgId = state.orgUnits[0].id;
+  render();
+}
+
+async function saveToApi(path, body, successMsg, method='POST') {
+  if (!isLiveApi) {
+    showToast(successMsg + ' (Yerel taslak — SQL Dışa Aktar ile Oracle\'a uygulayabilirsiniz)');
+    render();
+    return;
+  }
+  try {
+    await apiFetch(path, { method, body: body != null ? JSON.stringify(body) : undefined });
+    showToast(successMsg);
+    await loadSnapshot();
+  } catch (e) {
+    showToast('Kayıt hatası: ' + e.message, true);
+  }
+}
+
+// ==================== Render Tabs & Router ====================
+function render() {
+  document.getElementById('tabBar').innerHTML = TABS.map(t =>
+    `<button class="tab ${activeTab===t.id?'active':''}" onclick="activeTab='${t.id}';render()">${t.label}</button>`
+  ).join('');
+  const root = document.getElementById('appRoot');
+  if (activeTab === 'tasks') root.innerHTML = renderTasksTab();
+  else if (activeTab === 'taskTypes') root.innerHTML = renderTaskTypesTab();
+  else if (activeTab === 'roles') root.innerHTML = renderRolesTab();
+  else if (activeTab === 'usersOrgs') root.innerHTML = renderUsersOrgsTab();
+  else if (activeTab === 'dropdowns') root.innerHTML = renderDropdownsTab();
+  else if (activeTab === 'configs') root.innerHTML = renderConfigsTab();
+}
+
+// ==================== TAB 1: Tasks & Drag-Drop Form Builder ====================
+function renderTasksTab() {
+  const task = state.tasks.find(t => t.id === selectedTaskId) || state.tasks[0] || null;
+  if (task) selectedTaskId = task.id;
+  const fields = task ? [...(task.fields||[])].sort((a,b)=>a.sortOrder-b.sortOrder) : [];
+  const activeField = fields.find(f => f.id === selectedFieldId) || null;
+
+  const taskListHtml = state.tasks.map(t => {
+    const tt = state.taskTypes.find(x => x.id === t.taskTypeId) || { colorHex: t.taskTypeColorHex||'#0284C7', iconCode: t.taskTypeIconCode||'INFO_CIRCLE' };
+    return `<div class="list-item ${task && t.id===task.id?'selected':''}" onclick="selectedTaskId=${t.id};selectedFieldId=null;render()">
+      ${pinSvgHtml(tt.iconCode, tt.colorHex, 24)}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</div>
+        <div style="font-size:10.5px;color:var(--muted);">${esc(t.code)} • ${(t.fields||[]).length} alan • Min ${t.minPhotoCount} foto</div>
+      </div>
+    </div>`;
+  }).join('');
+
+  const paletteHtml = FIELD_TYPES.map(ft =>
+    `<div class="palette-item" draggable="true"
+      ondragstart="dragPayload={kind:'NEW_FIELD',fieldType:'${ft.type}'}"
+      onclick="addFieldToTask('${ft.type}')">
+      <span>${ft.label}</span><span style="color:#38bdf8;">+</span>
+    </div>`
+  ).join('');
+
+  const canvasFieldsHtml = fields.length === 0
+    ? `<div style="text-align:center;color:var(--muted);padding:36px 12px;font-size:12.5px;">Sol paletten bir alan sürükleyip buraya bırakın veya tıklayın.</div>`
+    : fields.map((f, idx) => {
+        const parent = f.parentFieldId ? fields.find(p => p.id === f.parentFieldId) : null;
+        return `<div class="list-item ${activeField && activeField.id===f.id?'selected':''}"
+          draggable="true"
+          ondragstart="dragPayload={kind:'REORDER_FIELD',index:${idx}}"
+          ondragover="event.preventDefault();this.classList.add('drag-over')"
+          ondragleave="this.classList.remove('drag-over')"
+          ondrop="onDropFieldCanvas(event, ${idx})"
+          onclick="selectedFieldId=${f.id};render()">
+          <span class="drag-handle" title="Sürükle-Bırak Sırala">⋮⋮</span>
+          <div style="flex:1;min-width:0;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:12.5px;">${esc(f.label)}</strong>
+              <span class="badge">${f.fieldType}</span>
+              ${f.isRequired ? '<span class="badge req">Zorunlu *</span>' : ''}
+              ${parent ? `<span class="badge cond">Koşullu: ${esc(parent.code)} = ${esc(f.visibleWhenValue)}</span>` : ''}
+            </div>
+            <div style="font-size:10.5px;color:var(--muted);margin-top:2px;">
+              Kod: <code>${esc(f.code)}</code> • Sıra: ${f.sortOrder} ${f.unitLabel ? '• Birim: '+esc(f.unitLabel) : ''}
+            </div>
+          </div>
+          <button class="btn sm danger" onclick="event.stopPropagation();removeField(${f.id})">Sil</button>
+        </div>`;
+      }).join('');
+
+  let fieldInspectorHtml = `<div style="color:var(--muted);font-size:12px;padding:16px 0;">Özelliklerini düzenlemek için ortadaki formdan bir alana tıklayın.</div>`;
+  if (activeField) {
+    let opts = [];
+    try { opts = activeField.optionsJson ? JSON.parse(activeField.optionsJson) : []; } catch {}
+    const needsOpts = activeField.fieldType === 'DROPDOWN' || activeField.fieldType === 'RADIO';
+    const parentChoices = fields.filter(p => p.id !== activeField.id);
+    fieldInspectorHtml = `
+      <div class="field"><label>Alan Etiketi (LABEL)</label><input class="input" value="${esc(activeField.label)}" oninput="patchField(${activeField.id},'label',this.value)" /></div>
+      <div class="row">
+        <div class="field"><label>Kod (CODE)</label><input class="input" value="${esc(activeField.code)}" oninput="patchField(${activeField.id},'code',this.value.toUpperCase())" /></div>
+        <div class="field"><label>Tür (FIELD_TYPE)</label>
+          <select onchange="patchField(${activeField.id},'fieldType',this.value);render()">
+            ${FIELD_TYPES.map(ft=>`<option value="${ft.type}" ${activeField.fieldType===ft.type?'selected':''}>${ft.type}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <label class="switch-row"><span>Zorunlu Alan (IS_REQUIRED)</span>
+        <input type="checkbox" ${activeField.isRequired?'checked':''} onchange="patchField(${activeField.id},'isRequired',this.checked);render()" />
+      </label>
+      <div class="row">
+        <div class="field"><label>Placeholder</label><input class="input" value="${esc(activeField.placeholder||'')}" oninput="patchField(${activeField.id},'placeholder',this.value||null)" /></div>
+        <div class="field"><label>Varsayılan Değer</label><input class="input" value="${esc(activeField.defaultValue||'')}" oninput="patchField(${activeField.id},'defaultValue',this.value||null)" /></div>
+      </div>
+      ${activeField.fieldType==='NUMBER' ? `
+        <div class="row">
+          <div class="field"><label>Birim (UNIT_LABEL)</label><input class="input" value="${esc(activeField.unitLabel||'')}" oninput="patchField(${activeField.id},'unitLabel',this.value||null)" /></div>
+          <div class="field"><label>Min Değer</label><input class="input" type="number" value="${activeField.minValue??''}" oninput="patchField(${activeField.id},'minValue',this.value===''?null:Number(this.value))" /></div>
+          <div class="field"><label>Max Değer</label><input class="input" type="number" value="${activeField.maxValue??''}" oninput="patchField(${activeField.id},'maxValue',this.value===''?null:Number(this.value))" /></div>
+        </div>` : ''}
+      ${activeField.fieldType==='CASCADING_DROPDOWN' ? `
+        <div class="field"><label>Kök Kategori (DROPDOWN_ROOT_ID — boş = tümü)</label>
+          <select onchange="patchField(${activeField.id},'dropdownRootId',this.value?Number(this.value):null)">
+            <option value="">Tümü (Tüm 1. Seviye)</option>
+            ${state.dropdownItems.filter(d=>d.levelNo===1).map(d=>`<option value="${d.id}" ${activeField.dropdownRootId===d.id?'selected':''}>${esc(d.name)} (${d.id})</option>`).join('')}
+          </select>
+        </div>` : ''}
+      ${needsOpts ? `
+        <div class="field">
+          <label>Seçenekler (OPTIONS_JSON)</label>
+          <div class="row">
+            <input id="newOptInput" class="input" placeholder="Yeni seçenek yazın..." onkeydown="if(event.key==='Enter'){addFieldOption(${activeField.id});}" />
+            <button class="btn sm primary" style="flex:0 0 auto;" onclick="addFieldOption(${activeField.id})">Ekle</button>
+          </div>
+          <div class="chip-wrap">
+            ${opts.map((o,i)=>`<span class="opt-chip">${esc(o)} <button onclick="removeFieldOption(${activeField.id},${i})">×</button></span>`).join('')}
+          </div>
+        </div>` : ''}
+      <div class="field"><label>Koşullu Üst Alan (PARENT_FIELD_ID)</label>
+        <select onchange="patchField(${activeField.id},'parentFieldId',this.value?Number(this.value):null);render()">
+          <option value="">Yok (Her zaman görünür)</option>
+          ${parentChoices.map(p=>`<option value="${p.id}" ${activeField.parentFieldId===p.id?'selected':''}>${esc(p.label)} (${esc(p.code)})</option>`).join('')}
+        </select>
+      </div>
+      ${activeField.parentFieldId ? `
+        <div class="field"><label>Görünürlük Değeri (VISIBLE_WHEN_VALUE)</label>
+          <input class="input" value="${esc(activeField.visibleWhenValue||'')}" placeholder="Örn: Acil veya Diğer" oninput="patchField(${activeField.id},'visibleWhenValue',this.value||null)" />
+        </div>` : ''}
+    `;
+  }
+
+  return `<div class="grid-3">
+    <div class="panel">
+      <div class="panel-title"><span>Görevler (${state.tasks.length})</span><button class="btn sm primary" onclick="createNewTask()">+ Yeni Görev</button></div>
+      ${taskListHtml}
+      <div class="panel-title" style="margin-top:16px;"><span>Alan Paleti (Sürükle / Tıkla)</span></div>
+      <div class="palette-grid">${paletteHtml}</div>
+    </div>
+
+    <div class="panel">
+      ${task ? `
+        <div class="panel-title">
+          <span>Görev Tanımı &amp; Form Sırası</span>
+          <button class="btn success" onclick="saveCurrentTask()">Görevi &amp; Alanları Kaydet</button>
+        </div>
+        <div class="row">
+          <div class="field"><label>Görev Adı (NAME)</label><input class="input" value="${esc(task.name)}" oninput="taskPatch('name',this.value)" /></div>
+          <div class="field"><label>Kod (CODE)</label><input class="input" value="${esc(task.code)}" oninput="taskPatch('code',this.value.toUpperCase())" /></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Görev Türü (TASK_TYPE_ID)</label>
+            <select onchange="taskPatch('taskTypeId',Number(this.value));render()">
+              ${state.taskTypes.map(tt=>`<option value="${tt.id}" ${task.taskTypeId===tt.id?'selected':''}>${esc(tt.name)} (${esc(tt.code)})</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Min Fotoğraf (MIN_PHOTO_COUNT)</label>
+            <input class="input" type="number" min="0" max="10" value="${task.minPhotoCount}" oninput="taskPatch('minPhotoCount',Math.max(0,Number(this.value)||0))" />
+          </div>
+          <div class="field"><label>Sıra (SORT_ORDER)</label>
+            <input class="input" type="number" value="${task.sortOrder}" oninput="taskPatch('sortOrder',Number(this.value)||0)" />
+          </div>
+        </div>
+        <div class="field"><label>Açıklama</label><input class="input" value="${esc(task.description||'')}" oninput="taskPatch('description',this.value)" /></div>
+        <label class="switch-row"><span>Miktar &amp; Maliyet Alanlarını Göster (Notlar &amp; Fotoğraflar her zaman açıktır)</span>
+          <input type="checkbox" ${task.showAmountCost?'checked':''} onchange="taskPatch('showAmountCost',this.checked)" />
+        </label>
+        <div class="panel-title" style="margin-top:12px;"><span>Dinamik Form Alanları — Sürükleyerek Sıralayın</span></div>
+        <div class="drop-zone" ondragover="event.preventDefault();this.classList.add('drag-active')" ondragleave="this.classList.remove('drag-active')" ondrop="onDropFieldCanvas(event, ${fields.length})">
+          ${canvasFieldsHtml}
+        </div>
+      ` : '<div style="color:var(--muted);">Görev seçin veya oluşturun.</div>'}
+    </div>
+
+    <div class="panel">
+      <div class="panel-title"><span>Seçili Alan Özellikleri</span></div>
+      ${fieldInspectorHtml}
+    </div>
+  </div>`;
+}
+
+function createNewTask() {
+  const maxId = state.tasks.reduce((m,t)=>Math.max(m,t.id), 1000);
+  const tt = state.taskTypes[0] || { id:1, code:'IS_EMRI', name:'İş Emri', colorHex:'#0284C7', iconCode:'FAULT_WRENCH' };
+  const t = {
+    id: maxId + 1, taskTypeId: tt.id, taskTypeCode: tt.code, taskTypeName: tt.name,
+    taskTypeColorHex: tt.colorHex, taskTypeIconCode: tt.iconCode,
+    code: 'TASK_NEW_' + (maxId + 1), name: 'Yeni Saha Görevi', description: '',
+    minPhotoCount: 1, showAmountCost: false, sortOrder: (state.tasks.length + 1) * 10, fields: []
+  };
+  state.tasks.push(t);
+  selectedTaskId = t.id;
+  selectedFieldId = null;
+  render();
+}
+function taskPatch(k, v) {
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  if (t) t[k] = v;
+}
+function addFieldToTask(fieldType, insertIndex=null) {
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  if (!t) return;
+  if (!t.fields) t.fields = [];
+  const allIds = state.tasks.flatMap(x => (x.fields||[]).map(f => f.id));
+  const newId = Math.max(20000, ...allIds) + 1;
+  const ftObj = FIELD_TYPES.find(x => x.type === fieldType);
+  const f = {
+    id: newId, taskId: t.id, code: fieldType + '_' + (t.fields.length + 1),
+    label: (ftObj ? ftObj.label : fieldType) + ' ' + (t.fields.length + 1),
+    fieldType, sortOrder: (t.fields.length + 1) * 10, isRequired: false,
+    optionsJson: (fieldType==='DROPDOWN'||fieldType==='RADIO') ? '["Seçenek 1","Seçenek 2"]' : null
+  };
+  if (insertIndex != null && insertIndex >= 0 && insertIndex < t.fields.length) t.fields.splice(insertIndex, 0, f);
+  else t.fields.push(f);
+  t.fields.forEach((x,i) => x.sortOrder = (i+1)*10);
+  selectedFieldId = f.id;
+  render();
+}
+function onDropFieldCanvas(ev, targetIdx) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (!dragPayload) return;
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  if (!t) return;
+  if (dragPayload.kind === 'NEW_FIELD') {
+    addFieldToTask(dragPayload.fieldType, targetIdx);
+  } else if (dragPayload.kind === 'REORDER_FIELD') {
+    const arr = [...t.fields].sort((a,b)=>a.sortOrder-b.sortOrder);
+    const [moved] = arr.splice(dragPayload.index, 1);
+    arr.splice(targetIdx, 0, moved);
+    arr.forEach((x,i) => x.sortOrder = (i+1)*10);
+    t.fields = arr;
+    render();
+  }
+  dragPayload = null;
+}
+function patchField(id, k, v) {
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  const f = t?.fields?.find(x => x.id === id);
+  if (f) f[k] = v;
+}
+function removeField(id) {
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  if (!t) return;
+  t.fields = t.fields.filter(f => f.id !== id);
+  t.fields.forEach((x,i) => x.sortOrder = (i+1)*10);
+  if (selectedFieldId === id) selectedFieldId = null;
+  render();
+}
+function addFieldOption(fieldId) {
+  const inp = document.getElementById('newOptInput');
+  const val = inp?.value.trim();
+  if (!val) return;
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  const f = t?.fields?.find(x => x.id === fieldId);
+  if (!f) return;
+  let arr = [];
+  try { arr = f.optionsJson ? JSON.parse(f.optionsJson) : []; } catch {}
+  arr.push(val);
+  f.optionsJson = JSON.stringify(arr);
+  render();
+}
+function removeFieldOption(fieldId, idx) {
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  const f = t?.fields?.find(x => x.id === fieldId);
+  if (!f) return;
+  let arr = [];
+  try { arr = f.optionsJson ? JSON.parse(f.optionsJson) : []; } catch {}
+  arr.splice(idx, 1);
+  f.optionsJson = JSON.stringify(arr);
+  render();
+}
+function saveCurrentTask() {
+  const t = state.tasks.find(x => x.id === selectedTaskId);
+  if (!t) return;
+  saveToApi('/api/v1/admin/tasks', t, `"${t.name}" görevi ve ${t.fields.length} alanı kaydedildi.`);
+}
+
+// ==================== TAB 2: Task Types (Color + 16 Icon Picker + Drag Sort) ====================
+function renderTaskTypesTab() {
+  const sorted = [...state.taskTypes].sort((a,b)=>a.sortOrder-b.sortOrder);
+  const cur = sorted.find(x => x.id === selectedTaskTypeId) || sorted[0] || null;
+  if (cur) selectedTaskTypeId = cur.id;
+
+  const listHtml = sorted.map((tt, idx) => `
+    <div class="list-item ${cur && cur.id===tt.id?'selected':''}"
+      draggable="true"
+      ondragstart="dragPayload={kind:'TASK_TYPE',index:${idx}}"
+      ondragover="event.preventDefault();this.classList.add('drag-over')"
+      ondragleave="this.classList.remove('drag-over')"
+      ondrop="onDropTaskType(event, ${idx})"
+      onclick="selectedTaskTypeId=${tt.id};render()">
+      <span class="drag-handle">⋮⋮</span>
+      ${pinSvgHtml(tt.iconCode||'INFO_CIRCLE', tt.colorHex||'#0284C7', 30)}
+      <div style="flex:1;">
+        <div style="font-size:13px;font-weight:700;">${esc(tt.name)}</div>
+        <div style="font-size:11px;color:var(--muted);"><code>${esc(tt.code)}</code> • <code>${esc(tt.iconCode||'INFO_CIRCLE')}</code> • Sıra: ${tt.sortOrder}</div>
+      </div>
+    </div>
+  `).join('');
+
+  const editorHtml = cur ? `
+    <div class="panel-title">
+      <span>Görev Türü Düzenle</span>
+      <button class="btn success" onclick="saveTaskType(${cur.id})">Görev Türünü Kaydet</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:16px;padding:14px;background:var(--surface-3);border:1px solid var(--border);border-radius:12px;margin-bottom:14px;">
+      ${pinSvgHtml(cur.iconCode||'INFO_CIRCLE', cur.colorHex||'#0284C7', 46)}
+      <div>
+        <div style="font-size:16px;font-weight:800;">${esc(cur.name)}</div>
+        <div style="font-size:12px;color:var(--muted);">Harita Pin Önizlemesi • Renk: <code>${esc(cur.colorHex)}</code> • İkon: <code>${esc(cur.iconCode||'INFO_CIRCLE')}</code></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="field"><label>Ad (NAME)</label><input class="input" value="${esc(cur.name)}" oninput="patchTaskType(${cur.id},'name',this.value)" /></div>
+      <div class="field"><label>Kod (CODE)</label><input class="input" value="${esc(cur.code)}" oninput="patchTaskType(${cur.id},'code',this.value.toUpperCase())" /></div>
+      <div class="field"><label>Sıra (SORT_ORDER)</label><input class="input" type="number" value="${cur.sortOrder}" oninput="patchTaskType(${cur.id},'sortOrder',Number(this.value)||0)" /></div>
+    </div>
+    <div class="field">
+      <label>Renk Seçimi (COLOR_HEX)</label>
+      <div class="color-row">
+        <input type="color" value="${cur.colorHex||'#0284C7'}" style="width:44px;height:36px;border:none;background:transparent;cursor:pointer;" oninput="patchTaskType(${cur.id},'colorHex',this.value);render()" />
+        <input class="input" style="width:120px;font-family:monospace;" value="${esc(cur.colorHex||'#0284C7')}" oninput="patchTaskType(${cur.id},'colorHex',this.value);render()" />
+        ${COLOR_PRESETS.map(c=>`<div class="color-swatch ${(cur.colorHex||'').toUpperCase()===c?'active':''}" style="background:${c}" onclick="patchTaskType(${cur.id},'colorHex','${c}');render()"></div>`).join('')}
+      </div>
+    </div>
+    <div class="field">
+      <label>Harita İkonu Seçin (ICON_CODE — 16 Vektör İkon)</label>
+      <div class="icon-grid">
+        ${MAP_ICONS.map(ic => `
+          <div class="icon-opt ${(cur.iconCode||'INFO_CIRCLE')===ic.code?'active':''}" onclick="patchTaskType(${cur.id},'iconCode','${ic.code}');render()">
+            ${pinSvgHtml(ic.code, cur.colorHex||'#0284C7', 26)}
+            <strong>${ic.label}</strong>
+            <span style="font-size:8.5px;opacity:0.75;">${ic.code}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  return `<div class="grid-2">
+    <div class="panel">
+      <div class="panel-title"><span>Görev Türleri (Sürükle-Bırak Sırala)</span><button class="btn sm primary" onclick="createNewTaskType()">+ Yeni Tür</button></div>
+      ${listHtml}
+    </div>
+    <div class="panel">${editorHtml}</div>
+  </div>`;
+}
+function createNewTaskType() {
+  const maxId = state.taskTypes.reduce((m,t)=>Math.max(m,t.id), 0);
+  const tt = { id: maxId+1, code:'TUR_'+(maxId+1), name:'Yeni Görev Türü', colorHex:'#EA580C', iconCode:'PIN_STAR', sortOrder:(state.taskTypes.length+1)*10 };
+  state.taskTypes.push(tt);
+  selectedTaskTypeId = tt.id;
+  render();
+}
+function patchTaskType(id, k, v) {
+  const tt = state.taskTypes.find(x => x.id === id);
+  if (tt) tt[k] = v;
+}
+function onDropTaskType(ev, targetIdx) {
+  ev.preventDefault();
+  if (!dragPayload || dragPayload.kind !== 'TASK_TYPE') return;
+  const arr = [...state.taskTypes].sort((a,b)=>a.sortOrder-b.sortOrder);
+  const [moved] = arr.splice(dragPayload.index, 1);
+  arr.splice(targetIdx, 0, moved);
+  arr.forEach((x,i) => x.sortOrder = (i+1)*10);
+  state.taskTypes = arr;
+  dragPayload = null;
+  render();
+}
+function saveTaskType(id) {
+  const tt = state.taskTypes.find(x => x.id === id);
+  if (tt) saveToApi('/api/v1/admin/task-types', tt, `"${tt.name}" görev türü kaydedildi.`);
+}
+
+// ==================== TAB 3: Roles & Dual-List Select-Move Task Access ====================
+function renderRolesTab() {
+  const role = state.roles.find(r => r.id === selectedRoleId) || state.roles[0] || null;
+  if (role) selectedRoleId = role.id;
+
+  const assignedEntries = role ? state.taskRoleAccess.filter(a => a.roleId === role.id) : [];
+  const assignedIds = new Set(assignedEntries.map(a => a.taskId));
+  const availTasks = state.tasks.filter(t => !assignedIds.has(t.id));
+  const assignedTasks = state.tasks.filter(t => assignedIds.has(t.id));
+
+  return `<div class="grid-2">
+    <div class="panel">
+      <div class="panel-title"><span>Roller (${state.roles.length})</span><button class="btn sm primary" onclick="createNewRole()">+ Yeni Rol</button></div>
+      ${state.roles.map(r => `
+        <div class="list-item ${role && r.id===role.id?'selected':''}" onclick="selectedRoleId=${r.id};selectedAvailTaskIds.clear();selectedAssignedTaskIds.clear();render()">
+          <div style="flex:1;">
+            <div style="font-size:13px;font-weight:700;">${esc(r.name)} <span class="badge">${esc(r.code)}</span></div>
+            <div style="font-size:10.5px;color:var(--muted);">
+              ${r.canViewAllInScope?'Kapsam Görünür':'Sadece Kendi'} • ${r.canDeleteAnyInScope?'Admin Silme':'Sahibi Siler'} • ${r.showDebugTabs?'Debug Açık':'Debug Kapalı'}
+            </div>
+          </div>
+        </div>
+      `).join('')}
+
+      ${role ? `
+        <div class="panel-title" style="margin-top:14px;"><span>Rol Ayarları</span><button class="btn sm success" onclick="saveRole(${role.id})">Rolü Kaydet</button></div>
+        <div class="row">
+          <div class="field"><label>Rol Adı</label><input class="input" value="${esc(role.name)}" oninput="patchRole(${role.id},'name',this.value)" /></div>
+          <div class="field"><label>Kod</label><input class="input" value="${esc(role.code)}" oninput="patchRole(${role.id},'code',this.value.toUpperCase())" /></div>
+        </div>
+        <div class="field"><label>Açıklama</label><input class="input" value="${esc(role.description||'')}" oninput="patchRole(${role.id},'description',this.value)" /></div>
+        <label class="switch-row"><span>Kapsamdaki Tüm Kayıtları Gör (CAN_VIEW_ALL_IN_SCOPE)</span><input type="checkbox" ${role.canViewAllInScope?'checked':''} onchange="patchRole(${role.id},'canViewAllInScope',this.checked)" /></label>
+        <label class="switch-row"><span>Kapsamdaki Her Kaydı Silebilir (CAN_DELETE_ANY_IN_SCOPE)</span><input type="checkbox" ${role.canDeleteAnyInScope?'checked':''} onchange="patchRole(${role.id},'canDeleteAnyInScope',this.checked)" /></label>
+        <label class="switch-row"><span>GNSS &amp; Ağ Debug Sekmeleri (SHOW_DEBUG_TABS)</span><input type="checkbox" ${role.showDebugTabs?'checked':''} onchange="patchRole(${role.id},'showDebugTabs',this.checked)" /></label>
+      ` : ''}
+    </div>
+
+    <div class="panel">
+      ${role ? `
+        <div class="panel-title">
+          <span>"${esc(role.name)}" Rolüne Görev Atama (Select-Move / Sürükle-Bırak)</span>
+          <button class="btn success" onclick="saveRoleTaskAccess(${role.id})">Görev Yetkilerini Kaydet</button>
+        </div>
+        <div class="dual-wrap">
+          <div class="dual-box" ondragover="event.preventDefault();this.classList.add('drag-active')" ondragleave="this.classList.remove('drag-active')" ondrop="onDropRoleTask(event,'REMOVE')">
+            <div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:8px;">Atanmamış Görevler (${availTasks.length})</div>
+            ${availTasks.map(t => `
+              <div class="list-item ${selectedAvailTaskIds.has(t.id)?'selected':''}" draggable="true"
+                ondragstart="dragPayload={kind:'ROLE_TASK',taskId:${t.id},from:'AVAIL'}"
+                onclick="toggleSet(selectedAvailTaskIds,${t.id});render()">
+                <span style="flex:1;font-size:12px;font-weight:600;">${esc(t.name)}</span>
+                <span class="badge">${esc(t.taskTypeCode)}</span>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="dual-mid">
+            <button class="btn primary" title="Seçiliyi Ekle" onclick="moveRoleTasks('ADD_SELECTED')">→</button>
+            <button class="btn" title="Seçiliyi Çıkar" onclick="moveRoleTasks('REMOVE_SELECTED')">←</button>
+            <button class="btn" title="Tümünü Ekle" onclick="moveRoleTasks('ADD_ALL')">⇒</button>
+            <button class="btn danger" title="Tümünü Çıkar" onclick="moveRoleTasks('REMOVE_ALL')">⇐</button>
+          </div>
+
+          <div class="dual-box" ondragover="event.preventDefault();this.classList.add('drag-active')" ondragleave="this.classList.remove('drag-active')" ondrop="onDropRoleTask(event,'ADD')">
+            <div style="font-size:11.5px;font-weight:700;color:#34d399;margin-bottom:8px;">Role Atanan Görevler (${assignedTasks.length})</div>
+            ${assignedTasks.map(t => {
+              const entry = assignedEntries.find(a => a.taskId === t.id);
+              return `<div class="list-item ${selectedAssignedTaskIds.has(t.id)?'selected':''}" draggable="true"
+                ondragstart="dragPayload={kind:'ROLE_TASK',taskId:${t.id},from:'ASSIGNED'}"
+                onclick="toggleSet(selectedAssignedTaskIds,${t.id});render()">
+                <div style="flex:1;">
+                  <div style="font-size:12px;font-weight:700;">${esc(t.name)}</div>
+                  <div style="display:flex;gap:10px;margin-top:4px;font-size:11px;color:var(--muted);" onclick="event.stopPropagation()">
+                    <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" ${entry.canCreate?'checked':''} onchange="patchRoleAccess(${role.id},${t.id},'canCreate',this.checked)" /> Oluştur</label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" ${entry.canView?'checked':''} onchange="patchRoleAccess(${role.id},${t.id},'canView',this.checked)" /> Gör</label>
+                  </div>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  </div>`;
+}
+function toggleSet(s, id) { if (s.has(id)) s.delete(id); else s.add(id); }
+function createNewRole() {
+  const maxId = state.roles.reduce((m,r)=>Math.max(m,r.id), 0);
+  const r = { id:maxId+1, code:'ROLE_'+(maxId+1), name:'Yeni Rol', description:'', canViewAllInScope:true, canDeleteAnyInScope:false, showDebugTabs:false, isActive:true };
+  state.roles.push(r);
+  selectedRoleId = r.id;
+  render();
+}
+function patchRole(id, k, v) { const r = state.roles.find(x=>x.id===id); if (r) r[k] = v; }
+function saveRole(id) { const r = state.roles.find(x=>x.id===id); if (r) saveToApi('/api/v1/admin/roles', r, `"${r.name}" rolü kaydedildi.`); }
+function patchRoleAccess(roleId, taskId, k, v) {
+  const e = state.taskRoleAccess.find(a => a.roleId===roleId && a.taskId===taskId);
+  if (e) e[k] = v;
+}
+function moveRoleTasks(action) {
+  const rId = selectedRoleId;
+  if (!rId) return;
+  if (action === 'ADD_SELECTED') {
+    selectedAvailTaskIds.forEach(tId => {
+      if (!state.taskRoleAccess.some(a => a.roleId===rId && a.taskId===tId))
+        state.taskRoleAccess.push({ taskId:tId, roleId:rId, orgUnitId:null, canCreate:true, canView:true });
+    });
+    selectedAvailTaskIds.clear();
+  } else if (action === 'REMOVE_SELECTED') {
+    state.taskRoleAccess = state.taskRoleAccess.filter(a => !(a.roleId===rId && selectedAssignedTaskIds.has(a.taskId)));
+    selectedAssignedTaskIds.clear();
+  } else if (action === 'ADD_ALL') {
+    state.tasks.forEach(t => {
+      if (!state.taskRoleAccess.some(a => a.roleId===rId && a.taskId===t.id))
+        state.taskRoleAccess.push({ taskId:t.id, roleId:rId, orgUnitId:null, canCreate:true, canView:true });
+    });
+  } else if (action === 'REMOVE_ALL') {
+    state.taskRoleAccess = state.taskRoleAccess.filter(a => a.roleId !== rId);
+  }
+  render();
+}
+function onDropRoleTask(ev, dir) {
+  ev.preventDefault();
+  if (!dragPayload || dragPayload.kind !== 'ROLE_TASK') return;
+  const rId = selectedRoleId;
+  if (dir === 'ADD' && !state.taskRoleAccess.some(a => a.roleId===rId && a.taskId===dragPayload.taskId)) {
+    state.taskRoleAccess.push({ taskId:dragPayload.taskId, roleId:rId, orgUnitId:null, canCreate:true, canView:true });
+  } else if (dir === 'REMOVE') {
+    state.taskRoleAccess = state.taskRoleAccess.filter(a => !(a.roleId===rId && a.taskId===dragPayload.taskId));
+  }
+  dragPayload = null;
+  render();
+}
+function saveRoleTaskAccess(roleId) {
+  const entries = state.taskRoleAccess.filter(a => a.roleId === roleId);
+  saveToApi(`/api/v1/admin/roles/${roleId}/task-access`, entries, `Rol görev yetkileri (${entries.length} görev) kaydedildi.`);
+}
+
+// ==================== TAB 4: Users & Org Unit Hierarchy (Drag-Drop Parent) ====================
+function renderUsersOrgsTab() {
+  const org = state.orgUnits.find(o => o.id === selectedOrgId) || state.orgUnits[0] || null;
+  if (org) selectedOrgId = org.id;
+
+  function renderOrgBranch(parentId, depth=0) {
+    return state.orgUnits.filter(o => (o.parentId ?? null) === parentId).map(o => `
+      <div class="list-item ${org && o.id===org.id?'selected':''}" style="margin-left:${depth*18}px;"
+        draggable="true"
+        ondragstart="dragPayload={kind:'ORG',id:${o.id}}"
+        ondragover="event.preventDefault();this.classList.add('drag-over')"
+        ondragleave="this.classList.remove('drag-over')"
+        ondrop="onDropOrg(event,${o.id})"
+        onclick="selectedOrgId=${o.id};render()">
+        <span class="drag-handle">⋮⋮</span>
+        <div style="flex:1;">
+          <strong style="font-size:12.5px;">${esc(o.name)}</strong>
+          <span class="badge" style="margin-left:6px;">${o.scopeType}</span>
+          <div style="font-size:10.5px;color:var(--muted);">ID: ${o.id} • <code>${esc(o.code)}</code></div>
+        </div>
+      </div>
+      ${renderOrgBranch(o.id, depth+1)}
+    `).join('');
+  }
+
+  return `<div class="grid-equal">
+    <div class="panel">
+      <div class="panel-title"><span>Konum Birimleri (Üst Birim Değiştirmek İçin Sürükleyip Bırakın)</span><button class="btn sm primary" onclick="createNewOrg()">+ Yeni Birim</button></div>
+      <div style="max-height:360px;overflow-y:auto;">${renderOrgBranch(null, 0)}</div>
+      ${org ? `
+        <div class="panel-title" style="margin-top:14px;"><span>Seçili Konum Birimi</span><button class="btn sm success" onclick="saveOrg(${org.id})">Birimi Kaydet</button></div>
+        <div class="row">
+          <div class="field"><label>Ad (NAME)</label><input class="input" value="${esc(org.name)}" oninput="patchOrg(${org.id},'name',this.value)" /></div>
+          <div class="field"><label>Kod (CODE)</label><input class="input" value="${esc(org.code)}" oninput="patchOrg(${org.id},'code',this.value.toUpperCase())" /></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Kapsam Türü</label>
+            <select onchange="patchOrg(${org.id},'scopeType',this.value)">
+              ${['GENEL','BOLGE','IL','MUDURLUK'].map(s=>`<option value="${s}" ${org.scopeType===s?'selected':''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Üst Birim (PARENT_ID)</label>
+            <select onchange="patchOrg(${org.id},'parentId',this.value?Number(this.value):null)">
+              <option value="">Yok (Kök)</option>
+              ${state.orgUnits.filter(x=>x.id!==org.id).map(x=>`<option value="${x.id}" ${org.parentId===x.id?'selected':''}>${esc(x.name)} (${x.scopeType})</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="panel">
+      <div class="panel-title"><span>Kullanıcı ↔ Rol &amp; Konum Atamaları (IT_USER_ROLE_SCOPE)</span></div>
+      <div class="row" style="margin-bottom:10px;">
+        <input id="newScopeUser" class="input" placeholder="Kullanıcı adı (ör. ahmet.yilmaz)" />
+        <select id="newScopeRole">${state.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
+        <select id="newScopeOrg">${state.orgUnits.map(o=>`<option value="${o.id}">${esc(o.name)} (${o.scopeType})</option>`).join('')}</select>
+        <button class="btn primary" style="flex:0 0 auto;" onclick="addUserScope()">Ata</button>
+      </div>
+      ${state.userRoleScopes.map(s => {
+        const r = state.roles.find(x=>x.id===s.roleId);
+        const o = state.orgUnits.find(x=>x.id===s.orgUnitId);
+        return `<div class="list-item">
+          <div style="flex:1;">
+            <strong style="font-size:13px;">${esc(s.username)}</strong>
+            <div style="font-size:11px;color:var(--muted);">${esc(r?r.name:'Rol #'+s.roleId)} • ${esc(o?o.name:'Birim #'+s.orgUnitId)}</div>
+          </div>
+          <button class="btn sm danger" onclick="deleteUserScope(${s.id})">Kaldır</button>
+        </div>`;
+      }).join('')}
+    </div>
+  </div>`;
+}
+function createNewOrg() {
+  const maxId = state.orgUnits.reduce((m,o)=>Math.max(m,o.id), 1000);
+  const o = { id:maxId+1, parentId:selectedOrgId||1, scopeType:'MUDURLUK', code:'ORG_'+(maxId+1), name:'Yeni Konum Birimi', isActive:true };
+  state.orgUnits.push(o);
+  selectedOrgId = o.id;
+  render();
+}
+function patchOrg(id,k,v) { const o = state.orgUnits.find(x=>x.id===id); if (o) o[k]=v; }
+function onDropOrg(ev, newParentId) {
+  ev.preventDefault();
+  if (!dragPayload || dragPayload.kind !== 'ORG' || dragPayload.id === newParentId) return;
+  const o = state.orgUnits.find(x=>x.id===dragPayload.id);
+  if (o) { o.parentId = newParentId; saveOrg(o.id); }
+  dragPayload = null;
+}
+function saveOrg(id) { const o = state.orgUnits.find(x=>x.id===id); if (o) saveToApi('/api/v1/admin/org-units', o, `"${o.name}" konum birimi kaydedildi.`); }
+function addUserScope() {
+  const username = document.getElementById('newScopeUser').value.trim();
+  const roleId = Number(document.getElementById('newScopeRole').value);
+  const orgUnitId = Number(document.getElementById('newScopeOrg').value);
+  if (!username) return;
+  const scope = { id:0, username, roleId, orgUnitId, isActive:true };
+  state.userRoleScopes.push({ ...scope, id: Date.now() });
+  saveToApi('/api/v1/admin/user-scopes', scope, `"${username}" kullanıcısına yetki atandı.`);
+}
+function deleteUserScope(id) {
+  state.userRoleScopes = state.userRoleScopes.filter(x => x.id !== id);
+  saveToApi(`/api/v1/admin/user-scopes/${id}`, null, 'Kullanıcı rol ataması kaldırıldı.', 'DELETE');
+}
+
+// ==================== TAB 5: Cascading Dropdown Tree ====================
+function renderDropdownsTab() {
+  const l1s = state.dropdownItems.filter(d=>d.levelNo===1).sort((a,b)=>a.sortOrder-b.sortOrder);
+  if (!selectedL1 && l1s.length) selectedL1 = l1s[0].id;
+  const l2s = selectedL1 ? state.dropdownItems.filter(d=>d.levelNo===2 && d.parentId===selectedL1).sort((a,b)=>a.sortOrder-b.sortOrder) : [];
+  if (selectedL2 && !l2s.some(d=>d.id===selectedL2)) selectedL2 = l2s[0]?.id ?? null;
+  if (!selectedL2 && l2s.length) selectedL2 = l2s[0].id;
+  const l3s = selectedL2 ? state.dropdownItems.filter(d=>d.levelNo===3 && d.parentId===selectedL2).sort((a,b)=>a.sortOrder-b.sortOrder) : [];
+
+  function colHtml(title, levelNo, parentId, items, selId, onSel) {
+    return `<div class="panel">
+      <div class="panel-title"><span>${title} (${items.length})</span>
+        <button class="btn sm primary" onclick="promptAddDropdown(${levelNo},${parentId??'null'})">+ Ekle</button>
+      </div>
+      ${items.map(d => `
+        <div class="list-item ${selId===d.id?'selected':''}" onclick="${onSel}(${d.id})">
+          <div style="flex:1;">
+            <div style="font-size:12.5px;font-weight:700;">${esc(d.name)}</div>
+            <div style="font-size:10.5px;color:var(--muted);"><code>${esc(d.code)}</code> • ID:${d.id} ${d.defaultUnitCost!=null?'• '+d.defaultUnitCost+' '+d.currencyCode:''}</div>
+          </div>
+          <button class="btn sm" onclick="event.stopPropagation();promptEditDropdown(${d.id})">Düzenle</button>
+        </div>
+      `).join('') || '<div style="color:var(--muted);font-size:12px;">Kayıt yok.</div>'}
+    </div>`;
+  }
+
+  return `<div class="grid-3">
+    ${colHtml('Seviye 1 (Ana Katman)', 1, null, l1s, selectedL1, 'selectL1')}
+    ${colHtml('Seviye 2 (Alt Kategori)', 2, selectedL1, l2s, selectedL2, 'selectL2')}
+    ${colHtml('Seviye 3 (Detay / Maliyet)', 3, selectedL2, l3s, null, 'noop')}
+  </div>`;
+}
+function selectL1(id) { selectedL1=id; selectedL2=null; render(); }
+function selectL2(id) { selectedL2=id; render(); }
+function noop() {}
+function promptAddDropdown(levelNo, parentId) {
+  if (levelNo > 1 && !parentId) { showToast('Önce üst seviye seçin.', true); return; }
+  const name = prompt(`Seviye ${levelNo} Adı:`);
+  if (!name) return;
+  const code = prompt('Benzersiz Kod (CODE):', name.toUpperCase().replace(/[^A-Z0-9]+/g,'_'));
+  if (!code) return;
+  const costStr = prompt('Varsayılan Birim Maliyet (boş bırakılabilir):', '');
+  const maxId = state.dropdownItems.reduce((m,d)=>Math.max(m,d.id), 500);
+  const item = {
+    id: maxId+1, parentId, levelNo, code: code.trim().toUpperCase(), name: name.trim(),
+    sortOrder: (state.dropdownItems.filter(d=>d.parentId===parentId).length+1)*10,
+    isActive: true, defaultUnitCost: costStr ? Number(costStr) : null, currencyCode: 'USD'
+  };
+  state.dropdownItems.push(item);
+  saveToApi('/api/v1/admin/dropdowns', item, `"${item.name}" liste öğesi eklendi.`);
+}
+function promptEditDropdown(id) {
+  const d = state.dropdownItems.find(x=>x.id===id);
+  if (!d) return;
+  const name = prompt('Ad:', d.name);
+  if (!name) return;
+  const costStr = prompt('Varsayılan Birim Maliyet:', d.defaultUnitCost ?? '');
+  d.name = name.trim();
+  d.defaultUnitCost = costStr === '' ? null : Number(costStr);
+  saveToApi('/api/v1/admin/dropdowns', d, `"${d.name}" güncellendi.`);
+}
+
+// ==================== TAB 6: IT_APP_CONFIG ====================
+function renderConfigsTab() {
+  const q = cfgSearch.trim().toLowerCase();
+  const filtered = state.configs.filter(c =>
+    !q || c.configKey.toLowerCase().includes(q) || (c.category||'').toLowerCase().includes(q) || (c.description||'').toLowerCase().includes(q)
+  );
+  const cats = [...new Set(filtered.map(c => c.category || 'GENERAL'))];
+
+  function renderControl(c) {
+    const k = c.configKey;
+    if (ENUM_CONFIGS[k]) {
+      return `<select onchange="patchConfig('${k}',this.value)">
+        ${ENUM_CONFIGS[k].map(opt=>`<option value="${opt}" ${c.configValue===opt?'selected':''}>${opt}</option>`).join('')}
+      </select>`;
+    }
+    if ((c.valueType||'').toUpperCase() === 'BOOLEAN' || c.configValue==='true' || c.configValue==='false') {
+      return `<label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
+        <input type="checkbox" ${c.configValue==='true'?'checked':''} onchange="patchConfig('${k}',this.checked?'true':'false');render()" />
+        <span style="font-size:12px;font-weight:700;">${c.configValue==='true'?'Açık (true)':'Kapalı (false)'}</span>
+      </label>`;
+    }
+    if ((c.valueType||'').toUpperCase() === 'INTEGER' || (c.valueType||'').toUpperCase() === 'DECIMAL') {
+      return `<input class="input" type="number" step="any" value="${esc(c.configValue)}" oninput="patchConfig('${k}',this.value)" />`;
+    }
+    if (/^#[0-9A-Fa-f]{6}$/.test(c.configValue||'')) {
+      return `<div class="row"><input type="color" value="${c.configValue}" style="width:40px;height:32px;border:none;background:transparent;" oninput="patchConfig('${k}',this.value);render()" /><input class="input" value="${esc(c.configValue)}" oninput="patchConfig('${k}',this.value)" /></div>`;
+    }
+    return `<input class="input" value="${esc(c.configValue)}" oninput="patchConfig('${k}',this.value)" />`;
+  }
+
+  return `<div class="panel">
+    <div class="panel-title">
+      <span>Sistem Politikaları — IT_APP_CONFIG (${filtered.length})</span>
+      <div style="display:flex;gap:8px;">
+        <input class="input" style="width:240px;" placeholder="Anahtar veya kategori ara..." value="${esc(cfgSearch)}" oninput="cfgSearch=this.value;render()" />
+        <button class="btn primary" onclick="promptNewConfig()">+ Yeni Ayar</button>
+        <button class="btn success" onclick="saveAllConfigs()">Tüm Ayarları Kaydet</button>
+      </div>
+    </div>
+    ${cats.map(cat => `
+      <div style="margin-top:14px;">
+        <div style="font-size:11px;font-weight:800;color:#38bdf8;letter-spacing:0.06em;padding:6px 12px;background:var(--surface-2);border-radius:8px;">${esc(cat)}</div>
+        ${filtered.filter(c => (c.category||'GENERAL')===cat).map(c => `
+          <div class="cfg-row">
+            <div class="cfg-key">${esc(c.configKey)}</div>
+            <div>${renderControl(c)}</div>
+            <div class="cfg-desc">${esc(c.description||'')}</div>
+          </div>
+        `).join('')}
+      </div>
+    `).join('')}
+  </div>`;
+}
+function patchConfig(k, v) { const c = state.configs.find(x=>x.configKey===k); if (c) c.configValue = v; }
+function promptNewConfig() {
+  const key = prompt('Yeni CONFIG_KEY (ör. CUSTOM_TIMEOUT_MS):');
+  if (!key) return;
+  const val = prompt('CONFIG_VALUE:', '');
+  const cat = prompt('CATEGORY (GENERAL, MAP, GPS, SYNC, AUTH, PHOTO, VALIDATION):', 'GENERAL');
+  state.configs.push({ configKey: key.trim().toUpperCase(), configValue: val ?? '', valueType: 'STRING', category: (cat||'GENERAL').toUpperCase(), description: '' });
+  render();
+}
+function saveAllConfigs() {
+  saveToApi('/api/v1/admin/configs', state.configs, `${state.configs.length} IT_APP_CONFIG ayarı Oracle'a kaydedildi.`);
+}
+
+// ==================== Oracle SQL Export ====================
+function q(s) { return s == null ? 'NULL' : "'" + String(s).replace(/'/g,"''") + "'"; }
+function buildOracleSql() {
+  const lines = ['-- SİZ Admin Stüdyosu — Üretilen Oracle İdempotent SQL Scripti', ''];
+  lines.push('-- 1. IT_APP_CONFIG');
+  state.configs.forEach(c => {
+    lines.push(`MERGE INTO IT_APP_CONFIG t USING (SELECT ${q(c.configKey)} AS K FROM DUAL) s ON (t.CONFIG_KEY = s.K) WHEN MATCHED THEN UPDATE SET CONFIG_VALUE = ${q(c.configValue)} WHEN NOT MATCHED THEN INSERT (CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY, DESCRIPTION) VALUES (${q(c.configKey)}, ${q(c.configValue)}, ${q(c.valueType||'STRING')}, ${q(c.category||'GENERAL')}, ${q(c.description)});`);
+  });
+  lines.push('', '-- 2. IT_TASK_TYPE');
+  state.taskTypes.forEach(tt => {
+    lines.push(`MERGE INTO IT_TASK_TYPE t USING (SELECT ${tt.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(tt.code)}, NAME=${q(tt.name)}, COLOR_HEX=${q(tt.colorHex)}, ICON_CODE=${q(tt.iconCode||'INFO_CIRCLE')}, SORT_ORDER=${tt.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, COLOR_HEX, ICON_CODE, SORT_ORDER) VALUES (${tt.id}, ${q(tt.code)}, ${q(tt.name)}, ${q(tt.colorHex)}, ${q(tt.iconCode||'INFO_CIRCLE')}, ${tt.sortOrder});`);
+  });
+  lines.push('', '-- 3. IT_ROLE');
+  state.roles.forEach(r => {
+    lines.push(`MERGE INTO IT_ROLE t USING (SELECT ${r.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(r.code)}, NAME=${q(r.name)}, CAN_VIEW_ALL_IN_SCOPE=${r.canViewAllInScope?1:0}, CAN_DELETE_ANY_IN_SCOPE=${r.canDeleteAnyInScope?1:0}, SHOW_DEBUG_TABS=${r.showDebugTabs?1:0} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS) VALUES (${r.id}, ${q(r.code)}, ${q(r.name)}, ${q(r.description)}, ${r.canViewAllInScope?1:0}, ${r.canDeleteAnyInScope?1:0}, ${r.showDebugTabs?1:0});`);
+  });
+  lines.push('', '-- 4. IT_TASK_DEFINITION & IT_TASK_FIELD');
+  state.tasks.forEach(t => {
+    lines.push(`MERGE INTO IT_TASK_DEFINITION t USING (SELECT ${t.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET TASK_TYPE_ID=${t.taskTypeId}, CODE=${q(t.code)}, NAME=${q(t.name)}, MIN_PHOTO_COUNT=${t.minPhotoCount}, SHOW_AMOUNT_COST=${t.showAmountCost?1:0}, SORT_ORDER=${t.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER) VALUES (${t.id}, ${t.taskTypeId}, ${q(t.code)}, ${q(t.name)}, ${q(t.description)}, ${t.minPhotoCount}, ${t.showAmountCost?1:0}, ${t.sortOrder});`);
+    const ordered = [...(t.fields||[])].sort((a,b)=>(a.parentFieldId?1:0)-(b.parentFieldId?1:0) || a.sortOrder-b.sortOrder);
+    ordered.forEach(f => {
+      lines.push(`MERGE INTO IT_TASK_FIELD t USING (SELECT ${f.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET LABEL=${q(f.label)}, FIELD_TYPE=${q(f.fieldType)}, SORT_ORDER=${f.sortOrder}, IS_REQUIRED=${f.isRequired?1:0}, OPTIONS_JSON=${q(f.optionsJson)}, PARENT_FIELD_ID=${f.parentFieldId??'NULL'}, VISIBLE_WHEN_VALUE=${q(f.visibleWhenValue)} WHEN NOT MATCHED THEN INSERT (ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE) VALUES (${f.id}, ${t.id}, ${q(f.code)}, ${q(f.label)}, ${q(f.fieldType)}, ${f.sortOrder}, ${f.isRequired?1:0}, ${q(f.placeholder)}, ${q(f.defaultValue)}, ${q(f.unitLabel)}, ${f.dropdownRootId??'NULL'}, ${q(f.optionsJson)}, ${f.parentFieldId??'NULL'}, ${q(f.visibleWhenValue)}, ${f.minValue??'NULL'}, ${f.maxValue??'NULL'});`);
+    });
+  });
+  lines.push('', 'COMMIT;');
+  return lines.join('\n');
+}
+function openSqlExport() {
+  document.getElementById('sqlOutput').textContent = buildOracleSql();
+  document.getElementById('sqlModal').classList.add('open');
+}
+function closeSqlExport() { document.getElementById('sqlModal').classList.remove('open'); }
+function copySql() { navigator.clipboard.writeText(document.getElementById('sqlOutput').textContent).then(()=>showToast('SQL panoya kopyalandı!')); }
+function downloadSql() {
+  const blob = new Blob([document.getElementById('sqlOutput').textContent], { type:'text/sql' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'siz_admin_export.sql';
+  a.click();
+}
+
+// ==================== Init ====================
+document.getElementById('apiBaseInput').value = apiBase;
+loadSnapshot();
+</script>
+</body>
+</html>

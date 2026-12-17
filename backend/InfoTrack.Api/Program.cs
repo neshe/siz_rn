@@ -142,7 +142,9 @@ app.Use(async (context, next) =>
 
     var isPublicEndpoint = path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase)
                         || path.StartsWith("/health", StringComparison.OrdinalIgnoreCase)
-                        || path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase);
+                        || path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase)
+                        || path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase)
+                        || path == "/";
 
     if (!authEnabled)
     {
@@ -170,6 +172,8 @@ app.Use(async (context, next) =>
 });
 
 app.UseAuthorization();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
 // Health check
 app.MapGet("/health", () => Results.Ok(new
@@ -379,6 +383,72 @@ api.MapPost("/fileupload/stub", (string? photoGuid, string? fileName) =>
         status = "STUB_ACCEPTED_NOT_UPLOADED",
         remoteUrl = $"https://files.example.local/uploads/{fileName ?? "stub.jpg"}"
     });
+});
+
+// --- Admin Configuration Studio REST Endpoints (/api/v1/admin/*) ---
+var adminApi = api.MapGroup("/admin");
+
+adminApi.MapGet("/snapshot", async (IFieldRepository repo, CancellationToken ct) =>
+    Results.Ok(await repo.GetAdminSnapshotAsync(ct)));
+
+adminApi.MapPost("/configs", async (List<AppConfigEntryDto> configs, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.SaveAdminConfigsAsync(configs, ct);
+    return Results.Ok(new { saved = configs.Count });
+});
+
+adminApi.MapPost("/org-units", async (OrgUnitDto unit, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertOrgUnitAsync(unit, ct);
+    return Results.Ok(unit);
+});
+
+adminApi.MapPost("/roles", async (RoleDto role, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertRoleAsync(role, ct);
+    return Results.Ok(role);
+});
+
+adminApi.MapPost("/user-scopes", async (UserRoleScopeDto scope, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertUserRoleScopeAsync(scope, ct);
+    return Results.Ok(scope);
+});
+
+adminApi.MapDelete("/user-scopes/{id:long}", async (long id, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.DeleteUserRoleScopeAsync(id, ct);
+    return Results.Ok(new { deleted = id });
+});
+
+adminApi.MapPost("/user-configs", async (UserConfigDto userCfg, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertUserConfigAsync(userCfg, ct);
+    return Results.Ok(userCfg);
+});
+
+adminApi.MapPost("/task-types", async (TaskTypeDto taskType, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertTaskTypeAsync(taskType, ct);
+    return Results.Ok(taskType);
+});
+
+adminApi.MapPost("/tasks", async (TaskDefinitionDto task, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertTaskWithFieldsAsync(task, ct);
+    return Results.Ok(task);
+});
+
+adminApi.MapPost("/roles/{roleId:long}/task-access", async (long roleId, List<TaskRoleAccessDto> entries, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.ReplaceTaskRoleAccessForRoleAsync(roleId, entries, ct);
+    return Results.Ok(new { roleId, count = entries.Count });
+});
+
+adminApi.MapPost("/dropdowns", async (DropdownItemDto item, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertDropdownItemAsync(item, ct);
+    return Results.Ok(item);
 });
 
 app.Run();

@@ -1,5 +1,5 @@
 # =============================================================================
-# SİZ (Saha İz) - Release R8 Obfuscation & Hardening Rules
+# SİZ (Sahanın İzi) - Release R8 Obfuscation & Hardening Rules
 # =============================================================================
 
 # Flatten obfuscated classes into a single short package & hide source filenames
