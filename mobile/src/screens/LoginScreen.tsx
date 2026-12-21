@@ -40,14 +40,12 @@ export const LoginScreen: React.FC = () => {
     pendingOtp,
     isBusy,
     statusBanner,
-    updateConfig,
     loginAsTestUser,
-    startLdapLogin,
+    loginWithOAuthPkce,
     verifySmsOtp,
   } = useApp();
 
   const [username, setUsername] = useState(appConfig.testUsername || 'TEST_USER');
-  const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showServerBox, setShowServerBox] = useState(false);
@@ -59,19 +57,13 @@ export const LoginScreen: React.FC = () => {
 
   const handleSignIn = () => {
     Keyboard.dismiss();
+    if (appConfig.authEnabled) {
+      void loginWithOAuthPkce(rememberMe, apiUrl.trim());
+      return;
+    }
     const cleanUser = username.trim();
     if (!cleanUser) return;
-
-    if (!appConfig.authEnabled) {
-      void loginAsTestUser(cleanUser, rememberMe, apiUrl.trim());
-    } else {
-      updateConfig((prev) => ({
-        ...prev,
-        rememberMe,
-        ...(apiUrl.trim() ? { apiBaseUrl: apiUrl.trim() } : {}),
-      }));
-      void startLdapLogin(cleanUser, password);
-    }
+    void loginAsTestUser(cleanUser, rememberMe, apiUrl.trim());
   };
 
   return (
@@ -119,7 +111,7 @@ export const LoginScreen: React.FC = () => {
                 <PillBadge
                   label={
                     appConfig.authEnabled
-                      ? 'LDAP + SMS Doğrulama Aktif'
+                      ? 'Active Directory • OAuth 2.0 + PKCE'
                       : 'Test / Geliştirme Giriş Modu (Şifresiz)'
                   }
                   color={appConfig.authEnabled ? SIGNAL_GREEN : SIGNAL_AMBER}
@@ -127,38 +119,56 @@ export const LoginScreen: React.FC = () => {
               </View>
             </View>
 
-            {/* Unified Username Input (Test User + Future LDAP Username) */}
-            <View style={styles.fieldBlock}>
-              <Text style={[styles.label, { color: colors.onSurfaceVariant }]}>
-                {appConfig.authEnabled ? 'LDAP Kullanıcı Adı' : 'Kullanıcı Adı (Rol & Yetki Testi)'}
-              </Text>
+            {/* Unified Username Input (shown in Test Mode; in OAuth 2.0 + PKCE mode, OS browser handles AD credentials safely) */}
+            {!appConfig.authEnabled ? (
+              <View style={styles.fieldBlock}>
+                <Text style={[styles.label, { color: colors.onSurfaceVariant }]}>
+                  Kullanıcı Adı (Rol & Yetki Testi)
+                </Text>
+                <View
+                  style={[
+                    styles.inputWrap,
+                    { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
+                  ]}
+                >
+                  <MaterialIcons name="person" size={20} color={colors.primary} />
+                  <TextInput
+                    value={username}
+                    onChangeText={setUsername}
+                    placeholder="Örn: TEST_USER, il.ankara, saha.gizli"
+                    placeholderTextColor={colors.onSurfaceVariant}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="go"
+                    onSubmitEditing={handleSignIn}
+                    style={[styles.input, { color: colors.onSurface }]}
+                  />
+                  {username.length > 0 ? (
+                    <TouchableOpacity onPress={() => setUsername('')}>
+                      <MaterialIcons name="close" size={18} color={colors.onSurfaceVariant} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </View>
+            ) : (
               <View
                 style={[
-                  styles.inputWrap,
+                  styles.rememberRow,
                   { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
                 ]}
               >
-                <MaterialIcons name="person" size={20} color={colors.primary} />
-                <TextInput
-                  value={username}
-                  onChangeText={setUsername}
-                  placeholder="Örn: TEST_USER, il.ankara, saha.gizli"
-                  placeholderTextColor={colors.onSurfaceVariant}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType={appConfig.authEnabled ? 'next' : 'go'}
-                  onSubmitEditing={() => {
-                    if (!appConfig.authEnabled) handleSignIn();
-                  }}
-                  style={[styles.input, { color: colors.onSurface }]}
-                />
-                {username.length > 0 ? (
-                  <TouchableOpacity onPress={() => setUsername('')}>
-                    <MaterialIcons name="close" size={18} color={colors.onSurfaceVariant} />
-                  </TouchableOpacity>
-                ) : null}
+                <MaterialIcons name="verified-user" size={22} color={SIGNAL_GREEN} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.rememberTitle, { color: colors.onSurface }]}>
+                    Güvenli Sistem Tarayıcısı ile Giriş
+                  </Text>
+                  <Text style={[styles.rememberSub, { color: colors.onSurfaceVariant }]}>
+                    Active Directory şifreniz uygulama içinde saklanmaz; OAuth 2.0 + PKCE ile
+                    doğrulanır ve tek aktif cihaz politikası uygulanır.
+                  </Text>
+                </View>
               </View>
-            </View>
+            )}
 
             {/* Quick Test Personas when authEnabled = false */}
             {!appConfig.authEnabled ? (
@@ -205,31 +215,6 @@ export const LoginScreen: React.FC = () => {
               </View>
             ) : null}
 
-            {/* Password & SMS OTP (ONLY shown when authEnabled = true) */}
-            {appConfig.authEnabled ? (
-              <View style={styles.fieldBlock}>
-                <Text style={[styles.label, { color: colors.onSurfaceVariant }]}>Şifre</Text>
-                <View
-                  style={[
-                    styles.inputWrap,
-                    { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-                  ]}
-                >
-                  <MaterialIcons name="lock" size={20} color={colors.primary} />
-                  <TextInput
-                    value={password}
-                    onChangeText={setPassword}
-                    placeholder="LDAP Şifreniz"
-                    placeholderTextColor={colors.onSurfaceVariant}
-                    secureTextEntry
-                    returnKeyType="go"
-                    onSubmitEditing={handleSignIn}
-                    style={[styles.input, { color: colors.onSurface }]}
-                  />
-                </View>
-              </View>
-            ) : null}
-
             {/* Remember Me */}
             <TouchableOpacity
               activeOpacity={0.8}
@@ -263,20 +248,20 @@ export const LoginScreen: React.FC = () => {
                 isBusy
                   ? 'Giriş yapılıyor...'
                   : appConfig.authEnabled
-                    ? '1. Adım: LDAP Giriş & SMS Gönder'
+                    ? 'Active Directory ile Giriş Yap (OAuth 2.0 + PKCE)'
                     : 'Giriş Yap ve Yetkileri Çek'
               }
-              disabled={
-                isBusy ||
-                !username.trim() ||
-                (appConfig.authEnabled && password.length === 0)
-              }
+              disabled={isBusy || (!appConfig.authEnabled && !username.trim())}
               onPress={handleSignIn}
               icon={
                 isBusy ? (
                   <ActivityIndicator size="small" color={colors.onPrimary} />
                 ) : (
-                  <MaterialIcons name="login" size={19} color={colors.onPrimary} />
+                  <MaterialIcons
+                    name={appConfig.authEnabled ? 'security' : 'login'}
+                    size={19}
+                    color={colors.onPrimary}
+                  />
                 )
               }
             />
@@ -325,41 +310,45 @@ export const LoginScreen: React.FC = () => {
               </Text>
             ) : null}
 
-            {/* Collapsible Server URL Setting */}
-            <TouchableOpacity
-              style={styles.serverToggle}
-              onPress={() => setShowServerBox((v) => !v)}
-            >
-              <MaterialIcons name="dns" size={15} color={colors.onSurfaceVariant} />
-              <Text style={[styles.serverToggleText, { color: colors.onSurfaceVariant }]}>
-                Sunucu: {apiUrl}
-              </Text>
-              <MaterialIcons
-                name={showServerBox ? 'expand-less' : 'expand-more'}
-                size={18}
-                color={colors.onSurfaceVariant}
-              />
-            </TouchableOpacity>
+            {/* Collapsible Server URL Setting (hidden in production authEnabled=true mode so field users cannot alter the API URL) */}
+            {!appConfig.authEnabled ? (
+              <>
+                <TouchableOpacity
+                  style={styles.serverToggle}
+                  onPress={() => setShowServerBox((v) => !v)}
+                >
+                  <MaterialIcons name="dns" size={15} color={colors.onSurfaceVariant} />
+                  <Text style={[styles.serverToggleText, { color: colors.onSurfaceVariant }]}>
+                    Sunucu: {apiUrl}
+                  </Text>
+                  <MaterialIcons
+                    name={showServerBox ? 'expand-less' : 'expand-more'}
+                    size={18}
+                    color={colors.onSurfaceVariant}
+                  />
+                </TouchableOpacity>
 
-            {showServerBox ? (
-              <View style={{ gap: 6 }}>
-                <TextInput
-                  value={apiUrl}
-                  onChangeText={setApiUrl}
-                  placeholder="http://192.168.1.107:5000"
-                  placeholderTextColor={colors.onSurfaceVariant}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[
-                    styles.otpInput,
-                    {
-                      backgroundColor: colors.surfaceVariant,
-                      borderColor: colors.outline,
-                      color: colors.onSurface,
-                    },
-                  ]}
-                />
-              </View>
+                {showServerBox ? (
+                  <View style={{ gap: 6 }}>
+                    <TextInput
+                      value={apiUrl}
+                      onChangeText={setApiUrl}
+                      placeholder="http://192.168.1.107:5000"
+                      placeholderTextColor={colors.onSurfaceVariant}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[
+                        styles.otpInput,
+                        {
+                          backgroundColor: colors.surfaceVariant,
+                          borderColor: colors.outline,
+                          color: colors.onSurface,
+                        },
+                      ]}
+                    />
+                  </View>
+                ) : null}
+              </>
             ) : null}
           </View>
         </Pressable>

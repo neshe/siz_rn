@@ -9,9 +9,18 @@ android/keystore.properties
 *.jks
 *.keystore
 
-# .NET build outputs
+# .NET build outputs & local staging
 backend/**/bin/
 backend/**/obj/
+backend/**/App_Data/
+
+# Environment / secret files (keep .env.example committed)
+.env
+.env.*
+!.env.example
+backend/**/.env
+backend/**/.env.*
+!backend/**/.env.example
 
 # IDE & OS files
 .vscode/

@@ -387,6 +387,15 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     public Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default)
         => Task.CompletedTask;
 
+    public Task RevokeUserAuthSessionsAsync(string username, CancellationToken ct = default)
+        => Task.CompletedTask;
+
+    public Task<bool> IsAuthSessionRevokedAsync(string sessionGuid, CancellationToken ct = default)
+        => Task.FromResult(false);
+
+    public Task MarkPhotoUploadedAsync(string photoGuid, string sha256, string remoteUrl, CancellationToken ct = default)
+        => Task.CompletedTask;
+
     public async Task<(UserAccessProfileDto UserAccess, List<TaskTypeDto> TaskTypes, List<TaskDefinitionDto> Tasks, bool? ShowDebugTabsOverride)> GetUserBootstrapAsync(
         string username, CancellationToken ct = default)
     {
@@ -561,5 +570,54 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         var idx = _dropdowns.FindIndex(x => x.Id == item.Id);
         if (idx >= 0) _dropdowns[idx] = item; else _dropdowns.Add(item);
         return Task.CompletedTask;
+    }
+
+    public Task<List<RecordPhotoMetaDto>> GetRecordPhotosAsync(string recordGuid, CancellationToken ct = default)
+    {
+        if (!_records.TryGetValue(recordGuid, out var entry) || entry.IsDeleted)
+            return Task.FromResult(new List<RecordPhotoMetaDto>());
+
+        var list = entry.Request.Photos
+            .OrderBy(p => p.SequenceNo)
+            .Select(p => new RecordPhotoMetaDto
+            {
+                PhotoGuid = p.PhotoGuid,
+                RecordGuid = recordGuid,
+                SequenceNo = p.SequenceNo,
+                FileName = p.FileName,
+                FileSizeBytes = p.FileSizeBytes ?? 0,
+                MimeType = p.MimeType,
+                UploadStatus = p.UploadStatus,
+                RemoteFileUrl = p.RemoteFileUrl,
+                CapturedAt = p.CapturedAt
+            })
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public Task<RecordPhotoMetaDto?> GetPhotoByGuidAsync(string photoGuid, CancellationToken ct = default)
+    {
+        foreach (var kvp in _records)
+        {
+            if (kvp.Value.IsDeleted) continue;
+            var p = kvp.Value.Request.Photos.FirstOrDefault(x =>
+                x.PhotoGuid.Equals(photoGuid, StringComparison.OrdinalIgnoreCase));
+            if (p is not null)
+            {
+                return Task.FromResult<RecordPhotoMetaDto?>(new RecordPhotoMetaDto
+                {
+                    PhotoGuid = p.PhotoGuid,
+                    RecordGuid = kvp.Key,
+                    SequenceNo = p.SequenceNo,
+                    FileName = p.FileName,
+                    FileSizeBytes = p.FileSizeBytes ?? 0,
+                    MimeType = p.MimeType,
+                    UploadStatus = p.UploadStatus,
+                    RemoteFileUrl = p.RemoteFileUrl,
+                    CapturedAt = p.CapturedAt
+                });
+            }
+        }
+        return Task.FromResult<RecordPhotoMetaDto?>(null);
     }
 }

@@ -13,13 +13,14 @@ import React, {
   useState,
 } from 'react';
 import { Alert, AppState, AppStateStatus, Linking, Platform } from 'react-native';
-import { apiClient, getAppVersionLabel } from '../api/infoTrackApiClient';
+import { apiClient, getAppVersionLabel, getDeviceIdLabel } from '../api/infoTrackApiClient';
 import { isFieldVisible } from '../components/DynamicTaskForm';
 import { DEFAULT_TASK_TYPES, DEFAULT_TASKS, DEFAULT_USER_ACCESS } from '../data/seedTasks';
 import { localStore } from '../data/sqliteStore';
 import { deleteLocalPhoto } from '../services/geoPhotoService';
 import { locationService } from '../services/locationService';
 import { networkService } from '../services/networkService';
+import { oauthPkceService } from '../services/oauthPkceService';
 import { evaluateNetworkQuality } from '../sync/networkQualityEvaluator';
 import { telemetryManager } from '../telemetry/telemetryManager';
 import { formatFriendlyError } from '../utils/friendlyError';
@@ -151,6 +152,8 @@ interface AppContextValue {
   deleteSavedRecord: (record: FieldRecordEntity) => Promise<void>;
   deleteUnifiedRecord: (record: UnifiedMapRecord) => Promise<void>;
   updateUnifiedRecordStatus: (record: UnifiedMapRecord, nextStatus: string) => Promise<void>;
+  loadRemotePhotosForRecord: (recordGuid: string) => Promise<FieldPhotoEntity[]>;
+  loadingPhotosRecordGuid: string | null;
   refreshNearbyRecords: (silent?: boolean) => Promise<void>;
   refreshFromOracleApi: (silent?: boolean) => Promise<void>;
   syncPendingRecords: (force?: boolean) => Promise<void>;
@@ -161,6 +164,7 @@ interface AppContextValue {
   isHydrated: boolean;
   updateConfig: (transform: (prev: AppConfig) => AppConfig) => void;
   loginAsTestUser: (username: string, rememberMe: boolean, apiBaseUrl?: string) => Promise<void>;
+  loginWithOAuthPkce: (rememberMe: boolean, apiBaseUrl?: string) => Promise<void>;
   startLdapLogin: (username: string, password: string) => Promise<void>;
   verifySmsOtp: (username: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -184,6 +188,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [savedRecords, setSavedRecords] = useState<FieldRecordEntity[]>([]);
   const [remoteRecords, setRemoteRecords] = useState<RemoteFieldRecord[]>([]);
+  const [downloadedRemotePhotos, setDownloadedRemotePhotos] = useState<
+    Record<string, FieldPhotoEntity[]>
+  >({});
+  const [loadingPhotosRecordGuid, setLoadingPhotosRecordGuid] = useState<string | null>(null);
   const [isLoadingNearby, setIsLoadingNearby] = useState(false);
   const [capturedPhotos, setCapturedPhotos] = useState<GeoPhotoRecord[]>([]);
   const lastNearbyFetchRef = useRef<{ lat: number | null; lon: number | null; at: number }>({
@@ -342,14 +350,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cfg = configRef.current;
     const session = sessionRef.current;
 
-    if (cfg.authEnabled && !isAuthSessionValid(session)) {
-      setStatusBanner(
-        `Senkronizasyon duraklatıldı: ${cfg.authSessionValidityHours} saatlik oturum süresi doldu. Lütfen tekrar giriş yapın.`,
-      );
-      return;
+    let activeSession = session;
+    if (cfg.authEnabled && !isAuthSessionValid(activeSession)) {
+      if (activeSession.refreshToken) {
+        const refreshedSession = await oauthPkceService.refreshAccessToken(
+          cfg.apiBaseUrl,
+          activeSession.refreshToken,
+          activeSession.username,
+        );
+        if (refreshedSession) {
+          activeSession = refreshedSession;
+          sessionRef.current = refreshedSession;
+          setAuthSession(refreshedSession);
+          await localStore.saveAuthSession(refreshedSession);
+        }
+      }
+      if (!isAuthSessionValid(activeSession)) {
+        setStatusBanner(
+          `Senkronizasyon duraklatıldı: oturum süresi doldu veya başka cihazdan giriş yapıldı. Lütfen tekrar giriş yapın.`,
+        );
+        return;
+      }
     }
 
-    const activeUser = session.username || cfg.testUsername?.trim() || 'TEST_USER';
+    const activeUser = activeSession.username || cfg.testUsername?.trim() || 'TEST_USER';
     const allPending = await localStore.getPendingFieldRecords();
     const pending = allPending.filter(
       (r) => (r.createdBy || activeUser).toUpperCase() === activeUser.toUpperCase(),
@@ -374,14 +398,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const resp = await apiClient.uploadRecordsBatch(
         cfg.apiBaseUrl,
-        session.accessToken,
+        activeSession.accessToken,
         pending,
         cfg.httpReadTimeoutMs,
         activeUser,
       );
       const durationMs = Date.now() - startMs;
+      const syncedSet = new Set(resp.syncedGuids);
       for (const guid of resp.syncedGuids) {
         await localStore.updateRecordSyncStatus(guid, 'SYNCED', null);
+      }
+
+      // If FileUpload is enabled, upload each synced record's photos through SİZ API's verified proxy
+      if (cfg.fileUploadEnabled && resp.syncedGuids.length > 0) {
+        for (const rec of pending) {
+          if (!syncedSet.has(rec.recordGuid)) continue;
+          for (const photo of rec.photos) {
+            if (!photo.localUri) continue;
+            try {
+              await apiClient.uploadVerifiedPhoto(
+                cfg.apiBaseUrl,
+                activeSession.accessToken,
+                activeUser,
+                photo.photoGuid,
+                photo.localUri,
+                photo.fileName,
+                Math.max(30_000, cfg.httpReadTimeoutMs),
+              );
+            } catch {
+              // Photo upload failure is logged server-side; record metadata stays synced
+            }
+          }
+        }
       }
       const refreshed = await localStore.getAllFieldRecords();
       setSavedRecords(refreshed);
@@ -565,7 +613,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       let autoLoggedIn = false;
       if (cfg.authEnabled) {
-        autoLoggedIn = Boolean(cfg.rememberMe && isAuthSessionValid(session));
+        if (cfg.rememberMe && isAuthSessionValid(session)) {
+          autoLoggedIn = true;
+        } else if (cfg.rememberMe && session.refreshToken) {
+          const refreshedSession = await oauthPkceService.refreshAccessToken(
+            cfg.apiBaseUrl,
+            session.refreshToken,
+            session.username,
+          );
+          if (refreshedSession) {
+            await localStore.saveAuthSession(refreshedSession);
+            setAuthSession(refreshedSession);
+            sessionRef.current = refreshedSession;
+            autoLoggedIn = true;
+          } else {
+            await localStore.clearAuthSession();
+          }
+        }
       } else {
         autoLoggedIn = Boolean(cfg.rememberMe && cfg.testUsername?.trim());
       }
@@ -1195,7 +1259,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recordStatus: remoteMatch?.recordStatus || loc.recordStatus || 'ACIK',
         syncError: loc.syncError,
         photoCount: Math.max(loc.photos.length, remoteMatch?.photoCount ?? 0),
-        photos: loc.photos,
+        photos:
+          loc.photos.length > 0
+            ? loc.photos
+            : (downloadedRemotePhotos[loc.recordGuid] ?? []),
         distanceMeters: remoteMatch?.distanceMeters ?? null,
         localRecord: loc,
       });
@@ -1208,6 +1275,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!isMine && !canViewOtherRecord(rem.orgUnitId, rem.taskId)) continue;
       seen.add(rem.recordGuid);
       const canDelete = isMine || canAdminDeleteOrg(rem.orgUnitId);
+      const cachedPhotos = downloadedRemotePhotos[rem.recordGuid] ?? [];
       out.push({
         recordGuid: rem.recordGuid,
         origin: isMine ? 'DB_OWN' : 'DB_OTHER',
@@ -1238,8 +1306,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncStatus: 'SYNCED',
         recordStatus: rem.recordStatus || 'ACIK',
         syncError: null,
-        photoCount: rem.photoCount,
-        photos: [],
+        photoCount: Math.max(rem.photoCount, cachedPhotos.length),
+        photos: cachedPhotos,
         distanceMeters: rem.distanceMeters,
       });
     }
@@ -1248,6 +1316,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [
     savedRecords,
     remoteRecords,
+    downloadedRemotePhotos,
     currentUsername,
     userAccess.orgUnitId,
     userAccess.orgUnitScopeType,
@@ -1256,6 +1325,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     userAccess.allowedOrgUnitIds,
     userAccess.allowedViewTaskIds,
   ]);
+
+  const loadRemotePhotosForRecord = useCallback(
+    async (recordGuid: string): Promise<FieldPhotoEntity[]> => {
+      const cfg = configRef.current;
+      const session = sessionRef.current;
+      const activeUser = session.username || cfg.testUsername?.trim() || 'TEST_USER';
+
+      setLoadingPhotosRecordGuid(recordGuid);
+      try {
+        const metas = await apiClient.fetchRecordPhotosMeta(
+          cfg.apiBaseUrl,
+          session.accessToken,
+          activeUser,
+          recordGuid,
+          cfg.httpReadTimeoutMs,
+        );
+
+        const downloadable = metas.filter((m) => Boolean(m.remoteFileUrl));
+        if (downloadable.length === 0) {
+          pushNotification(
+            'Bu kayda ait fotoğraflar henüz dosya sunucusuna yüklenmemiş.',
+            'warning',
+          );
+          return [];
+        }
+
+        const loaded: FieldPhotoEntity[] = [];
+        for (const meta of downloadable) {
+          try {
+            const localUri = await apiClient.downloadPhotoToCache(
+              cfg.apiBaseUrl,
+              session.accessToken,
+              activeUser,
+              meta.photoGuid,
+              meta.fileName,
+            );
+            loaded.push({
+              photoGuid: meta.photoGuid,
+              recordGuid: meta.recordGuid,
+              sequenceNo: meta.sequenceNo,
+              fileName: meta.fileName,
+              localUri,
+              fileSizeBytes: meta.fileSizeBytes,
+              latitude: null,
+              longitude: null,
+              altitudeMeters: null,
+              accuracyMeters: null,
+              locationProvider: null,
+              locationSource: 'NONE',
+              locationFixAgeSeconds: null,
+              isPrimaryLocation: meta.sequenceNo === 1,
+              uploadStatus: meta.uploadStatus || 'UPLOADED',
+              capturedAtMillis: meta.capturedAtMillis,
+            });
+          } catch {
+            // Skip individual missing file while still showing available photos
+          }
+        }
+
+        if (loaded.length > 0) {
+          setDownloadedRemotePhotos((prev) => ({ ...prev, [recordGuid]: loaded }));
+          pushNotification(`${loaded.length} fotoğraf indirildi ve önbelleğe alındı.`, 'success');
+        } else {
+          pushNotification('Fotoğraflar sunucudan indirilemedi.', 'error');
+        }
+        return loaded;
+      } catch (err: any) {
+        pushNotification(
+          formatFriendlyError(err, 'Kayıt fotoğrafları sunucudan alınamadı.'),
+          'error',
+        );
+        return [];
+      } finally {
+        setLoadingPhotosRecordGuid((curr) => (curr === recordGuid ? null : curr));
+      }
+    },
+    [pushNotification],
+  );
 
   const deleteSavedRecord = useCallback(async (record: FieldRecordEntity) => {
     setIsBusy(true);
@@ -1535,6 +1682,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [refreshFromOracleApi],
   );
 
+  const loginWithOAuthPkce = useCallback(
+    async (rememberMe: boolean, apiBaseUrl?: string) => {
+      setIsBusy(true);
+      try {
+        const effectiveBaseUrl =
+          apiBaseUrl && apiBaseUrl.trim() ? apiBaseUrl.trim() : configRef.current.apiBaseUrl;
+        const updatedCfg: AppConfig = {
+          ...configRef.current,
+          rememberMe,
+          apiBaseUrl: effectiveBaseUrl,
+        };
+        configRef.current = updatedCfg;
+        setAppConfig(updatedCfg);
+        await localStore.saveAppConfig(updatedCfg);
+
+        const res = await oauthPkceService.loginWithPkce(effectiveBaseUrl, getDeviceIdLabel());
+        if (!res.ok || !res.session) {
+          if (!res.cancelled) {
+            pushNotification(
+              res.error || 'Kurumsal Active Directory girişi tamamlanamadı.',
+              'error',
+            );
+          }
+          return;
+        }
+
+        await localStore.saveAuthSession(res.session);
+        sessionRef.current = res.session;
+        setAuthSession(res.session);
+        setRemoteRecords([]);
+        setIsLoggedIn(true);
+        pushNotification(
+          `${res.session.username || 'Kullanıcı'} olarak güvenli OAuth 2.0 + PKCE oturumu açıldı.`,
+          'success',
+        );
+        await refreshFromOracleApi();
+      } catch (err: any) {
+        pushNotification(
+          `Kurumsal giriş hatası: ${formatFriendlyError(err, 'Active Directory sunucusuna bağlanılamadı.')}`,
+          'error',
+        );
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [pushNotification, refreshFromOracleApi],
+  );
+
   const startLdapLogin = useCallback(async (username: string, password: string) => {
     setIsBusy(true);
     try {
@@ -1598,11 +1793,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logout = useCallback(async () => {
+    // Best-effort server-side OpenIddict token & IT_AUTH_SESSION revocation
+    if (sessionRef.current.accessToken) {
+      await oauthPkceService.revokeSessionOnServer(
+        configRef.current.apiBaseUrl,
+        sessionRef.current.accessToken,
+      );
+    }
     await localStore.clearAuthSession();
     setAuthSession({
       isAuthenticated: false,
       username: null,
       accessToken: null,
+      refreshToken: null,
       sessionGuid: null,
       expiresAtMillis: null,
     });
@@ -1685,6 +1888,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deleteSavedRecord,
       deleteUnifiedRecord,
       updateUnifiedRecordStatus,
+      loadRemotePhotosForRecord,
+      loadingPhotosRecordGuid,
       refreshNearbyRecords,
       refreshFromOracleApi,
       syncPendingRecords,
@@ -1693,6 +1898,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isLoggedIn,
       isHydrated,
       loginAsTestUser,
+      loginWithOAuthPkce,
       startLdapLogin,
       verifySmsOtp,
       logout,
@@ -1748,6 +1954,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deleteSavedRecord,
       deleteUnifiedRecord,
       updateUnifiedRecordStatus,
+      loadRemotePhotosForRecord,
+      loadingPhotosRecordGuid,
       refreshNearbyRecords,
       refreshFromOracleApi,
       syncPendingRecords,
@@ -1756,6 +1964,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isLoggedIn,
       isHydrated,
       loginAsTestUser,
+      loginWithOAuthPkce,
       startLdapLogin,
       verifySmsOtp,
       logout,

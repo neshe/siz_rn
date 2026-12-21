@@ -147,8 +147,8 @@ export interface AppConfig {
 }
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
-  apiBaseUrl: 'http://10.0.2.2:5000',
-  authEnabled: false,
+  apiBaseUrl: (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:5000').trim(),
+  authEnabled: process.env.EXPO_PUBLIC_AUTH_ENABLED === 'true',
   authSessionValidityHours: 16,
   authSmsOtpExpiryMinutes: 5,
   authMaxOtpAttempts: 5,
@@ -443,6 +443,7 @@ export interface AuthSessionState {
   isAuthenticated: boolean;
   username: string | null;
   accessToken: string | null;
+  refreshToken?: string | null;
   sessionGuid: string | null;
   expiresAtMillis: number | null;
 }

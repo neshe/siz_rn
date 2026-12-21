@@ -398,6 +398,20 @@ public sealed class TelemetryBatchResponseDto
     public List<string> AcceptedGuids { get; set; } = [];
 }
 
+public sealed class RecordPhotoMetaDto
+{
+    public string PhotoGuid { get; set; } = string.Empty;
+    public string RecordGuid { get; set; } = string.Empty;
+    public int SequenceNo { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string MimeType { get; set; } = "image/jpeg";
+    public string UploadStatus { get; set; } = "LOCAL_ONLY";
+    public string? RemoteFileUrl { get; set; }
+    public string? FileSha256 { get; set; }
+    public DateTimeOffset? CapturedAt { get; set; }
+}
+
 // --- Admin Configuration Studio DTOs ---
 public sealed class OrgUnitDto
 {

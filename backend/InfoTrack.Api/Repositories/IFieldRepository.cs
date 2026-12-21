@@ -24,6 +24,11 @@ public interface IFieldRepository
     Task MarkSmsOtpVerifiedAsync(string otpId, CancellationToken ct = default);
     Task IncrementOtpAttemptAsync(string otpId, CancellationToken ct = default);
     Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default);
+    Task RevokeUserAuthSessionsAsync(string username, CancellationToken ct = default);
+    Task<bool> IsAuthSessionRevokedAsync(string sessionGuid, CancellationToken ct = default);
+    Task MarkPhotoUploadedAsync(string photoGuid, string sha256, string remoteUrl, CancellationToken ct = default);
+    Task<List<RecordPhotoMetaDto>> GetRecordPhotosAsync(string recordGuid, CancellationToken ct = default);
+    Task<RecordPhotoMetaDto?> GetPhotoByGuidAsync(string photoGuid, CancellationToken ct = default);
     Task<(string Status, string? PhoneNumber, DateTimeOffset? ExpiresAt)> VerifySmsOtpAtomicAsync(
         string otpId, string username, string otpHash, string? deviceId, string sessionGuid, int validityHours, int maxAttempts, CancellationToken ct = default);
 

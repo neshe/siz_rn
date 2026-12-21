@@ -1,5 +1,6 @@
 import * as Application from 'expo-application';
 import * as Device from 'expo-device';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import {
   AppConfig,
@@ -20,6 +21,19 @@ import {
   UserAccessProfile,
   VerifySmsResult,
 } from '../types/field';
+
+export interface RemotePhotoMeta {
+  photoGuid: string;
+  recordGuid: string;
+  sequenceNo: number;
+  fileName: string;
+  fileSizeBytes: number;
+  mimeType: string;
+  uploadStatus: string;
+  remoteFileUrl: string | null;
+  fileSha256: string | null;
+  capturedAtMillis: number;
+}
 
 export interface BootstrapPayload {
   config: AppConfig;
@@ -668,6 +682,125 @@ export class InfoTrackApiClient {
       username: String(resp.username),
       expiresAtMillis,
     };
+  }
+
+  /**
+   * Uploads a captured photo through SİZ API's verified upload proxy (`POST /api/v1/photos/upload`).
+   * The API verifies JPEG/PNG magic bytes, max size, and SHA-256 before forwarding to the external FileUpload API.
+   */
+  async uploadVerifiedPhoto(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    photoGuid: string,
+    localUri: string,
+    fileName: string,
+    timeoutMs: number = 30000,
+  ): Promise<{ photoGuid: string; sha256: string; remoteUrl: string }> {
+    const formData = new FormData();
+    formData.append('photoGuid', photoGuid);
+    formData.append('file', {
+      uri: localUri,
+      name: fileName || `${photoGuid}.jpg`,
+      type: 'image/jpeg',
+    } as any);
+
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/photos/upload`,
+      {
+        method: 'POST',
+        headers: {
+          ...getClientHeaders(bearerToken, testUsername),
+        },
+        body: formData,
+      },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`Fotoğraf yükleme hatası (HTTP ${res.status}): ${text}`);
+    }
+    const resp = JSON.parse(text);
+    return {
+      photoGuid: String(resp.photoGuid ?? photoGuid),
+      sha256: String(resp.sha256 ?? ''),
+      remoteUrl: String(resp.remoteUrl ?? ''),
+    };
+  }
+
+  /**
+   * Fetches photo metadata for a SINGLE record on-demand (never called in bulk for nearby radius).
+   */
+  async fetchRecordPhotosMeta(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    recordGuid: string,
+    timeoutMs: number = 15000,
+  ): Promise<RemotePhotoMeta[]> {
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/records/${encodeURIComponent(recordGuid)}/photos`,
+      {
+        method: 'GET',
+        headers: getClientHeaders(bearerToken, testUsername),
+      },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const arr = JSON.parse(text);
+    if (!Array.isArray(arr)) return [];
+    return arr.map((p: any) => ({
+      photoGuid: String(p.photoGuid),
+      recordGuid: String(p.recordGuid ?? recordGuid),
+      sequenceNo: Number(p.sequenceNo ?? 1),
+      fileName: String(p.fileName ?? `${p.photoGuid}.jpg`),
+      fileSizeBytes: Number(p.fileSizeBytes ?? 0),
+      mimeType: String(p.mimeType ?? 'image/jpeg'),
+      uploadStatus: String(p.uploadStatus ?? 'LOCAL_ONLY'),
+      remoteFileUrl: p.remoteFileUrl ?? null,
+      fileSha256: p.fileSha256 ?? null,
+      capturedAtMillis: p.capturedAt ? Date.parse(p.capturedAt) || Date.now() : Date.now(),
+    }));
+  }
+
+  /**
+   * Lazily downloads a single photo's binary image from SİZ API (`GET /api/v1/photos/{photoGuid}/content`)
+   * straight to the device's disk cache (reusing cached file if already downloaded).
+   */
+  async downloadPhotoToCache(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    photoGuid: string,
+    fileName?: string,
+  ): Promise<string> {
+    const cacheDir = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ''}siz_remote_photos/`;
+    const dirInfo = await FileSystem.getInfoAsync(cacheDir);
+    if (!dirInfo.exists) {
+      await FileSystem.makeDirectoryAsync(cacheDir, { intermediates: true });
+    }
+
+    const ext = fileName && fileName.toLowerCase().endsWith('.png') ? '.png' : '.jpg';
+    const destUri = `${cacheDir}${photoGuid}${ext}`;
+    const existing = await FileSystem.getInfoAsync(destUri);
+    if (existing.exists && (existing.size ?? 0) > 0) {
+      return destUri;
+    }
+
+    const url = `${trimBaseUrl(baseUrl)}/api/v1/photos/${encodeURIComponent(photoGuid)}/content`;
+    const result = await FileSystem.downloadAsync(url, destUri, {
+      headers: getClientHeaders(bearerToken, testUsername),
+    });
+
+    if (result.status !== 200) {
+      await FileSystem.deleteAsync(destUri, { idempotent: true });
+      throw new Error(`Fotoğraf indirilemedi (HTTP ${result.status}).`);
+    }
+
+    return result.uri;
   }
 }
 

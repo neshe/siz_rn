@@ -1,29 +1,36 @@
 -- =============================================================================
+-- Deploy-time target schema selector (SQL*Plus / SQLcl / SQL Developer / DBeaver)
+-- Override before running:  DEFINE SIZ_SCHEMA = YOUR_SCHEMA
+-- Or run master script:     @database/00_deploy_all.sql
+-- =============================================================================
+ALTER SESSION SET CURRENT_SCHEMA = &&SIZ_SCHEMA;
+
+-- =============================================================================
 -- Migration Script 13: Dynamic Task/Form Engine + Location-Based Role Access
 --   Tables:
---     1. IT_ORG_UNIT           : Location hierarchy (GENEL -> BOLGE -> IL -> MUDURLUK)
---     2. IT_ROLE               : Role types (ADMIN, GENERAL_USER, NORMAL_USER, ...)
---     3. IT_USER_ROLE_SCOPE    : Assigns users to Role + Org Unit location scope
---     4. IT_TASK_TYPE          : Input categories ('İş Emri', 'Bilgi', ...)
---     5. IT_TASK_DEFINITION    : Configurable task captions (minPhotoCount, showAmountCost)
---     6. IT_TASK_FIELD         : Ordered dynamic fields (TEXT, NUMBER, DATE, RADIO,
+--     1. SIZ_ORG_UNIT           : Location hierarchy (GENEL -> BOLGE -> IL -> MUDURLUK)
+--     2. SIZ_ROLE               : Role types (ADMIN, GENERAL_USER, NORMAL_USER, ...)
+--     3. SIZ_USER_ROLE_SCOPE    : Assigns users to Role + Org Unit location scope
+--     4. SIZ_TASK_TYPE          : Input categories ('İş Emri', 'Bilgi', ...)
+--     5. SIZ_TASK_DEFINITION    : Configurable task captions (minPhotoCount, showAmountCost)
+--     6. SIZ_TASK_FIELD         : Ordered dynamic fields (TEXT, NUMBER, DATE, RADIO,
 --                                CHECKBOX, DROPDOWN, CASCADING_DROPDOWN) + conditional parent
---     7. IT_TASK_ROLE_ACCESS   : Assigns tasks to roles (and optional org unit)
---     8. IT_FIELD_RECORD_VALUE : Normalized dynamic field values per record
+--     7. SIZ_TASK_ROLE_ACCESS   : Assigns tasks to roles (and optional org unit)
+--     8. SIZ_FIELD_RECORD_VALUE : Normalized dynamic field values per record
 --   Alters:
---     - IT_FIELD_RECORD        : Adds TASK_ID, TASK_TYPE_CODE, TASK_NAME, ORG_UNIT_ID,
+--     - SIZ_FIELD_RECORD        : Adds TASK_ID, TASK_TYPE_CODE, TASK_NAME, ORG_UNIT_ID,
 --                                DYNAMIC_VALUES_JSON; makes LEVEL1_ITEM_ID / SELECTED_ITEM_ID nullable
 -- Safe/Idempotent: can be re-run safely on existing Oracle 19c+ databases.
 -- =============================================================================
 
--- 1. IT_ORG_UNIT (Location Hierarchy: GENEL -> BOLGE -> IL -> MUDURLUK)
+-- 1. SIZ_ORG_UNIT (Location Hierarchy: GENEL -> BOLGE -> IL -> MUDURLUK)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_ORG_UNIT';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_ORG_UNIT';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_ORG_UNIT (
+            CREATE TABLE SIZ_ORG_UNIT (
                 ID          NUMBER(19)     PRIMARY KEY,
                 PARENT_ID   NUMBER(19)     NULL,
                 SCOPE_TYPE  VARCHAR2(20)   NOT NULL,
@@ -31,22 +38,22 @@ BEGIN
                 NAME        VARCHAR2(150)  NOT NULL,
                 IS_ACTIVE   NUMBER(1)      DEFAULT 1 NOT NULL,
                 CREATED_AT  TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
-                CONSTRAINT FK_IT_ORG_PARENT FOREIGN KEY (PARENT_ID) REFERENCES IT_ORG_UNIT(ID),
+                CONSTRAINT FK_SIZ_ORG_PARENT FOREIGN KEY (PARENT_ID) REFERENCES SIZ_ORG_UNIT(ID),
                 CONSTRAINT UK_IT_ORG_CODE   UNIQUE (CODE),
-                CONSTRAINT CK_IT_ORG_SCOPE  CHECK (SCOPE_TYPE IN (''GENEL'', ''BOLGE'', ''IL'', ''MUDURLUK''))
+                CONSTRAINT CK_SIZ_ORG_SCOPE  CHECK (SCOPE_TYPE IN (''GENEL'', ''BOLGE'', ''IL'', ''MUDURLUK''))
             )';
     END IF;
 END;
 /
 
--- 2. IT_ROLE (ADMIN, GENERAL_USER, NORMAL_USER, ...)
+-- 2. SIZ_ROLE (ADMIN, GENERAL_USER, NORMAL_USER, ...)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_ROLE';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_ROLE';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_ROLE (
+            CREATE TABLE SIZ_ROLE (
                 ID                      NUMBER(19)    PRIMARY KEY,
                 CODE                    VARCHAR2(50)  NOT NULL,
                 NAME                    VARCHAR2(120) NOT NULL,
@@ -61,36 +68,36 @@ BEGIN
 END;
 /
 
--- 3. IT_USER_ROLE_SCOPE (User <-> Role + Location Scope)
+-- 3. SIZ_USER_ROLE_SCOPE (User <-> Role + Location Scope)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_USER_ROLE_SCOPE';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_USER_ROLE_SCOPE';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_USER_ROLE_SCOPE (
+            CREATE TABLE SIZ_USER_ROLE_SCOPE (
                 ID          NUMBER(19)    GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
                 USERNAME    VARCHAR2(100) NOT NULL,
                 ROLE_ID     NUMBER(19)    NOT NULL,
                 ORG_UNIT_ID NUMBER(19)    NOT NULL,
                 IS_ACTIVE   NUMBER(1)     DEFAULT 1 NOT NULL,
                 ASSIGNED_AT TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
-                CONSTRAINT FK_IT_URS_ROLE FOREIGN KEY (ROLE_ID)     REFERENCES IT_ROLE(ID),
-                CONSTRAINT FK_IT_URS_ORG  FOREIGN KEY (ORG_UNIT_ID) REFERENCES IT_ORG_UNIT(ID),
+                CONSTRAINT FK_SIZ_URS_ROLE FOREIGN KEY (ROLE_ID)     REFERENCES SIZ_ROLE(ID),
+                CONSTRAINT FK_SIZ_URS_ORG  FOREIGN KEY (ORG_UNIT_ID) REFERENCES SIZ_ORG_UNIT(ID),
                 CONSTRAINT UK_IT_URS_USER UNIQUE (USERNAME, ROLE_ID, ORG_UNIT_ID)
             )';
     END IF;
 END;
 /
 
--- 4. IT_TASK_TYPE ('İş Emri', 'Bilgi', extensible)
+-- 4. SIZ_TASK_TYPE ('İş Emri', 'Bilgi', extensible)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_TASK_TYPE';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_TASK_TYPE';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_TASK_TYPE (
+            CREATE TABLE SIZ_TASK_TYPE (
                 ID          NUMBER(19)    PRIMARY KEY,
                 CODE        VARCHAR2(50)  NOT NULL,
                 NAME        VARCHAR2(120) NOT NULL,
@@ -103,14 +110,14 @@ BEGIN
 END;
 /
 
--- 5. IT_TASK_DEFINITION (Task Captions & Photo/Form Policies)
+-- 5. SIZ_TASK_DEFINITION (Task Captions & Photo/Form Policies)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_TASK_DEFINITION';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_TASK_DEFINITION';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_TASK_DEFINITION (
+            CREATE TABLE SIZ_TASK_DEFINITION (
                 ID               NUMBER(19)    PRIMARY KEY,
                 TASK_TYPE_ID     NUMBER(19)    NOT NULL,
                 CODE             VARCHAR2(60)  NOT NULL,
@@ -120,22 +127,22 @@ BEGIN
                 SHOW_AMOUNT_COST NUMBER(1)     DEFAULT 1 NOT NULL,
                 SORT_ORDER       NUMBER(10)    DEFAULT 0 NOT NULL,
                 IS_ACTIVE        NUMBER(1)     DEFAULT 1 NOT NULL,
-                CONSTRAINT FK_IT_TASK_TYPE FOREIGN KEY (TASK_TYPE_ID) REFERENCES IT_TASK_TYPE(ID),
+                CONSTRAINT FK_SIZ_TASK_TYPE FOREIGN KEY (TASK_TYPE_ID) REFERENCES SIZ_TASK_TYPE(ID),
                 CONSTRAINT UK_IT_TASK_CODE UNIQUE (CODE),
-                CONSTRAINT CK_IT_TASK_PHOTO CHECK (MIN_PHOTO_COUNT >= 0)
+                CONSTRAINT CK_SIZ_TASK_PHOTO CHECK (MIN_PHOTO_COUNT >= 0)
             )';
     END IF;
 END;
 /
 
--- 6. IT_TASK_FIELD (Ordered Dynamic Fields + Conditional Visibility)
+-- 6. SIZ_TASK_FIELD (Ordered Dynamic Fields + Conditional Visibility)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_TASK_FIELD';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_TASK_FIELD';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_TASK_FIELD (
+            CREATE TABLE SIZ_TASK_FIELD (
                 ID                 NUMBER(19)     PRIMARY KEY,
                 TASK_ID            NUMBER(19)     NOT NULL,
                 CODE               VARCHAR2(60)   NOT NULL,
@@ -153,10 +160,10 @@ BEGIN
                 MIN_VALUE          NUMBER(18,4)   NULL,
                 MAX_VALUE          NUMBER(18,4)   NULL,
                 IS_ACTIVE          NUMBER(1)      DEFAULT 1 NOT NULL,
-                CONSTRAINT FK_IT_TF_TASK   FOREIGN KEY (TASK_ID)         REFERENCES IT_TASK_DEFINITION(ID),
-                CONSTRAINT FK_IT_TF_PARENT FOREIGN KEY (PARENT_FIELD_ID) REFERENCES IT_TASK_FIELD(ID),
+                CONSTRAINT FK_SIZ_TF_TASK   FOREIGN KEY (TASK_ID)         REFERENCES SIZ_TASK_DEFINITION(ID),
+                CONSTRAINT FK_SIZ_TF_PARENT FOREIGN KEY (PARENT_FIELD_ID) REFERENCES SIZ_TASK_FIELD(ID),
                 CONSTRAINT UK_IT_TF_CODE   UNIQUE (TASK_ID, CODE),
-                CONSTRAINT CK_IT_TF_TYPE   CHECK (FIELD_TYPE IN (
+                CONSTRAINT CK_SIZ_TF_TYPE   CHECK (FIELD_TYPE IN (
                     ''TEXT'', ''TEXTAREA'', ''NUMBER'', ''DATE'',
                     ''DROPDOWN'', ''CASCADING_DROPDOWN'', ''RADIO'', ''CHECKBOX''
                 ))
@@ -165,36 +172,36 @@ BEGIN
 END;
 /
 
--- 7. IT_TASK_ROLE_ACCESS (Role + Optional Org Unit -> Task Assignment)
+-- 7. SIZ_TASK_ROLE_ACCESS (Role + Optional Org Unit -> Task Assignment)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_TASK_ROLE_ACCESS';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_TASK_ROLE_ACCESS';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_TASK_ROLE_ACCESS (
+            CREATE TABLE SIZ_TASK_ROLE_ACCESS (
                 ID          NUMBER(19) GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
                 TASK_ID     NUMBER(19) NOT NULL,
                 ROLE_ID     NUMBER(19) NOT NULL,
                 ORG_UNIT_ID NUMBER(19) NULL,
                 CAN_CREATE  NUMBER(1)  DEFAULT 1 NOT NULL,
                 CAN_VIEW    NUMBER(1)  DEFAULT 1 NOT NULL,
-                CONSTRAINT FK_IT_TRA_TASK FOREIGN KEY (TASK_ID)     REFERENCES IT_TASK_DEFINITION(ID),
-                CONSTRAINT FK_IT_TRA_ROLE FOREIGN KEY (ROLE_ID)     REFERENCES IT_ROLE(ID),
-                CONSTRAINT FK_IT_TRA_ORG  FOREIGN KEY (ORG_UNIT_ID) REFERENCES IT_ORG_UNIT(ID)
+                CONSTRAINT FK_SIZ_TRA_TASK FOREIGN KEY (TASK_ID)     REFERENCES SIZ_TASK_DEFINITION(ID),
+                CONSTRAINT FK_SIZ_TRA_ROLE FOREIGN KEY (ROLE_ID)     REFERENCES SIZ_ROLE(ID),
+                CONSTRAINT FK_SIZ_TRA_ORG  FOREIGN KEY (ORG_UNIT_ID) REFERENCES SIZ_ORG_UNIT(ID)
             )';
     END IF;
 END;
 /
 
--- 8. IT_FIELD_RECORD_VALUE (Normalized Dynamic Field Values per Record)
+-- 8. SIZ_FIELD_RECORD_VALUE (Normalized Dynamic Field Values per Record)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM user_tables WHERE table_name = 'IT_FIELD_RECORD_VALUE';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_FIELD_RECORD_VALUE';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE IT_FIELD_RECORD_VALUE (
+            CREATE TABLE SIZ_FIELD_RECORD_VALUE (
                 ID               NUMBER(19)    GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
                 RECORD_GUID      VARCHAR2(64)  NOT NULL,
                 FIELD_ID         NUMBER(19)    NULL,
@@ -206,24 +213,23 @@ BEGIN
                 VALUE_DATE       TIMESTAMP WITH TIME ZONE NULL,
                 SELECTED_ITEM_ID NUMBER(19)    NULL,
                 VALUE_JSON       CLOB          NULL,
-                CONSTRAINT FK_IT_FRV_REC FOREIGN KEY (RECORD_GUID) REFERENCES IT_FIELD_RECORD(RECORD_GUID) ON DELETE CASCADE
+                CONSTRAINT FK_SIZ_FRV_REC FOREIGN KEY (RECORD_GUID) REFERENCES SIZ_FIELD_RECORD(RECORD_GUID) ON DELETE CASCADE
             )';
-        EXECUTE IMMEDIATE 'CREATE INDEX IDX_IT_FRV_REC ON IT_FIELD_RECORD_VALUE(RECORD_GUID)';
-        EXECUTE IMMEDIATE 'CREATE INDEX IDX_IT_FRV_FIELD ON IT_FIELD_RECORD_VALUE(FIELD_CODE)';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_SIZ_FRV_REC ON SIZ_FIELD_RECORD_VALUE(RECORD_GUID)';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_SIZ_FRV_FIELD ON SIZ_FIELD_RECORD_VALUE(FIELD_CODE)';
     END IF;
 END;
 /
 
--- 9. Extend IT_FIELD_RECORD with Task, Org Scope, and Dynamic Values JSON
+-- 9. Extend SIZ_FIELD_RECORD with Task, Org Scope, and Dynamic Values JSON
 DECLARE
     PROCEDURE add_col_if_missing(p_col VARCHAR2, p_def VARCHAR2) IS
         v_c NUMBER;
     BEGIN
         SELECT COUNT(*) INTO v_c
-        FROM user_tab_columns
-        WHERE table_name = 'IT_FIELD_RECORD' AND column_name = UPPER(p_col);
+        FROM all_tab_columns WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_FIELD_RECORD' AND column_name = UPPER(p_col);
         IF v_c = 0 THEN
-            EXECUTE IMMEDIATE 'ALTER TABLE IT_FIELD_RECORD ADD (' || p_col || ' ' || p_def || ')';
+            EXECUTE IMMEDIATE 'ALTER TABLE SIZ_FIELD_RECORD ADD (' || p_col || ' ' || p_def || ')';
         END IF;
     END;
 BEGIN
@@ -235,11 +241,11 @@ BEGIN
 
     -- Allow tasks without legacy cascading dropdowns to store NULL in LEVEL1_ITEM_ID / SELECTED_ITEM_ID
     BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE IT_FIELD_RECORD MODIFY (LEVEL1_ITEM_ID NULL)';
+        EXECUTE IMMEDIATE 'ALTER TABLE SIZ_FIELD_RECORD MODIFY (LEVEL1_ITEM_ID NULL)';
     EXCEPTION WHEN OTHERS THEN NULL;
     END;
     BEGIN
-        EXECUTE IMMEDIATE 'ALTER TABLE IT_FIELD_RECORD MODIFY (SELECTED_ITEM_ID NULL)';
+        EXECUTE IMMEDIATE 'ALTER TABLE SIZ_FIELD_RECORD MODIFY (SELECTED_ITEM_ID NULL)';
     EXCEPTION WHEN OTHERS THEN NULL;
     END;
 END;
@@ -249,28 +255,28 @@ END;
 -- SEED DATA: Org Units, Roles, Task Types, Example Tasks & Dynamic Fields
 -- =============================================================================
 
--- Org Units (Genel -> Bölge -> İl -> Müdürlük) — merged level-by-level to satisfy self-FK FK_IT_ORG_PARENT
-MERGE INTO IT_ORG_UNIT t USING (
+-- Org Units (Genel -> Bölge -> İl -> Müdürlük) — merged level-by-level to satisfy self-FK FK_SIZ_ORG_PARENT
+MERGE INTO SIZ_ORG_UNIT t USING (
     SELECT 1 AS ID, NULL AS PARENT_ID, 'GENEL' AS SCOPE_TYPE, 'GENEL_MERKEZ' AS CODE, 'Genel Merkez' AS NAME FROM DUAL
 ) s ON (t.ID = s.ID)
 WHEN NOT MATCHED THEN
     INSERT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME) VALUES (s.ID, s.PARENT_ID, s.SCOPE_TYPE, s.CODE, s.NAME);
 
-MERGE INTO IT_ORG_UNIT t USING (
+MERGE INTO SIZ_ORG_UNIT t USING (
     SELECT 10 AS ID, 1 AS PARENT_ID, 'BOLGE' AS SCOPE_TYPE, 'BOLGE_IC_ANADOLU' AS CODE, 'İç Anadolu Bölgesi' AS NAME FROM DUAL UNION ALL
     SELECT 20,       1,              'BOLGE',               'BOLGE_MARMARA',            'Marmara Bölgesi'            FROM DUAL
 ) s ON (t.ID = s.ID)
 WHEN NOT MATCHED THEN
     INSERT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME) VALUES (s.ID, s.PARENT_ID, s.SCOPE_TYPE, s.CODE, s.NAME);
 
-MERGE INTO IT_ORG_UNIT t USING (
+MERGE INTO SIZ_ORG_UNIT t USING (
     SELECT 101 AS ID, 10 AS PARENT_ID, 'IL' AS SCOPE_TYPE, 'IL_ANKARA'   AS CODE, 'Ankara İli'   AS NAME FROM DUAL UNION ALL
     SELECT 201,       20,              'IL',               'IL_ISTANBUL',         'İstanbul İli'         FROM DUAL
 ) s ON (t.ID = s.ID)
 WHEN NOT MATCHED THEN
     INSERT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME) VALUES (s.ID, s.PARENT_ID, s.SCOPE_TYPE, s.CODE, s.NAME);
 
-MERGE INTO IT_ORG_UNIT t USING (
+MERGE INTO SIZ_ORG_UNIT t USING (
     SELECT 1011 AS ID, 101 AS PARENT_ID, 'MUDURLUK' AS SCOPE_TYPE, 'MUD_ANKARA_CANKAYA' AS CODE, 'Çankaya İşletme Müd.' AS NAME FROM DUAL UNION ALL
     SELECT 2011,       201,              'MUDURLUK',               'MUD_IST_KADIKOY',            'Kadıköy İşletme Müd.'         FROM DUAL
 ) s ON (t.ID = s.ID)
@@ -278,7 +284,7 @@ WHEN NOT MATCHED THEN
     INSERT (ID, PARENT_ID, SCOPE_TYPE, CODE, NAME) VALUES (s.ID, s.PARENT_ID, s.SCOPE_TYPE, s.CODE, s.NAME);
 
 -- Roles
-MERGE INTO IT_ROLE t USING (
+MERGE INTO SIZ_ROLE t USING (
     SELECT 1 AS ID, 'ADMIN'        AS CODE, 'Yönetici (Admin)'   AS NAME, 'Tüm görevlere ve kapsam içi silme yetkisine sahip.' AS DESCRIPTION, 1 AS CAN_VIEW_ALL_IN_SCOPE, 1 AS CAN_DELETE_ANY_IN_SCOPE, 1 AS SHOW_DEBUG_TABS FROM DUAL UNION ALL
     SELECT 2,       'GENERAL_USER',         'Genel Kullanıcı',            'Kapsamı içindeki tüm kullanıcı kayıtlarını görebilir.',                    1, 0, 0 FROM DUAL UNION ALL
     SELECT 3,       'NORMAL_USER',          'Saha Kullanıcısı',           'Atanan görevleri girer ve kapsamı içindeki kayıtları görüntüler.',         1, 0, 0 FROM DUAL
@@ -288,14 +294,14 @@ WHEN NOT MATCHED THEN
     VALUES (s.ID, s.CODE, s.NAME, s.DESCRIPTION, s.CAN_VIEW_ALL_IN_SCOPE, s.CAN_DELETE_ANY_IN_SCOPE, s.SHOW_DEBUG_TABS);
 
 -- Default TEST_USER -> ADMIN at Genel Merkez
-MERGE INTO IT_USER_ROLE_SCOPE t USING (
+MERGE INTO SIZ_USER_ROLE_SCOPE t USING (
     SELECT 'TEST_USER' AS USERNAME, 1 AS ROLE_ID, 1 AS ORG_UNIT_ID FROM DUAL
 ) s ON (UPPER(t.USERNAME) = UPPER(s.USERNAME) AND t.ROLE_ID = s.ROLE_ID AND t.ORG_UNIT_ID = s.ORG_UNIT_ID)
 WHEN NOT MATCHED THEN
     INSERT (USERNAME, ROLE_ID, ORG_UNIT_ID) VALUES (s.USERNAME, s.ROLE_ID, s.ORG_UNIT_ID);
 
 -- Task Types ('İş Emri', 'Bilgi')
-MERGE INTO IT_TASK_TYPE t USING (
+MERGE INTO SIZ_TASK_TYPE t USING (
     SELECT 1 AS ID, 'IS_EMRI' AS CODE, 'İş Emri' AS NAME, '#0284C7' AS COLOR_HEX, 10 AS SORT_ORDER FROM DUAL UNION ALL
     SELECT 2,       'BILGI',           'Bilgi',           '#10B981',              20               FROM DUAL
 ) s ON (t.ID = s.ID)
@@ -303,7 +309,7 @@ WHEN NOT MATCHED THEN
     INSERT (ID, CODE, NAME, COLOR_HEX, SORT_ORDER) VALUES (s.ID, s.CODE, s.NAME, s.COLOR_HEX, s.SORT_ORDER);
 
 -- Example Tasks
-MERGE INTO IT_TASK_DEFINITION t USING (
+MERGE INTO SIZ_TASK_DEFINITION t USING (
     SELECT 1001 AS ID, 1 AS TASK_TYPE_ID, 'TASK_INFRA_FAULT'    AS CODE, 'Altyapı Arıza İş Emri'   AS NAME, 'Kademeli katman/arıza seçimi, öncelik ve saha numarası.' AS DESCRIPTION, 1 AS MIN_PHOTO_COUNT, 1 AS SHOW_AMOUNT_COST, 10 AS SORT_ORDER FROM DUAL UNION ALL
     SELECT 1002,       1,                 'TASK_CABINET_AUDIT',          'Saha Dolabı Denetimi',            '3 radyo kontrolü, bakım tarihi ve açıklama kutusu.',                     2,                    0,                   20               FROM DUAL UNION ALL
     SELECT 1003,       2,                 'TASK_QUICK_INFO',             'Hızlı Saha Bilgi Girişi',         'Serbest başlık, kategori, ölçüm değeri ve acil takip.',                  1,                    0,                   30               FROM DUAL
@@ -312,8 +318,8 @@ WHEN NOT MATCHED THEN
     INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER)
     VALUES (s.ID, s.TASK_TYPE_ID, s.CODE, s.NAME, s.DESCRIPTION, s.MIN_PHOTO_COUNT, s.SHOW_AMOUNT_COST, s.SORT_ORDER);
 
--- Dynamic Fields for Example Tasks (root fields first, then conditional child fields for FK_IT_TF_PARENT)
-MERGE INTO IT_TASK_FIELD t USING (
+-- Dynamic Fields for Example Tasks (root fields first, then conditional child fields for FK_SIZ_TF_PARENT)
+MERGE INTO SIZ_TASK_FIELD t USING (
     SELECT 10011 AS ID, 1001 AS TASK_ID, 'FAULT_TREE'      AS CODE, 'Katman ve Arıza'        AS LABEL, 'CASCADING_DROPDOWN' AS FIELD_TYPE, 10 AS SORT_ORDER, 1 AS IS_REQUIRED, NULL AS PLACEHOLDER,        NULL AS DEFAULT_VALUE, NULL AS UNIT_LABEL, NULL AS DROPDOWN_ROOT_ID, NULL AS OPTIONS_JSON,                             NULL AS PARENT_FIELD_ID, NULL AS VISIBLE_WHEN_VALUE FROM DUAL UNION ALL
     SELECT 10012,       1001,            'ASSET_CODE',              'Direk / Ekipman No',              'TEXT',                              20,               0,                'Örn: DRK-4021',            NULL,                  NULL,               NULL,                     NULL,                                             NULL,                    NULL                       FROM DUAL UNION ALL
     SELECT 10013,       1001,            'PRIORITY',                'Aciliyet',                        'RADIO',                             30,               1,                NULL,                       'Orta',                NULL,               NULL,                     '["Düşük","Orta","Acil"]',                        NULL,                    NULL                       FROM DUAL UNION ALL
@@ -332,7 +338,7 @@ WHEN NOT MATCHED THEN
     VALUES (s.ID, s.TASK_ID, s.CODE, s.LABEL, s.FIELD_TYPE, s.SORT_ORDER, s.IS_REQUIRED, s.PLACEHOLDER, s.DEFAULT_VALUE, s.UNIT_LABEL, s.DROPDOWN_ROOT_ID, s.OPTIONS_JSON, s.PARENT_FIELD_ID, s.VISIBLE_WHEN_VALUE);
 
 -- Conditional child fields referencing parent fields above
-MERGE INTO IT_TASK_FIELD t USING (
+MERGE INTO SIZ_TASK_FIELD t USING (
     SELECT 10014 AS ID, 1001 AS TASK_ID, 'URGENT_REASON' AS CODE, 'Acil Müdahale Nedeni' AS LABEL, 'TEXT' AS FIELD_TYPE, 40 AS SORT_ORDER, 1 AS IS_REQUIRED, 'Aciliyet sebebini yazın...' AS PLACEHOLDER, NULL AS DEFAULT_VALUE, NULL AS UNIT_LABEL, NULL AS DROPDOWN_ROOT_ID, NULL AS OPTIONS_JSON, 10013 AS PARENT_FIELD_ID, 'Acil'  AS VISIBLE_WHEN_VALUE FROM DUAL UNION ALL
     SELECT 10033,       1003,            'OTHER_DETAIL',          'Diğer Açıklama',                'TEXT',               25,               1,                'Detay yazın...',                            NULL,                  NULL,               NULL,                     NULL,                 10032,                    'Diğer'                       FROM DUAL
 ) s ON (t.ID = s.ID)
@@ -341,7 +347,7 @@ WHEN NOT MATCHED THEN
     VALUES (s.ID, s.TASK_ID, s.CODE, s.LABEL, s.FIELD_TYPE, s.SORT_ORDER, s.IS_REQUIRED, s.PLACEHOLDER, s.DEFAULT_VALUE, s.UNIT_LABEL, s.DROPDOWN_ROOT_ID, s.OPTIONS_JSON, s.PARENT_FIELD_ID, s.VISIBLE_WHEN_VALUE);
 
 -- Grant all 3 tasks to ADMIN (1), GENERAL_USER (2), NORMAL_USER (3) by default
-MERGE INTO IT_TASK_ROLE_ACCESS t USING (
+MERGE INTO SIZ_TASK_ROLE_ACCESS t USING (
     SELECT 1001 AS TASK_ID, 1 AS ROLE_ID FROM DUAL UNION ALL
     SELECT 1002, 1 FROM DUAL UNION ALL
     SELECT 1003, 1 FROM DUAL UNION ALL

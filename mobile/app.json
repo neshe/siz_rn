@@ -2,6 +2,7 @@
   "expo": {
     "name": "SİZ",
     "slug": "siz-saha-iz",
+    "scheme": "siz",
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/siz-icon.jpeg",
@@ -42,7 +43,12 @@
       "predictiveBackGestureEnabled": false
     },
     "plugins": [
-      "expo-sqlite",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
       [
         "expo-camera",
         {

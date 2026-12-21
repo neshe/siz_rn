@@ -14,14 +14,38 @@ namespace InfoTrack.Api.Repositories;
 public sealed class OracleFieldRepository : IFieldRepository
 {
     private readonly string _connectionString;
+    private readonly string? _schemaName;
 
     public OracleFieldRepository(IConfiguration configuration)
     {
         _connectionString = configuration["Database:OracleConnectionString"]
             ?? throw new InvalidOperationException("Database:OracleConnectionString is not configured.");
+        var rawSchema = configuration["Database:SchemaName"]?.Trim();
+        if (!string.IsNullOrWhiteSpace(rawSchema))
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(rawSchema, @"^[A-Za-z][A-Za-z0-9_$#]{0,127}$"))
+                throw new InvalidOperationException($"Invalid Database:SchemaName '{rawSchema}'.");
+            _schemaName = rawSchema.ToUpperInvariant();
+        }
     }
 
-    private OracleConnection CreateConnection() => new(_connectionString);
+    private OracleConnection CreateConnection()
+    {
+        var conn = new OracleConnection(_connectionString);
+        if (!string.IsNullOrEmpty(_schemaName))
+        {
+            conn.StateChange += (_, args) =>
+            {
+                if (args.CurrentState == ConnectionState.Open)
+                {
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = $"ALTER SESSION SET CURRENT_SCHEMA = {_schemaName}";
+                    cmd.ExecuteNonQuery();
+                }
+            };
+        }
+        return conn;
+    }
 
     public async Task<List<DropdownItemDto>> GetActiveDropdownItemsAsync(CancellationToken ct = default)
     {
@@ -46,7 +70,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                 SPARE_FLAG_1      AS SpareFlag1,
                 SPARE_FLAG_2      AS SpareFlag2,
                 EXTRA_JSON        AS ExtraJson
-            FROM IT_DROPDOWN_ITEM
+            FROM SIZ_DROPDOWN_ITEM
             WHERE IS_ACTIVE = 1
             ORDER BY LEVEL_NO ASC, SORT_ORDER ASC, ID ASC
             """;
@@ -65,7 +89,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                 VALUE_TYPE   AS ValueType,
                 CATEGORY     AS Category,
                 DESCRIPTION  AS Description
-            FROM IT_APP_CONFIG
+            FROM SIZ_APP_CONFIG
             ORDER BY CATEGORY ASC, CONFIG_KEY ASC
             """;
 
@@ -82,12 +106,12 @@ public sealed class OracleFieldRepository : IFieldRepository
         await using var conn = CreateConnection();
         await conn.OpenAsync(ct);
 
-        // Part 8: Server-side PL/SQL validation (WARN default or STRICT via IT_APP_CONFIG.SERVER_VALIDATION_MODE)
+        // Part 8: Server-side PL/SQL validation (WARN default or STRICT via SIZ_APP_CONFIG.SERVER_VALIDATION_MODE)
         try
         {
             await using var valCmd = conn.CreateCommand();
             valCmd.CommandType = CommandType.StoredProcedure;
-            valCmd.CommandText = "PKG_INFOTRACK.VALIDATE_FIELD_RECORD";
+            valCmd.CommandText = "PKG_SIZ.VALIDATE_FIELD_RECORD";
             valCmd.BindByName = true;
             valCmd.Parameters.Add("p_record_guid", OracleDbType.Varchar2, request.RecordGuid, ParameterDirection.Input);
             valCmd.Parameters.Add("p_username", OracleDbType.Varchar2, username, ParameterDirection.Input);
@@ -113,13 +137,13 @@ public sealed class OracleFieldRepository : IFieldRepository
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
         {
-            // PKG_INFOTRACK not yet deployed; continue without server validation
+            // PKG_SIZ not yet deployed; continue without server validation
         }
 
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         const string mergeRecordSql = """
-            MERGE INTO IT_FIELD_RECORD t
+            MERGE INTO SIZ_FIELD_RECORD t
             USING (SELECT :RecordGuid AS RECORD_GUID FROM DUAL) s
             ON (t.RECORD_GUID = s.RECORD_GUID)
             WHEN MATCHED THEN
@@ -252,11 +276,11 @@ public sealed class OracleFieldRepository : IFieldRepository
             CapturedAt = request.CapturedAt.UtcDateTime
         }, transaction: tx, cancellationToken: ct));
 
-        const string deletePhotosSql = "DELETE FROM IT_FIELD_PHOTO WHERE RECORD_GUID = :RecordGuid";
+        const string deletePhotosSql = "DELETE FROM SIZ_FIELD_PHOTO WHERE RECORD_GUID = :RecordGuid";
         await conn.ExecuteAsync(new CommandDefinition(deletePhotosSql, new { request.RecordGuid }, transaction: tx, cancellationToken: ct));
 
         const string insertPhotoSql = """
-            INSERT INTO IT_FIELD_PHOTO (
+            INSERT INTO SIZ_FIELD_PHOTO (
                 PHOTO_GUID, RECORD_GUID, SEQUENCE_NO, FILE_NAME, LOCAL_DEVICE_PATH,
                 FILE_SIZE_BYTES, MIME_TYPE,
                 LATITUDE, LONGITUDE, ALTITUDE_METERS, ACCURACY_METERS, LOCATION_PROVIDER,
@@ -296,17 +320,17 @@ public sealed class OracleFieldRepository : IFieldRepository
             }, transaction: tx, cancellationToken: ct));
         }
 
-        // Persist normalized dynamic field values in IT_FIELD_RECORD_VALUE (if migration 13 applied)
+        // Persist normalized dynamic field values in SIZ_FIELD_RECORD_VALUE (if migration 13 applied)
         if (request.DynamicValues.Count > 0)
         {
             try
             {
                 await conn.ExecuteAsync(
-                    new CommandDefinition("DELETE FROM IT_FIELD_RECORD_VALUE WHERE RECORD_GUID = :RecordGuid",
+                    new CommandDefinition("DELETE FROM SIZ_FIELD_RECORD_VALUE WHERE RECORD_GUID = :RecordGuid",
                         new { request.RecordGuid }, transaction: tx, cancellationToken: ct));
 
                 const string insertValSql = """
-                    INSERT INTO IT_FIELD_RECORD_VALUE (
+                    INSERT INTO SIZ_FIELD_RECORD_VALUE (
                         RECORD_GUID, FIELD_ID, FIELD_CODE, FIELD_LABEL, FIELD_TYPE,
                         VALUE_TEXT, VALUE_NUM, VALUE_DATE, SELECTED_ITEM_ID, VALUE_JSON
                     ) VALUES (
@@ -334,7 +358,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             }
             catch (OracleException ex) when (ex.Number == 942)
             {
-                // Table not created yet; JSON copy on IT_FIELD_RECORD still holds values
+                // Table not created yet; JSON copy on SIZ_FIELD_RECORD still holds values
             }
         }
 
@@ -363,7 +387,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         {
             await using var cmd = conn.CreateCommand();
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "PKG_INFOTRACK.SOFT_DELETE_RECORD";
+            cmd.CommandText = "PKG_SIZ.SOFT_DELETE_RECORD";
             cmd.BindByName = true;
             cmd.Parameters.Add("p_record_guid", OracleDbType.Varchar2, recordGuid, ParameterDirection.Input);
             cmd.Parameters.Add("p_username", OracleDbType.Varchar2, requestingUsername, ParameterDirection.Input);
@@ -383,12 +407,12 @@ public sealed class OracleFieldRepository : IFieldRepository
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
         {
-            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+            // Fallback if migration 18 (PKG_SIZ) not yet applied
         }
 
         const string ownerSql = """
             SELECT USERNAME AS Username, ORG_UNIT_ID AS OrgUnitId
-            FROM IT_FIELD_RECORD
+            FROM SIZ_FIELD_RECORD
             WHERE RECORD_GUID = :RecordGuid
               AND IS_DELETED = 0
             """;
@@ -419,7 +443,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         const string softDeleteRecordSql = """
-            UPDATE IT_FIELD_RECORD
+            UPDATE SIZ_FIELD_RECORD
             SET IS_DELETED = 1,
                 DELETED_AT = SYSTIMESTAMP
             WHERE RECORD_GUID = :RecordGuid
@@ -427,7 +451,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             """;
 
         const string softDeletePhotosSql = """
-            UPDATE IT_FIELD_PHOTO
+            UPDATE SIZ_FIELD_PHOTO
             SET IS_DELETED = 1
             WHERE RECORD_GUID = :RecordGuid
               AND IS_DELETED = 0
@@ -450,7 +474,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             SELECT ID AS Id, CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
                    NVL(ICON_CODE, CASE WHEN UPPER(CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END) AS IconCode,
                    SORT_ORDER AS SortOrder
-            FROM IT_TASK_TYPE
+            FROM SIZ_TASK_TYPE
             WHERE IS_ACTIVE = 1
             ORDER BY SORT_ORDER ASC, ID ASC
             """;
@@ -458,7 +482,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             SELECT ID AS Id, CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
                    CASE WHEN UPPER(CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END AS IconCode,
                    SORT_ORDER AS SortOrder
-            FROM IT_TASK_TYPE
+            FROM SIZ_TASK_TYPE
             WHERE IS_ACTIVE = 1
             ORDER BY SORT_ORDER ASC, ID ASC
             """;
@@ -507,9 +531,9 @@ public sealed class OracleFieldRepository : IFieldRepository
                     o.ID                      AS OrgUnitId,
                     o.SCOPE_TYPE              AS OrgUnitScopeType,
                     o.NAME                    AS OrgUnitName
-                FROM IT_USER_ROLE_SCOPE urs
-                INNER JOIN IT_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-                INNER JOIN IT_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
+                FROM SIZ_USER_ROLE_SCOPE urs
+                INNER JOIN SIZ_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
+                INNER JOIN SIZ_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
                 WHERE UPPER(urs.USERNAME) = UPPER(:Username)
                   AND urs.IS_ACTIVE = 1
                 FETCH FIRST 1 ROWS ONLY
@@ -531,7 +555,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                 // Resolve descendant Org Unit IDs using Oracle hierarchical query
                 const string orgTreeSql = """
                     SELECT ID
-                    FROM IT_ORG_UNIT
+                    FROM SIZ_ORG_UNIT
                     WHERE IS_ACTIVE = 1
                     START WITH ID = :OrgUnitId
                     CONNECT BY PRIOR ID = PARENT_ID
@@ -542,7 +566,7 @@ public sealed class OracleFieldRepository : IFieldRepository
 
                 const string taskAccessSql = """
                     SELECT DISTINCT TASK_ID
-                    FROM IT_TASK_ROLE_ACCESS
+                    FROM SIZ_TASK_ROLE_ACCESS
                     WHERE ROLE_ID = :RoleId
                       AND CAN_VIEW = 1
                       AND (ORG_UNIT_ID IS NULL OR ORG_UNIT_ID = :OrgUnitId)
@@ -581,10 +605,10 @@ public sealed class OracleFieldRepository : IFieldRepository
                     t.SORT_ORDER       AS SortOrder,
                     NVL(tra.CAN_CREATE, 1) AS CanCreate,
                     NVL(tra.CAN_VIEW, 1)   AS CanView
-                FROM IT_TASK_DEFINITION t
-                INNER JOIN IT_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
-                LEFT JOIN IT_USER_ROLE_SCOPE urs ON UPPER(urs.USERNAME) = UPPER(:Username) AND urs.IS_ACTIVE = 1
-                LEFT JOIN IT_TASK_ROLE_ACCESS tra ON tra.TASK_ID = t.ID AND tra.ROLE_ID = urs.ROLE_ID
+                FROM SIZ_TASK_DEFINITION t
+                INNER JOIN SIZ_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
+                LEFT JOIN SIZ_USER_ROLE_SCOPE urs ON UPPER(urs.USERNAME) = UPPER(:Username) AND urs.IS_ACTIVE = 1
+                LEFT JOIN SIZ_TASK_ROLE_ACCESS tra ON tra.TASK_ID = t.ID AND tra.ROLE_ID = urs.ROLE_ID
                     AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = urs.ORG_UNIT_ID)
                 WHERE t.IS_ACTIVE = 1
                   AND (urs.ID IS NULL OR (tra.ID IS NOT NULL AND tra.CAN_CREATE = 1))
@@ -606,10 +630,10 @@ public sealed class OracleFieldRepository : IFieldRepository
                     t.SORT_ORDER       AS SortOrder,
                     NVL(tra.CAN_CREATE, 1) AS CanCreate,
                     NVL(tra.CAN_VIEW, 1)   AS CanView
-                FROM IT_TASK_DEFINITION t
-                INNER JOIN IT_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
-                LEFT JOIN IT_USER_ROLE_SCOPE urs ON UPPER(urs.USERNAME) = UPPER(:Username) AND urs.IS_ACTIVE = 1
-                LEFT JOIN IT_TASK_ROLE_ACCESS tra ON tra.TASK_ID = t.ID AND tra.ROLE_ID = urs.ROLE_ID
+                FROM SIZ_TASK_DEFINITION t
+                INNER JOIN SIZ_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
+                LEFT JOIN SIZ_USER_ROLE_SCOPE urs ON UPPER(urs.USERNAME) = UPPER(:Username) AND urs.IS_ACTIVE = 1
+                LEFT JOIN SIZ_TASK_ROLE_ACCESS tra ON tra.TASK_ID = t.ID AND tra.ROLE_ID = urs.ROLE_ID
                     AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = urs.ORG_UNIT_ID)
                 WHERE t.IS_ACTIVE = 1
                   AND (urs.ID IS NULL OR (tra.ID IS NOT NULL AND tra.CAN_CREATE = 1))
@@ -647,7 +671,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                     VISIBLE_WHEN_VALUE AS VisibleWhenValue,
                     MIN_VALUE          AS MinValue,
                     MAX_VALUE          AS MaxValue
-                FROM IT_TASK_FIELD
+                FROM SIZ_TASK_FIELD
                 WHERE IS_ACTIVE = 1
                 ORDER BY SORT_ORDER ASC, ID ASC
                 """;
@@ -683,7 +707,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             await pkgConn.OpenAsync(ct);
             await using var cmd = pkgConn.CreateCommand();
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "PKG_INFOTRACK.GET_NEARBY_RECORDS";
+            cmd.CommandText = "PKG_SIZ.GET_NEARBY_RECORDS";
             cmd.BindByName = true;
             cmd.Parameters.Add("p_username", OracleDbType.Varchar2, requestingUsername, ParameterDirection.Input);
             cmd.Parameters.Add("p_latitude", OracleDbType.Double, latitude.HasValue ? latitude.Value : DBNull.Value, ParameterDirection.Input);
@@ -741,7 +765,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
         {
-            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+            // Fallback if migration 18 (PKG_SIZ) not yet applied
         }
 
         var access = await GetUserAccessProfileAsync(requestingUsername, ct);
@@ -788,8 +812,8 @@ public sealed class OracleFieldRepository : IFieldRepository
                 r.CAPTURED_AT              AS CapturedAt,
                 r.SYNCED_AT                AS SyncedAtUtc,
                 NVL(r.STATUS, 'SUBMITTED') AS Status,
-                (SELECT COUNT(*) FROM IT_FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PhotoCount
-            FROM IT_FIELD_RECORD r
+                (SELECT COUNT(*) FROM SIZ_FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PhotoCount
+            FROM SIZ_FIELD_RECORD r
             WHERE r.IS_DELETED = 0
               AND r.LATITUDE IS NOT NULL
               AND r.LONGITUDE IS NOT NULL
@@ -895,7 +919,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task<bool?> GetUserShowDebugTabsAsync(string username, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(username)) return null;
-        const string sql = "SELECT SHOW_DEBUG_TABS FROM IT_USER_CONFIG WHERE UPPER(USERNAME) = UPPER(:Username)";
+        const string sql = "SELECT SHOW_DEBUG_TABS FROM SIZ_USER_CONFIG WHERE UPPER(USERNAME) = UPPER(:Username)";
         try
         {
             await using var conn = CreateConnection();
@@ -916,8 +940,8 @@ public sealed class OracleFieldRepository : IFieldRepository
                 r.USERNAME    AS Username,
                 r.STATUS      AS Status,
                 r.SYNCED_AT   AS SyncedAtUtc,
-                (SELECT COUNT(*) FROM IT_FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PhotoCount
-            FROM IT_FIELD_RECORD r
+                (SELECT COUNT(*) FROM SIZ_FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PhotoCount
+            FROM SIZ_FIELD_RECORD r
             WHERE r.IS_DELETED = 0
             ORDER BY r.CAPTURED_AT DESC
             FETCH FIRST :Limit ROWS ONLY
@@ -931,7 +955,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task SaveSmsOtpAsync(string otpId, string username, string phoneNumber, string otpHash, DateTimeOffset expiresAt, CancellationToken ct = default)
     {
         const string sql = """
-            INSERT INTO IT_SMS_OTP (OTP_ID, USERNAME, PHONE_NUMBER, OTP_HASH, EXPIRES_AT)
+            INSERT INTO SIZ_SMS_OTP (OTP_ID, USERNAME, PHONE_NUMBER, OTP_HASH, EXPIRES_AT)
             VALUES (:OtpId, :Username, :PhoneNumber, :OtpHash, :ExpiresAt)
             """;
 
@@ -953,7 +977,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     {
         const string sql = """
             SELECT OTP_HASH, EXPIRES_AT, VERIFIED_AT, ATTEMPT_COUNT, PHONE_NUMBER
-            FROM IT_SMS_OTP
+            FROM SIZ_SMS_OTP
             WHERE OTP_ID = :OtpId AND USERNAME = :Username
             """;
 
@@ -972,14 +996,14 @@ public sealed class OracleFieldRepository : IFieldRepository
 
     public async Task MarkSmsOtpVerifiedAsync(string otpId, CancellationToken ct = default)
     {
-        const string sql = "UPDATE IT_SMS_OTP SET VERIFIED_AT = SYSTIMESTAMP WHERE OTP_ID = :OtpId";
+        const string sql = "UPDATE SIZ_SMS_OTP SET VERIFIED_AT = SYSTIMESTAMP WHERE OTP_ID = :OtpId";
         await using var conn = CreateConnection();
         await conn.ExecuteAsync(new CommandDefinition(sql, new { OtpId = otpId }, cancellationToken: ct));
     }
 
     public async Task IncrementOtpAttemptAsync(string otpId, CancellationToken ct = default)
     {
-        const string sql = "UPDATE IT_SMS_OTP SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1 WHERE OTP_ID = :OtpId";
+        const string sql = "UPDATE SIZ_SMS_OTP SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1 WHERE OTP_ID = :OtpId";
         await using var conn = CreateConnection();
         await conn.ExecuteAsync(new CommandDefinition(sql, new { OtpId = otpId }, cancellationToken: ct));
     }
@@ -987,7 +1011,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default)
     {
         const string sql = """
-            INSERT INTO IT_AUTH_SESSION (SESSION_GUID, USERNAME, DISPLAY_NAME, PHONE_NUMBER, DEVICE_ID, EXPIRES_AT)
+            INSERT INTO SIZ_AUTH_SESSION (SESSION_GUID, USERNAME, DISPLAY_NAME, PHONE_NUMBER, DEVICE_ID, EXPIRES_AT)
             VALUES (:SessionGuid, :Username, :DisplayName, :PhoneNumber, :DeviceId, :ExpiresAt)
             """;
 
@@ -1003,13 +1027,70 @@ public sealed class OracleFieldRepository : IFieldRepository
         }, cancellationToken: ct));
     }
 
+    public async Task RevokeUserAuthSessionsAsync(string username, CancellationToken ct = default)
+    {
+        const string sql = """
+            UPDATE SIZ_AUTH_SESSION
+            SET IS_REVOKED = 1, REVOKED_AT = SYSTIMESTAMP
+            WHERE UPPER(USERNAME) = UPPER(:Username)
+              AND NVL(IS_REVOKED, 0) = 0
+            """;
+        try
+        {
+            await using var conn = CreateConnection();
+            await conn.ExecuteAsync(new CommandDefinition(sql, new { Username = username }, cancellationToken: ct));
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904) { }
+    }
+
+    public async Task<bool> IsAuthSessionRevokedAsync(string sessionGuid, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT NVL(IS_REVOKED, 0)
+            FROM SIZ_AUTH_SESSION
+            WHERE SESSION_GUID = :SessionGuid
+            """;
+        try
+        {
+            await using var conn = CreateConnection();
+            var val = await conn.QueryFirstOrDefaultAsync<int?>(new CommandDefinition(sql, new { SessionGuid = sessionGuid }, cancellationToken: ct));
+            return val.HasValue && val.Value == 1;
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904)
+        {
+            return false;
+        }
+    }
+
+    public async Task MarkPhotoUploadedAsync(string photoGuid, string sha256, string remoteUrl, CancellationToken ct = default)
+    {
+        const string sql = """
+            UPDATE SIZ_FIELD_PHOTO
+            SET UPLOAD_STATUS = 'UPLOADED',
+                REMOTE_FILE_URL = :RemoteUrl,
+                FILE_SHA256 = :Sha256
+            WHERE PHOTO_GUID = :PhotoGuid
+            """;
+        try
+        {
+            await using var conn = CreateConnection();
+            await conn.ExecuteAsync(new CommandDefinition(sql, new { PhotoGuid = photoGuid, Sha256 = sha256, RemoteUrl = remoteUrl }, cancellationToken: ct));
+        }
+        catch (OracleException ex) when (ex.Number == 904)
+        {
+            const string fallback = "UPDATE SIZ_FIELD_PHOTO SET UPLOAD_STATUS = 'UPLOADED', REMOTE_FILE_URL = :RemoteUrl WHERE PHOTO_GUID = :PhotoGuid";
+            await using var conn = CreateConnection();
+            await conn.ExecuteAsync(new CommandDefinition(fallback, new { PhotoGuid = photoGuid, RemoteUrl = remoteUrl }, cancellationToken: ct));
+        }
+    }
+
     public async Task<List<string>> InsertSystemLogsAsync(IEnumerable<SystemLogItemDto> logs, CancellationToken ct = default)
     {
         var items = logs.Where(l => !string.IsNullOrWhiteSpace(l.LogGuid)).ToList();
         if (items.Count == 0) return [];
 
         const string mergeSql = """
-            MERGE INTO IT_SYSTEM_LOG t
+            MERGE INTO SIZ_SYSTEM_LOG t
             USING (SELECT :LogGuid AS LOG_GUID FROM DUAL) s
             ON (t.LOG_GUID = s.LOG_GUID)
             WHEN NOT MATCHED THEN
@@ -1062,7 +1143,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             await pkgConn.OpenAsync(ct);
             await using var cmd = pkgConn.CreateCommand();
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "PKG_INFOTRACK.INSERT_TELEMETRY_BATCH_JSON";
+            cmd.CommandText = "PKG_SIZ.INSERT_TELEMETRY_BATCH_JSON";
             cmd.BindByName = true;
             cmd.Parameters.Add("p_logs_json", OracleDbType.Clob, jsonClob, ParameterDirection.Input);
             cmd.Parameters.Add("o_accepted_count", OracleDbType.Int32, ParameterDirection.Output);
@@ -1072,7 +1153,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
         {
-            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+            // Fallback if migration 18 (PKG_SIZ) not yet applied
         }
 
         try
@@ -1116,7 +1197,7 @@ public sealed class OracleFieldRepository : IFieldRepository
 
             await tx.CommitAsync(ct);
         }
-        catch (OracleException ex) when (ex.Number == 942) // IT_SYSTEM_LOG not migrated yet
+        catch (OracleException ex) when (ex.Number == 942) // SIZ_SYSTEM_LOG not migrated yet
         {
             return [];
         }
@@ -1148,7 +1229,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                 HTTP_STATUS_CODE AS HttpStatusCode,
                 DURATION_MS      AS DurationMs,
                 OCCURRED_AT      AS OccurredAt
-            FROM IT_SYSTEM_LOG
+            FROM SIZ_SYSTEM_LOG
             WHERE (:Layer IS NULL OR LAYER = UPPER(:Layer))
               AND (:LogLevel IS NULL OR LOG_LEVEL = UPPER(:LogLevel))
             ORDER BY OCCURRED_AT DESC
@@ -1183,7 +1264,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             await conn.OpenAsync(ct);
             await using var cmd = conn.CreateCommand();
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "PKG_INFOTRACK.GET_USER_BOOTSTRAP";
+            cmd.CommandText = "PKG_SIZ.GET_USER_BOOTSTRAP";
             cmd.BindByName = true;
             cmd.Parameters.Add("p_username", OracleDbType.Varchar2, effectiveUser, ParameterDirection.Input);
             var pProfile = cmd.Parameters.Add("o_profile", OracleDbType.RefCursor, ParameterDirection.Output);
@@ -1329,7 +1410,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
         {
-            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+            // Fallback if migration 18 (PKG_SIZ) not yet applied
             var profile = await GetUserAccessProfileAsync(effectiveUser, ct);
             var types = await GetTaskTypesAsync(ct);
             var tasks = await GetTasksForUserAsync(effectiveUser, ct);
@@ -1354,7 +1435,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             await conn.OpenAsync(ct);
             await using var cmd = conn.CreateCommand();
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "PKG_INFOTRACK.VERIFY_SMS_OTP";
+            cmd.CommandText = "PKG_SIZ.VERIFY_SMS_OTP";
             cmd.BindByName = true;
             cmd.Parameters.Add("p_otp_id", OracleDbType.Varchar2, otpId, ParameterDirection.Input);
             cmd.Parameters.Add("p_username", OracleDbType.Varchar2, username, ParameterDirection.Input);
@@ -1380,7 +1461,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
         {
-            // Fallback if migration 18 (PKG_INFOTRACK) not yet applied
+            // Fallback if migration 18 (PKG_SIZ) not yet applied
             var otp = await GetSmsOtpAsync(otpId, username, ct);
             if (otp is null) return ("NOT_FOUND", null, null);
             if (otp.Value.VerifiedAt is not null) return ("ALREADY_USED", otp.Value.PhoneNumber, null);
@@ -1413,7 +1494,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         const string sql = """
             SELECT CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
                    INCLUDE_IN_MOBILE_SYNC AS IncludeInMobileSync, SORT_ORDER AS SortOrder
-            FROM IT_RECORD_STATUS
+            FROM SIZ_RECORD_STATUS
             WHERE IS_ACTIVE = 1
             ORDER BY SORT_ORDER ASC, CODE ASC
             """;
@@ -1442,7 +1523,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             await conn.OpenAsync(ct);
             await using var cmd = conn.CreateCommand();
             cmd.CommandType = CommandType.StoredProcedure;
-            cmd.CommandText = "PKG_INFOTRACK.UPDATE_RECORD_STATUS";
+            cmd.CommandText = "PKG_SIZ.UPDATE_RECORD_STATUS";
             cmd.BindByName = true;
             cmd.Parameters.Add("p_record_guid", OracleDbType.Varchar2, recordGuid, ParameterDirection.Input);
             cmd.Parameters.Add("p_username", OracleDbType.Varchar2, requestingUsername, ParameterDirection.Input);
@@ -1528,7 +1609,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             snap.OrgUnits = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
                 SELECT ID AS Id, PARENT_ID AS ParentId, SCOPE_TYPE AS ScopeType,
                        CODE AS Code, NAME AS Name, IS_ACTIVE AS IsActive
-                FROM IT_ORG_UNIT ORDER BY ID ASC
+                FROM SIZ_ORG_UNIT ORDER BY ID ASC
                 """, cancellationToken: ct))).ToList();
 
             snap.Roles = (await conn.QueryAsync<RoleDto>(new CommandDefinition("""
@@ -1537,19 +1618,19 @@ public sealed class OracleFieldRepository : IFieldRepository
                        CAN_DELETE_ANY_IN_SCOPE AS CanDeleteAnyInScope,
                        SHOW_DEBUG_TABS AS ShowDebugTabs,
                        IS_ACTIVE AS IsActive
-                FROM IT_ROLE ORDER BY ID ASC
+                FROM SIZ_ROLE ORDER BY ID ASC
                 """, cancellationToken: ct))).ToList();
 
             snap.UserRoleScopes = (await conn.QueryAsync<UserRoleScopeDto>(new CommandDefinition("""
                 SELECT ID AS Id, USERNAME AS Username, ROLE_ID AS RoleId,
                        ORG_UNIT_ID AS OrgUnitId, IS_ACTIVE AS IsActive
-                FROM IT_USER_ROLE_SCOPE ORDER BY USERNAME ASC, ID ASC
+                FROM SIZ_USER_ROLE_SCOPE ORDER BY USERNAME ASC, ID ASC
                 """, cancellationToken: ct))).ToList();
 
             snap.TaskRoleAccess = (await conn.QueryAsync<TaskRoleAccessDto>(new CommandDefinition("""
                 SELECT TASK_ID AS TaskId, ROLE_ID AS RoleId, ORG_UNIT_ID AS OrgUnitId,
                        CAN_CREATE AS CanCreate, CAN_VIEW AS CanView
-                FROM IT_TASK_ROLE_ACCESS ORDER BY ROLE_ID ASC, TASK_ID ASC
+                FROM SIZ_TASK_ROLE_ACCESS ORDER BY ROLE_ID ASC, TASK_ID ASC
                 """, cancellationToken: ct))).ToList();
 
             var allTasks = (await conn.QueryAsync<TaskDefinitionDto>(new CommandDefinition("""
@@ -1559,8 +1640,8 @@ public sealed class OracleFieldRepository : IFieldRepository
                        t.CODE AS Code, t.NAME AS Name, t.DESCRIPTION AS Description,
                        t.MIN_PHOTO_COUNT AS MinPhotoCount, t.SHOW_AMOUNT_COST AS ShowAmountCost,
                        t.SORT_ORDER AS SortOrder, 1 AS CanCreate, 1 AS CanView
-                FROM IT_TASK_DEFINITION t
-                INNER JOIN IT_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID
+                FROM SIZ_TASK_DEFINITION t
+                INNER JOIN SIZ_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID
                 WHERE t.IS_ACTIVE = 1
                 ORDER BY t.SORT_ORDER ASC, t.ID ASC
                 """, cancellationToken: ct))).ToList();
@@ -1571,7 +1652,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                        DEFAULT_VALUE AS DefaultValue, UNIT_LABEL AS UnitLabel, DROPDOWN_ROOT_ID AS DropdownRootId,
                        OPTIONS_JSON AS OptionsJson, PARENT_FIELD_ID AS ParentFieldId,
                        VISIBLE_WHEN_VALUE AS VisibleWhenValue, MIN_VALUE AS MinValue, MAX_VALUE AS MaxValue
-                FROM IT_TASK_FIELD WHERE IS_ACTIVE = 1
+                FROM SIZ_TASK_FIELD WHERE IS_ACTIVE = 1
                 ORDER BY TASK_ID ASC, SORT_ORDER ASC, ID ASC
                 """, cancellationToken: ct))).ToList();
 
@@ -1588,7 +1669,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         {
             snap.UserConfigs = (await conn.QueryAsync<UserConfigDto>(new CommandDefinition("""
                 SELECT USERNAME AS Username, SHOW_DEBUG_TABS AS ShowDebugTabs, NOTES AS Notes
-                FROM IT_USER_CONFIG ORDER BY USERNAME ASC
+                FROM SIZ_USER_CONFIG ORDER BY USERNAME ASC
                 """, cancellationToken: ct))).ToList();
         }
         catch (OracleException ex) when (ex.Number == 942) { }
@@ -1600,7 +1681,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     {
         if (configs.Count == 0) return;
         const string sql = """
-            MERGE INTO IT_APP_CONFIG t
+            MERGE INTO SIZ_APP_CONFIG t
             USING (SELECT :ConfigKey AS CONFIG_KEY FROM DUAL) s
             ON (t.CONFIG_KEY = s.CONFIG_KEY)
             WHEN MATCHED THEN
@@ -1626,7 +1707,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task UpsertOrgUnitAsync(OrgUnitDto unit, CancellationToken ct = default)
     {
         const string sql = """
-            MERGE INTO IT_ORG_UNIT t
+            MERGE INTO SIZ_ORG_UNIT t
             USING (SELECT :Id AS ID FROM DUAL) s
             ON (t.ID = s.ID)
             WHEN MATCHED THEN
@@ -1646,7 +1727,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task UpsertRoleAsync(RoleDto role, CancellationToken ct = default)
     {
         const string sql = """
-            MERGE INTO IT_ROLE t
+            MERGE INTO SIZ_ROLE t
             USING (SELECT :Id AS ID FROM DUAL) s
             ON (t.ID = s.ID)
             WHEN MATCHED THEN
@@ -1676,7 +1757,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         if (scope.Id > 0)
         {
             const string upd = """
-                UPDATE IT_USER_ROLE_SCOPE
+                UPDATE SIZ_USER_ROLE_SCOPE
                 SET USERNAME = :Username, ROLE_ID = :RoleId, ORG_UNIT_ID = :OrgUnitId, IS_ACTIVE = :IsActive
                 WHERE ID = :Id
                 """;
@@ -1688,7 +1769,7 @@ public sealed class OracleFieldRepository : IFieldRepository
             if (n > 0) return;
         }
         const string ins = """
-            MERGE INTO IT_USER_ROLE_SCOPE t
+            MERGE INTO SIZ_USER_ROLE_SCOPE t
             USING (SELECT :Username AS USERNAME, :RoleId AS ROLE_ID, :OrgUnitId AS ORG_UNIT_ID FROM DUAL) s
             ON (UPPER(t.USERNAME) = UPPER(s.USERNAME) AND t.ROLE_ID = s.ROLE_ID AND t.ORG_UNIT_ID = s.ORG_UNIT_ID)
             WHEN MATCHED THEN UPDATE SET IS_ACTIVE = :IsActive
@@ -1704,13 +1785,13 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task DeleteUserRoleScopeAsync(long id, CancellationToken ct = default)
     {
         await using var conn = CreateConnection();
-        await conn.ExecuteAsync(new CommandDefinition("DELETE FROM IT_USER_ROLE_SCOPE WHERE ID = :Id", new { Id = id }, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition("DELETE FROM SIZ_USER_ROLE_SCOPE WHERE ID = :Id", new { Id = id }, cancellationToken: ct));
     }
 
     public async Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default)
     {
         const string sql = """
-            MERGE INTO IT_USER_CONFIG t
+            MERGE INTO SIZ_USER_CONFIG t
             USING (SELECT :Username AS USERNAME FROM DUAL) s
             ON (UPPER(t.USERNAME) = UPPER(s.USERNAME))
             WHEN MATCHED THEN UPDATE SET SHOW_DEBUG_TABS = :ShowDebugTabs, NOTES = :Notes
@@ -1728,7 +1809,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default)
     {
         const string sql = """
-            MERGE INTO IT_TASK_TYPE t
+            MERGE INTO SIZ_TASK_TYPE t
             USING (SELECT :Id AS ID FROM DUAL) s
             ON (t.ID = s.ID)
             WHEN MATCHED THEN
@@ -1754,7 +1835,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         const string mergeTask = """
-            MERGE INTO IT_TASK_DEFINITION t
+            MERGE INTO SIZ_TASK_DEFINITION t
             USING (SELECT :Id AS ID FROM DUAL) s
             ON (t.ID = s.ID)
             WHEN MATCHED THEN
@@ -1776,11 +1857,11 @@ public sealed class OracleFieldRepository : IFieldRepository
         // Soft-deactivate fields removed from this task, then upsert parent fields first, then conditional children
         var keepIds = task.Fields.Select(f => f.Id).Where(id => id > 0).ToList();
         await conn.ExecuteAsync(new CommandDefinition(
-            "UPDATE IT_TASK_FIELD SET IS_ACTIVE = 0 WHERE TASK_ID = :TaskId",
+            "UPDATE SIZ_TASK_FIELD SET IS_ACTIVE = 0 WHERE TASK_ID = :TaskId",
             new { TaskId = task.Id }, transaction: tx, cancellationToken: ct));
 
         const string mergeField = """
-            MERGE INTO IT_TASK_FIELD t
+            MERGE INTO SIZ_TASK_FIELD t
             USING (SELECT :Id AS ID FROM DUAL) s
             ON (t.ID = s.ID)
             WHEN MATCHED THEN
@@ -1799,7 +1880,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                         :VisibleWhenValue, :MinValue, :MaxValue, 1)
             """;
 
-        // Parents first so self-FK FK_IT_TFIELD_PARENT never fails
+        // Parents first so self-FK FK_SIZ_TFIELD_PARENT never fails
         var orderedFields = task.Fields.OrderBy(f => f.ParentFieldId.HasValue ? 1 : 0).ThenBy(f => f.SortOrder).ToList();
         foreach (var f in orderedFields)
         {
@@ -1822,11 +1903,11 @@ public sealed class OracleFieldRepository : IFieldRepository
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         await conn.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM IT_TASK_ROLE_ACCESS WHERE ROLE_ID = :RoleId",
+            "DELETE FROM SIZ_TASK_ROLE_ACCESS WHERE ROLE_ID = :RoleId",
             new { RoleId = roleId }, transaction: tx, cancellationToken: ct));
 
         const string ins = """
-            INSERT INTO IT_TASK_ROLE_ACCESS (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
+            INSERT INTO SIZ_TASK_ROLE_ACCESS (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
             VALUES (:TaskId, :RoleId, :OrgUnitId, :CanCreate, :CanView)
             """;
         foreach (var e in entries)
@@ -1846,7 +1927,7 @@ public sealed class OracleFieldRepository : IFieldRepository
     public async Task UpsertDropdownItemAsync(DropdownItemDto item, CancellationToken ct = default)
     {
         const string sql = """
-            MERGE INTO IT_DROPDOWN_ITEM t
+            MERGE INTO SIZ_DROPDOWN_ITEM t
             USING (SELECT :Id AS ID FROM DUAL) s
             ON (t.ID = s.ID)
             WHEN MATCHED THEN
@@ -1864,5 +1945,51 @@ public sealed class OracleFieldRepository : IFieldRepository
             item.SortOrder, IsActive = item.IsActive ? 1 : 0, item.DefaultUnitCost,
             CurrencyCode = string.IsNullOrWhiteSpace(item.CurrencyCode) ? "USD" : item.CurrencyCode
         }, cancellationToken: ct));
+    }
+
+    public async Task<List<RecordPhotoMetaDto>> GetRecordPhotosAsync(string recordGuid, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT PHOTO_GUID       AS PhotoGuid,
+                   RECORD_GUID      AS RecordGuid,
+                   SEQUENCE_NO      AS SequenceNo,
+                   FILE_NAME        AS FileName,
+                   FILE_SIZE_BYTES  AS FileSizeBytes,
+                   MIME_TYPE        AS MimeType,
+                   UPLOAD_STATUS    AS UploadStatus,
+                   REMOTE_FILE_URL  AS RemoteFileUrl,
+                   FILE_SHA256      AS FileSha256,
+                   CAPTURED_AT      AS CapturedAt
+            FROM SIZ_FIELD_PHOTO
+            WHERE RECORD_GUID = :RecordGuid
+            ORDER BY SEQUENCE_NO ASC
+            """;
+
+        await using var conn = CreateConnection();
+        var rows = await conn.QueryAsync<RecordPhotoMetaDto>(
+            new CommandDefinition(sql, new { RecordGuid = recordGuid }, cancellationToken: ct));
+        return rows.ToList();
+    }
+
+    public async Task<RecordPhotoMetaDto?> GetPhotoByGuidAsync(string photoGuid, CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT PHOTO_GUID       AS PhotoGuid,
+                   RECORD_GUID      AS RecordGuid,
+                   SEQUENCE_NO      AS SequenceNo,
+                   FILE_NAME        AS FileName,
+                   FILE_SIZE_BYTES  AS FileSizeBytes,
+                   MIME_TYPE        AS MimeType,
+                   UPLOAD_STATUS    AS UploadStatus,
+                   REMOTE_FILE_URL  AS RemoteFileUrl,
+                   FILE_SHA256      AS FileSha256,
+                   CAPTURED_AT      AS CapturedAt
+            FROM SIZ_FIELD_PHOTO
+            WHERE PHOTO_GUID = :PhotoGuid
+            """;
+
+        await using var conn = CreateConnection();
+        return await conn.QueryFirstOrDefaultAsync<RecordPhotoMetaDto>(
+            new CommandDefinition(sql, new { PhotoGuid = photoGuid }, cancellationToken: ct));
     }
 }

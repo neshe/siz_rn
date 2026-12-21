@@ -1,8 +1,15 @@
 -- =============================================================================
+-- Deploy-time target schema selector (SQL*Plus / SQLcl / SQL Developer / DBeaver)
+-- Override before running:  DEFINE SIZ_SCHEMA = YOUR_SCHEMA
+-- Or run master script:     @database/00_deploy_all.sql
+-- =============================================================================
+ALTER SESSION SET CURRENT_SCHEMA = &&SIZ_SCHEMA;
+
+-- =============================================================================
 -- InfoTrack Field Data Collection System - Helpful Reporting Views
 -- =============================================================================
 
-CREATE OR REPLACE VIEW VW_IT_FIELD_RECORDS_DETAIL AS
+CREATE OR REPLACE VIEW VW_SIZ_FIELD_RECORDS_DETAIL AS
 SELECT
     r.RECORD_GUID,
     r.USERNAME,
@@ -44,13 +51,13 @@ SELECT
     r.SIGNAL_LEVEL,
     r.DOWNSTREAM_KBPS,
     r.UPSTREAM_KBPS,
-    (SELECT COUNT(*) FROM IT_FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PHOTO_COUNT,
+    (SELECT COUNT(*) FROM SIZ_FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PHOTO_COUNT,
     r.CAPTURED_AT,
     r.SYNCED_AT,
     r.STATUS
-FROM IT_FIELD_RECORD r
-JOIN IT_DROPDOWN_ITEM l1 ON l1.ID = r.LEVEL1_ITEM_ID
-LEFT JOIN IT_DROPDOWN_ITEM l2 ON l2.ID = r.LEVEL2_ITEM_ID
-LEFT JOIN IT_DROPDOWN_ITEM l3 ON l3.ID = r.LEVEL3_ITEM_ID
-JOIN IT_DROPDOWN_ITEM sel ON sel.ID = r.SELECTED_ITEM_ID
+FROM SIZ_FIELD_RECORD r
+JOIN SIZ_DROPDOWN_ITEM l1 ON l1.ID = r.LEVEL1_ITEM_ID
+LEFT JOIN SIZ_DROPDOWN_ITEM l2 ON l2.ID = r.LEVEL2_ITEM_ID
+LEFT JOIN SIZ_DROPDOWN_ITEM l3 ON l3.ID = r.LEVEL3_ITEM_ID
+JOIN SIZ_DROPDOWN_ITEM sel ON sel.ID = r.SELECTED_ITEM_ID
 WHERE r.IS_DELETED = 0;
