@@ -221,6 +221,7 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
     var rawConfigs = await repo.GetAppConfigEntriesAsync(ct);
     // Part 7: Single PL/SQL call returns only user-accessible tasks, fields, task types, org scope & debug override
     var (userAccess, taskTypes, tasks, userDebugOverride) = await repo.GetUserBootstrapAsync(effectiveUser, ct);
+    var recordStatuses = await repo.GetRecordStatusesAsync(ct);
     var typed = ConfigMapper.ToTypedConfig(rawConfigs, cfg, userDebugOverride);
 
     return Results.Ok(new BootstrapResponseDto
@@ -231,6 +232,7 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
         DropdownItems = dropdowns,
         TaskTypes = taskTypes,
         Tasks = tasks,
+        RecordStatuses = recordStatuses,
         UserAccess = userAccess
     });
 });
@@ -337,6 +339,19 @@ api.MapDelete("/records/{recordGuid}", async (string recordGuid, HttpContext htt
             statusCode: StatusCodes.Status403Forbidden);
     }
     return Results.Ok(new { recordGuid, deleted });
+});
+
+api.MapPatch("/records/{recordGuid}/status", async (string recordGuid, UpdateRecordStatusRequestDto req, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    var requestingUser = http.User.Identity?.Name ?? "TEST_USER";
+    var result = await repo.UpdateRecordStatusAsync(recordGuid, requestingUser, req.RecordStatus, ct);
+    return result switch
+    {
+        "UPDATED" => Results.Ok(new { recordGuid, recordStatus = req.RecordStatus.Trim().ToUpperInvariant(), updated = true }),
+        "FORBIDDEN" => Results.Json(new { error = "Kayıt durumunu değiştirme yetkiniz yok." }, statusCode: StatusCodes.Status403Forbidden),
+        "INVALID_STATUS" => Results.BadRequest(new { error = "Geçersiz kayıt durumu." }),
+        _ => Results.NotFound(new { error = "Kayıt bulunamadı." })
+    };
 });
 
 // --- Unified Three-Layer Telemetry Ingestion & Query Endpoints (IT_SYSTEM_LOG) ---

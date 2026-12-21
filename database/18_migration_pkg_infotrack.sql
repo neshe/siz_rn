@@ -289,7 +289,17 @@ CREATE OR REPLACE PACKAGE BODY PKG_INFOTRACK AS
                         UPPER(r.USERNAME) = UPPER(v_user)
                         OR (
                             v_can_view_all = 1
-                            AND (v_has_scope = 0 OR r.ORG_UNIT_ID IS NULL OR r.ORG_UNIT_ID IN (SELECT ID FROM allowed_orgs))
+                            AND (
+                                v_has_scope = 0
+                                OR NVL(
+                                    r.ORG_UNIT_ID,
+                                    (SELECT urs2.ORG_UNIT_ID FROM IT_USER_ROLE_SCOPE urs2
+                                      WHERE UPPER(urs2.USERNAME) = UPPER(r.USERNAME)
+                                        AND urs2.IS_ACTIVE = 1
+                                      FETCH FIRST 1 ROWS ONLY)
+                                ) IN (SELECT ID FROM allowed_orgs)
+                                OR (r.ORG_UNIT_ID IS NULL AND v_org_unit_id = 1)
+                            )
                             AND (v_has_scope = 0 OR r.TASK_ID IS NULL OR r.TASK_ID IN (SELECT TASK_ID FROM allowed_tasks))
                         )
                   )

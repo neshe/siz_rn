@@ -125,6 +125,11 @@ export interface AppConfig {
   mapDefaultCenterLon: number;
   mapNearbyRadiusMeters: number;
   mapNearbyMaxRecords: number;
+  mapNearbyDaysWindow: number;
+  appMinRequiredVersion: string;
+  appForceUpdate: boolean;
+  appUpdateMessage: string;
+  appUpdateUrl: string;
   fileUploadEnabled: boolean;
   fileUploadApiUrl: string;
   showDebugTabs: boolean;
@@ -173,6 +178,11 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   mapDefaultCenterLon: 32.8541,
   mapNearbyRadiusMeters: 5000,
   mapNearbyMaxRecords: 200,
+  mapNearbyDaysWindow: 30,
+  appMinRequiredVersion: '1.0.0',
+  appForceUpdate: false,
+  appUpdateMessage: 'Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
+  appUpdateUrl: '',
   fileUploadEnabled: false,
   fileUploadApiUrl: 'https://files.example.local/api/v1/fileupload',
   showDebugTabs: __DEV__,
@@ -197,14 +207,53 @@ export type GeometryType =
   | 'MULTILINESTRING'
   | 'MULTIPOLYGON';
 
-export function buildPointWkt(
+/**
+ * Builds an RFC 7946 GeoJSON Point Geometry string stored in geometryWkt (GEOMETRY_WKT CLOB):
+ * {"type":"Point","coordinates":[lon,lat]}
+ */
+export function buildPointGeoJson(
   longitude: number | null | undefined,
   latitude: number | null | undefined,
 ): string | null {
   if (longitude == null || latitude == null) return null;
   if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return null;
-  return `POINT (${longitude.toFixed(7)} ${latitude.toFixed(7)})`;
+  return JSON.stringify({
+    type: 'Point',
+    coordinates: [Number(longitude.toFixed(7)), Number(latitude.toFixed(7))],
+  });
 }
+
+/** Backwards-compatible alias — returns pure GeoJSON Geometry */
+export const buildPointWkt = buildPointGeoJson;
+
+/** SemVer comparison: returns -1 if a < b, 0 if equal, 1 if a > b */
+export function compareSemVer(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da < db) return -1;
+    if (da > db) return 1;
+  }
+  return 0;
+}
+
+export interface RecordStatusDef {
+  code: string;
+  name: string;
+  colorHex: string;
+  includeInMobileSync: boolean;
+  sortOrder: number;
+}
+
+export const DEFAULT_RECORD_STATUSES: RecordStatusDef[] = [
+  { code: 'ACIK', name: 'Açık', colorHex: '#0284C7', includeInMobileSync: true, sortOrder: 10 },
+  { code: 'ISLEMDE', name: 'İşlemde', colorHex: '#F59E0B', includeInMobileSync: true, sortOrder: 20 },
+  { code: 'TAMAMLANDI', name: 'Tamamlandı', colorHex: '#10B981', includeInMobileSync: true, sortOrder: 30 },
+  { code: 'IPTAL', name: 'İptal', colorHex: '#EF4444', includeInMobileSync: false, sortOrder: 40 },
+];
 
 export type LocationSource = 'LIVE_GPS' | 'CACHED_LAST_GOOD' | 'MANUAL_ADJUSTED' | 'NONE';
 
@@ -321,6 +370,7 @@ export interface UserAccessProfile {
   orgUnitName: string;
   canViewAllInScope: boolean;
   canDeleteAnyInScope: boolean;
+  canChangeRecordStatus?: boolean;
   allowedOrgUnitIds: number[];
   allowedViewTaskIds: number[];
 }
@@ -384,6 +434,7 @@ export interface FieldRecordEntity {
   upstreamKbps: number | null;
   capturedAtMillis: number;
   syncStatus: SyncStatus;
+  recordStatus: string;
   syncError: string | null;
   photos: FieldPhotoEntity[];
 }
@@ -512,6 +563,7 @@ export interface RemoteFieldRecord {
   capturedAtMillis: number;
   syncedAtMillis: number | null;
   status: string;
+  recordStatus?: string;
   photoCount: number;
   distanceMeters: number | null;
 }
@@ -545,6 +597,7 @@ export interface UnifiedMapRecord {
   recoveryAccuracyMeters: number | null;
   capturedAtMillis: number;
   syncStatus: SyncStatus;
+  recordStatus: string;
   syncError: string | null;
   photoCount: number;
   photos: FieldPhotoEntity[];

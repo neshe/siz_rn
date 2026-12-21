@@ -45,7 +45,8 @@ info_track_app_rn/
 │   ├── 15_migration_wkt_geometry.sql                  # GEOMETRY_TYPE + GEOMETRY_WKT (OGC WKT CLOB) kolonları ve mevcut X/Y göçü
 │   ├── 16_seed_test_roles_users_tasks.sql             # Genişletilmiş test rolleri, konum birimleri, test kullanıcıları ve görevler
 │   ├── 17_migration_task_type_icons.sql               # IT_TASK_TYPE.ICON_CODE kolonu ve 16 ikonluk harita ikon seti seed'i
-│   └── 18_migration_pkg_infotrack.sql                 # Oracle PL/SQL paketi (PKG_INFOTRACK: nearby, soft-delete, bootstrap, OTP, telemetry JSON_TABLE, server validation)
+│   ├── 18_migration_pkg_infotrack.sql                 # Oracle PL/SQL paketi (PKG_INFOTRACK: nearby, soft-delete, bootstrap, OTP, telemetry JSON_TABLE, server validation)
+│   └── 19_migration_geojson_status_version.sql        # GeoJSON göçü, IT_RECORD_STATUS lookup tablosu, CAN_CHANGE_RECORD_STATUS, MAP_NEARBY_DAYS_WINDOW, sürüm kontrolü ve güncel PKG_INFOTRACK
 ├── backend/
 │   └── InfoTrack.Api/                                 # .NET 10 ASP.NET Core Minimal REST API
 │       ├── InfoTrack.Api.csproj                       # .NET 10, Dapper, Oracle.ManagedDataAccess.Core, JWT, LDAP
@@ -169,9 +170,11 @@ info_track_app_rn/
 
 4. **Konum Bazlı Rol ve Yetki Modeli (`GENEL → BOLGE → IL → MUDURLUK`)**
    - `OracleFieldRepository.GetUserAccessProfileAsync`, kullanıcının `IT_USER_ROLE_SCOPE` kaydından rolünü ve `IT_ORG_UNIT` düğümünü bulur, ardından Oracle `START WITH ID = :OrgUnitId CONNECT BY PRIOR ID = PARENT_ID` sorgusuyla alt birimlerin tamamını `AllowedOrgUnitIds` listesine ekler.
-   - `GET /api/v1/records/nearby` sonucunda kullanıcı:
-     - `CAN_VIEW_ALL_IN_SCOPE = 1` ise kendi konum alt ağacındaki ve görmeye yetkili olduğu görevlerdeki (`CAN_VIEW = 1`) tüm aktif (`IS_DELETED = 0`) kayıtları görür.
-     - `CAN_VIEW_ALL_IN_SCOPE = 0` ise yalnızca kendi oluşturduğu kayıtları görür.
+   - `GET /api/v1/records/nearby` sonucunda diğer kullanıcıların kayıtlarının görünürlüğü **3 kuralın kesişimi (VE / AND)** ile belirlenir *(kullanıcı kendi kayıtlarını her zaman görür)*:
+     1. **Rol Görünürlük Bayrağı:** `IT_ROLE.CAN_VIEW_ALL_IN_SCOPE = 1` olmalıdır (`0` ise — ör. `saha.gizli` — yalnızca kendi kayıtlarını görür).
+     2. **Görev Görme Yetkisi:** `IT_TASK_ROLE_ACCESS.CAN_VIEW = 1` (**Gör = true**) olmalıdır.
+     3. **Aşağı Yönlü Konum Hiyerarşisi (`CONNECT BY`):** Kaydın `ORG_UNIT_ID` değeri kullanıcının kendi konum birimi veya **alt birimlerinden** biri olmalıdır (`GENEL → BOLGE → IL → MUDURLUK`).
+     > **Örnek Senaryo:** `il.ankara` (`IL = 101`) veya `mud.cankaya` (`MUDURLUK = 1011`) bir **Vatandaş Saha Bildirimi** (`TASK_ID = 1006`) eklediğinde hem `bolge.icanadolu` (`BOLGE = 10`) hem de `TEST_USER` (`GENEL = 1`) bu kaydı görür. Ancak `TEST_USER` (`GENEL = 1`) bir kayıt eklediğinde kaydın `ORG_UNIT_ID` değeri `1` (`GENEL`) olduğu ve `1` birimi `bolge.icanadolu` (`10`) biriminin *üstünde* (alt ağacında değil) yer aldığı için `bolge.icanadolu` bu kaydı görmez; `Gör (CAN_VIEW = 1)` yetkisi yalnızca kullanıcının hiyerarşik kapsamı dahilindeki kayıtlar için geçerlidir.
    - `DELETE /api/v1/records/{guid}` işleminde yalnızca **kaydı oluşturan kullanıcı** veya **kapsam içi Admin (`CAN_DELETE_ANY_IN_SCOPE = 1`)** kaydı silebilir; diğer kullanıcılar için mobil arayüzde `Kaydı Sil` butonu devre dışı/gizlidir ve sunucu da `403 Forbidden` döner.
 
 5. **Harita İkon Sistemi ve Katman Filtreleme**
@@ -201,13 +204,14 @@ info_track_app_rn/
 | **`IT_APP_CONFIG`** | Global uygulama ve senkronizasyon politikaları | `CONFIG_KEY` (PK), `CONFIG_VALUE`, `VALUE_TYPE`, `CATEGORY`, `DESCRIPTION`. |
 | **`IT_USER_CONFIG`** | Kullanıcı bazlı debug/test sekmesi yetkisi | `USERNAME` (PK), `SHOW_DEBUG_TABS` (`0`/`1`), `NOTES`. |
 | **`IT_ORG_UNIT`** | Konum hiyerarşisi (`GENEL` → `BOLGE` → `IL` → `MUDURLUK`) | `ID` (PK), `PARENT_ID` (self-FK), `SCOPE_TYPE`, `CODE` (UK), `NAME`, `IS_ACTIVE`. |
-| **`IT_ROLE`** | Rol tanımları (`ADMIN`, `GENERAL_USER`, `NORMAL_USER`, `FIELD_PRIVATE`, `AUDITOR`, ...) | `ID` (PK), `CODE` (UK), `NAME`, `CAN_VIEW_ALL_IN_SCOPE` (`0`/`1`), `CAN_DELETE_ANY_IN_SCOPE` (`0`/`1`), `SHOW_DEBUG_TABS` (`0`/`1`). |
+| **`IT_ROLE`** | Rol tanımları (`ADMIN`, `GENERAL_USER`, `NORMAL_USER`, `FIELD_PRIVATE`, `AUDITOR`, ...) | `ID` (PK), `CODE` (UK), `NAME`, `CAN_VIEW_ALL_IN_SCOPE` (`0`/`1`), `CAN_DELETE_ANY_IN_SCOPE` (`0`/`1`), **`CAN_CHANGE_RECORD_STATUS`** (`0`/`1`), `SHOW_DEBUG_TABS` (`0`/`1`). |
+| **`IT_RECORD_STATUS`** | Kayıt iş akışı durumları lookup tablosu (`ACIK`, `ISLEMDE`, `TAMAMLANDI`, `IPTAL`) | `CODE` (PK), `NAME`, `COLOR_HEX`, **`INCLUDE_IN_MOBILE_SYNC`** (`0`/`1` — mobilde indirilip indirilmeyeceği), `SORT_ORDER`, `IS_ACTIVE`. |
 | **`IT_USER_ROLE_SCOPE`** | Kullanıcı ↔ Rol + Konum Kapsamı eşleştirmesi | `ID` (PK), `USERNAME`, `ROLE_ID` (FK), `ORG_UNIT_ID` (FK), `IS_ACTIVE`. |
 | **`IT_TASK_TYPE`** | Görev türleri ve harita ikonları | `ID` (PK), `CODE` (UK), `NAME`, `COLOR_HEX`, **`ICON_CODE`** (`FAULT_WRENCH`, `INFO_CIRCLE`, ...), `SORT_ORDER`, `IS_ACTIVE`. |
 | **`IT_TASK_DEFINITION`** | Görev başlıkları ve fotoğraf/maliyet politikaları | `ID` (PK), `TASK_TYPE_ID` (FK), `CODE` (UK), `NAME`, `DESCRIPTION`, `MIN_PHOTO_COUNT` (varsayılan `1`), `SHOW_AMOUNT_COST` (`0`/`1`), `SORT_ORDER`, `IS_ACTIVE`. |
 | **`IT_TASK_FIELD`** | Göreve bağlı sıralı dinamik form alanları | `ID` (PK), `TASK_ID` (FK), `CODE`, `LABEL`, `FIELD_TYPE` (8 tür), `SORT_ORDER`, `IS_REQUIRED` (`0`/`1`), `PLACEHOLDER`, `DEFAULT_VALUE`, `UNIT_LABEL`, `DROPDOWN_ROOT_ID`, `OPTIONS_JSON`, `PARENT_FIELD_ID` (self-FK), `VISIBLE_WHEN_VALUE`, `MIN_VALUE`, `MAX_VALUE`. |
 | **`IT_TASK_ROLE_ACCESS`** | Görev ↔ Rol (+ opsiyonel `ORG_UNIT_ID`) yetkisi | `TASK_ID` (FK), `ROLE_ID` (FK), `ORG_UNIT_ID` (opsiyonel FK), `CAN_CREATE` (`0`/`1`), `CAN_VIEW` (`0`/`1`). |
-| **`IT_FIELD_RECORD`** | Saha kayıtları ana tablosu | `RECORD_GUID` (PK), `USERNAME`, `TASK_ID`, `TASK_TYPE_CODE`, `TASK_NAME`, `ORG_UNIT_ID`, `DYNAMIC_VALUES_JSON`, **`GEOMETRY_TYPE`**, **`GEOMETRY_WKT`** (`CLOB`), `LATITUDE`, `LONGITUDE`, `LEVEL1..3_ITEM_ID` (nullable), `SELECTED_ITEM_ID` (nullable), `DROPDOWN_PATH_JSON`, `NOTES`, `AMOUNT`, `ESTIMATED_COST`, `ORIG_*`, `RECOVERY_*`, ağ telemetrisi, `IS_DELETED`, `DELETED_AT`. |
+| **`IT_FIELD_RECORD`** | Saha kayıtları ana tablosu | `RECORD_GUID` (PK), `USERNAME`, `TASK_ID`, `TASK_TYPE_CODE`, `TASK_NAME`, `ORG_UNIT_ID`, `DYNAMIC_VALUES_JSON`, **`GEOMETRY_TYPE`**, **`GEOMETRY_WKT`** (`CLOB` — RFC 7946 **GeoJSON**, ör. `{"type":"Point","coordinates":[32.8541,39.9208]}`), **`RECORD_STATUS`** (FK → `IT_RECORD_STATUS.CODE`, varsayılan `'ACIK'`), `LATITUDE`, `LONGITUDE`, `LEVEL1..3_ITEM_ID` (nullable), `SELECTED_ITEM_ID` (nullable), `DROPDOWN_PATH_JSON`, `NOTES`, `AMOUNT`, `ESTIMATED_COST`, `ORIG_*`, `RECOVERY_*`, ağ telemetrisi, `IS_DELETED`, `DELETED_AT`. |
 | **`IT_FIELD_RECORD_VALUE`** | Dinamik alan değerleri (normalize raporlama/BI tablosu) | `RECORD_GUID` (FK), `FIELD_ID`, `FIELD_CODE`, `FIELD_LABEL`, `FIELD_TYPE`, `VALUE_TEXT`, `VALUE_NUM`, `VALUE_DATE`, `SELECTED_ITEM_ID`, `VALUE_JSON`. |
 | **`IT_FIELD_PHOTO`** | Kayda bağlı fotoğraf üstverileri | `PHOTO_GUID` (PK), `RECORD_GUID` (FK), `SEQUENCE_NO`, `FILE_NAME`, `LOCAL_DEVICE_PATH`, `FILE_SIZE_BYTES`, GPS/doğruluk, `IS_PRIMARY_LOCATION`, `UPLOAD_STATUS`, `IS_DELETED`. |
 | **`IT_SMS_OTP`** / **`IT_AUTH_SESSION`** | LDAP + SMS OTP ve 16 saatlik JWT oturumları | `OTP_HASH` (SHA-256), `EXPIRES_AT`, `ATTEMPT_COUNT`, `SESSION_GUID`. |
@@ -215,9 +219,9 @@ info_track_app_rn/
 
 ### 5.2 Migration Çalıştırma Sırası
 - **Sıfırdan Kurulum:**
-  `01_ddl_schema.sql` → `02_dml_seed_data.sql` → `03_views.sql` → `11_migration_system_log.sql` → `12_migration_map_nearby_config.sql` → `13_migration_dynamic_tasks_and_roles.sql` → `14_migration_telemetry_ios_source.sql` → `15_migration_wkt_geometry.sql` → `16_seed_test_roles_users_tasks.sql` *(opsiyonel test verisi)* → `17_migration_task_type_icons.sql` → `18_migration_pkg_infotrack.sql`.
+  `01_ddl_schema.sql` → `02_dml_seed_data.sql` → `03_views.sql` → `11_migration_system_log.sql` → `12_migration_map_nearby_config.sql` → `13_migration_dynamic_tasks_and_roles.sql` → `14_migration_telemetry_ios_source.sql` → `15_migration_wkt_geometry.sql` → `16_seed_test_roles_users_tasks.sql` *(opsiyonel test verisi)* → `17_migration_task_type_icons.sql` → `18_migration_pkg_infotrack.sql` → `19_migration_geojson_status_version.sql`.
 - **Mevcut Veritabanı Güncelleme:**
-  `04`–`18` arası tüm scriptler **idempotent** (tekrar çalıştırılabilir) olarak yazılmıştır. `18_migration_pkg_infotrack.sql` dosyası `PKG_INFOTRACK` PL/SQL paketini (scoped nearby + SQL Haversine, atomic soft-delete, tek çağrılık user-scoped bootstrap, atomic SMS OTP, `JSON_TABLE` telemetri ve `SERVER_VALIDATION_MODE`) oluşturur.
+  `04`–`19` arası tüm scriptler **idempotent** (tekrar çalıştırılabilir) olarak yazılmıştır. `19_migration_geojson_status_version.sql` mevcut WKT geometrilerini RFC 7946 GeoJSON formatına dönüştürür, `IT_RECORD_STATUS` lookup tablosunu ve sürüm/zaman penceresi ayarlarını ekler ve `PKG_INFOTRACK` paketini günceller.
 
 ---
 
@@ -234,6 +238,11 @@ info_track_app_rn/
 | `MAP_DEFAULT_CENTER_LAT` / `LON` | `39.9208` / `32.8541` | MAP | GPS yokken açılış harita merkezi (Ankara). |
 | `MAP_NEARBY_RADIUS_METERS` | `5000` | MAP | `Bilgi Getir` sorgusunun yarıçapı (metre). |
 | `MAP_NEARBY_MAX_RECORDS` | `200` | MAP | Tek sorguda haritaya yüklenecek maksimum DB kaydı. |
+| `MAP_NEARBY_DAYS_WINDOW` | `30` | MAP | Haritada listelenecek son kaç günlük kayıtlar (`0` = sınırsız, varsayılan `30` gün). |
+| `APP_MIN_REQUIRED_VERSION` | `1.0.0` | VERSION | Uygulama için gereken minimum sürüm (SemVer). Yüklü sürüm bundan küçükse giriş/bootstrap sonrası uyarı gösterilir. |
+| `APP_FORCE_UPDATE` | `false` | VERSION | `false` = uyarı penceresi + kalıcı üst şerit; `true` = uygulamayı engelleyen zorunlu güncelleme ekranı. |
+| `APP_UPDATE_MESSAGE` | *(Türkçe)* | VERSION | Eski sürüm tespit edildiğinde kullanıcıya gösterilen mesaj. |
+| `APP_UPDATE_URL` | `NONE` | VERSION | `http://` veya `https://` APK/mağaza linki girilirse `Güncelle` butonu açılır (`NONE` = gizli). |
 | `PHOTO_QUALITY_LEVEL` | `BALANCED` | PHOTO | `MAXIMUM` (%100), `HIGH` (%90, 2560px), `BALANCED` (%82, 1920px), `COMPACT` (%72, 1280px). |
 | `PHOTO_RETENTION_DAYS` | `30` | PHOTO | Yerel fotoğraf saklama süresi (gün). |
 | `GPS_REQUIRED_ACCURACY_METERS` | `15.0` | GPS | Hedef yatay GPS doğruluğu (metre). |
@@ -264,7 +273,30 @@ WHEN NOT MATCHED THEN INSERT (USERNAME, SHOW_DEBUG_TABS, NOTES) VALUES (s.USERNA
 
 COMMIT;
 ```
-> Değişiklikler mobil uygulamada **Ayarlar → Ayarları Çek** (veya `Listele → Tanımları Çek`) yapıldığında anında uygulanır.
+
+### 6.3 Sürüm Güncelleme Test Örnekleri (`APP_MIN_REQUIRED_VERSION` & `APP_FORCE_UPDATE`)
+```sql
+-- Örnek A: Uyarı Modu (Uygulama kullanılabilir; giriş/Ayarları Çek sonrası uyarı penceresi + kalıcı sarı üst şerit açılır)
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = '9.9.0' WHERE CONFIG_KEY = 'APP_MIN_REQUIRED_VERSION';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'false' WHERE CONFIG_KEY = 'APP_FORCE_UPDATE';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'SİZ v9.9.0 yayınlandı. Yeni özellikler için lütfen güncelleyin.' WHERE CONFIG_KEY = 'APP_UPDATE_MESSAGE';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'https://example.com/siz-latest.apk' WHERE CONFIG_KEY = 'APP_UPDATE_URL';
+COMMIT;
+
+-- Örnek B: Zorunlu Güncelleme Modu (Eski sürümde ekranı kilitleyen zorunlu güncelleme penceresi açılır)
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = '9.9.0' WHERE CONFIG_KEY = 'APP_MIN_REQUIRED_VERSION';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'true'  WHERE CONFIG_KEY = 'APP_FORCE_UPDATE';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'Kritik güncelleme gerekli. Devam etmek için lütfen SİZ uygulamasını güncelleyin.' WHERE CONFIG_KEY = 'APP_UPDATE_MESSAGE';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'https://example.com/siz-latest.apk' WHERE CONFIG_KEY = 'APP_UPDATE_URL';
+COMMIT;
+
+-- Test Sonrası Normale Döndürme
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = '1.0.0' WHERE CONFIG_KEY = 'APP_MIN_REQUIRED_VERSION';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'false' WHERE CONFIG_KEY = 'APP_FORCE_UPDATE';
+UPDATE IT_APP_CONFIG SET CONFIG_VALUE = 'NONE'  WHERE CONFIG_KEY = 'APP_UPDATE_URL';
+COMMIT;
+```
+> Değişiklikler mobil uygulamada giriş yapıldığında veya **Ayarlar → Ayarları Çek** butonuna basıldığında anında tetiklenir.
 
 ---
 
@@ -379,6 +411,7 @@ COMMIT;
 | `POST /api/v1/records` & `/records/batch` | Tekil/toplu kayıt + fotoğraf üstverileri + WKT geometri + normalize `IT_FIELD_RECORD_VALUE` satırlarını `RECORD_GUID` üzerinden idempotent `MERGE` ile kaydeder. |
 | `GET /api/v1/records/nearby?lat=&lon=&radiusMeters=&limit=` | `IS_DELETED = 0` kayıtlarını yarıçap, `CAN_VIEW_ALL_IN_SCOPE`, konum alt ağacı ve görev `CAN_VIEW` yetkisine göre filtreleyerek döner. |
 | `DELETE /api/v1/records/{recordGuid}` | **Sahiplik / Admin Kontrollü Soft-Delete**: Kaydı oluşturan kullanıcı veya kapsam içi `CAN_DELETE_ANY_IN_SCOPE = 1` Admin (aksi halde `403 Forbidden`) kaydı ve bağlı fotoğrafları `IS_DELETED = 1` yapar. |
+| `PATCH /api/v1/records/{recordGuid}/status` | **Kayıt Durumu Güncelleme (`PKG_INFOTRACK.UPDATE_RECORD_STATUS`)**: Yalnızca `IT_ROLE.CAN_CHANGE_RECORD_STATUS = 1` yetkisine sahip (varsayılan `ADMIN`) ve kapsam içi kullanıcılar kaydın `RECORD_STATUS` (`ACIK` / `ISLEMDE` / `TAMAMLANDI` / `IPTAL`) değerini değiştirebilir. |
 | `POST /api/v1/telemetry/batch` | Düz JSON (`application/json`) veya GZIP (`Content-Encoding: gzip`) 3 katmanlı mobil telemetri (`ANDROID` / `IOS`) kayıtlarını `IT_SYSTEM_LOG` tablosuna yazar. |
 | `GET /admin` & `/api/v1/admin/*` | **SİZ Yönetim & Konfigürasyon Stüdyosu**: `wwwroot/admin/index.html` web arayüzü ve canlı CRUD uçları (`snapshot`, `configs`, `org-units`, `roles`, `user-scopes`, `user-configs`, `task-types`, `tasks`, `roles/{id}/task-access`, `dropdowns`). |
 
@@ -414,7 +447,7 @@ curl -i -X DELETE -H "X-Test-Username: il.ankara" "http://localhost:5000/api/v1/
 | **Tam Ekran Altlık Harita & Vektör Görev Pinleri** | OpenStreetMap (çevrimdışı ızgara yedekli). Canlı mavi GPS imleci `liveGpsTopPane` (`zIndex: 750`) üzerinde daima en üsttedir. Her kayıt pininin içinde görev türüne ait vektör SVG ikon (`i`, anahtar, şimşek, kontrol vb.) yer alır. `+`/`−`/`⌖` kontrolleri yalnızca **sağ üst** köşededir. |
 | **Sol Üst Koordinat & Katman Anahtarları** | Canlı koordinat rozeti + tek dokunuşla aç/kapa katmanları: **`Konumum`** (Mavi), **`Benim`** (Turkuaz), **`Diğer DB`** (Mor), **`Bekleyen`** (Sarı). |
 | **Sağ Alt `+ Ekle` ve `Bilgi Getir` / `Listele`** | **`+ Ekle`** kayıt panelini açar (üstte hatırlamalı Görev Seçici, 1. Fotoğraflar, 2. Dinamik Alanlar, 3. Notlar). Başlangıçta **`Bilgi Getir`** (manuel DB çekimi), kayıt varken **`Listele (N)`** görünür. |
-| **Kompakt `Listele` & Satır İçi Detay** | Sol tarafta fotoğraf küçük resmi (veya fotoğraf indirilememişse görev türü ikonu), sağ tarafta çok satırlı başlık ve özet yer alır. Haritadan pine veya listeden karta dokunulduğunda kart yerinde genişleyerek tüm dinamik değerleri, WKT koordinatı, notları ve yetkili kullanıcılar için `Kaydı Sil` butonunu gösterir. |
+| **Kompakt `Listele` & Satır İçi Detay** | Üst başlıkta `[↑ Aktar(N)]`, açılır-kapanır arama (`🔍`), yenile (`↻`) ve kapat (`⌄`) yer alır; altında tek satır filtre şeridi bulunur (kartlara maksimum alan açılır). Kartta durum rozeti (`Açık`/`İşlemde`/`Tamamlandı`) görünür; karta dokunulduğunda yerinde genişleyerek tüm dinamik değerleri, **GeoJSON** konumu, kopyalanabilir **Kayıt GUID**, **Kayıt Durumu** açılır listesini (Admin için düzenlenebilir, diğer roller için salt okunur) ve yetkili kullanıcılar için `Kaydı Sil` butonunu gösterir. |
 
 ---
 

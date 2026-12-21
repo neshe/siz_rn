@@ -66,6 +66,11 @@ public sealed class TypedAppConfigDto
     public double MapDefaultCenterLon { get; set; } = 32.8541;
     public int MapNearbyRadiusMeters { get; set; } = 5000;
     public int MapNearbyMaxRecords { get; set; } = 200;
+    public int MapNearbyDaysWindow { get; set; } = 30;
+    public string AppMinRequiredVersion { get; set; } = "1.0.0";
+    public bool AppForceUpdate { get; set; } = false;
+    public string AppUpdateMessage { get; set; } = "Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.";
+    public string AppUpdateUrl { get; set; } = string.Empty;
     public bool FileUploadEnabled { get; set; } = false;
     public string FileUploadApiUrl { get; set; } = "https://files.example.local/api/v1/fileupload";
     public bool ShowDebugTabs { get; set; } = false;
@@ -85,7 +90,22 @@ public sealed class BootstrapResponseDto
     public List<DropdownItemDto> DropdownItems { get; set; } = [];
     public List<TaskTypeDto> TaskTypes { get; set; } = [];
     public List<TaskDefinitionDto> Tasks { get; set; } = [];
+    public List<RecordStatusDto> RecordStatuses { get; set; } = [];
     public UserAccessProfileDto? UserAccess { get; set; }
+}
+
+public sealed class RecordStatusDto
+{
+    public string Code { get; set; } = "ACIK";
+    public string Name { get; set; } = "Açık";
+    public string ColorHex { get; set; } = "#0284C7";
+    public bool IncludeInMobileSync { get; set; } = true;
+    public int SortOrder { get; set; }
+}
+
+public sealed class UpdateRecordStatusRequestDto
+{
+    public string RecordStatus { get; set; } = "ACIK";
 }
 
 // --- Dynamic Task / Form & Role-Location Scope DTOs ---
@@ -148,6 +168,7 @@ public sealed class UserAccessProfileDto
     public string OrgUnitName { get; set; } = "Genel Merkez";
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
+    public bool CanChangeRecordStatus { get; set; } = false;
     public List<long> AllowedOrgUnitIds { get; set; } = [];
     public List<long> AllowedViewTaskIds { get; set; } = [];
 }
@@ -202,6 +223,7 @@ public sealed class FieldRecordRequestDto
     public string? DynamicValuesJson { get; set; }
     public List<FieldRecordValueDto> DynamicValues { get; set; } = [];
     public string? Notes { get; set; }
+    public string RecordStatus { get; set; } = "ACIK";
     public decimal Amount { get; set; } = 1;
     public decimal? EstimatedCost { get; set; }
     public string CurrencyCode { get; set; } = "USD";
@@ -284,6 +306,7 @@ public sealed class NearbyFieldRecordDto
     public DateTimeOffset CapturedAt { get; set; }
     public DateTimeOffset? SyncedAtUtc { get; set; }
     public string Status { get; set; } = "SUBMITTED";
+    public string RecordStatus { get; set; } = "ACIK";
     public int PhotoCount { get; set; }
     public double? DistanceMeters { get; set; }
 }
@@ -394,6 +417,7 @@ public sealed class RoleDto
     public string? Description { get; set; }
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
+    public bool CanChangeRecordStatus { get; set; } = false;
     public bool ShowDebugTabs { get; set; } = false;
     public bool IsActive { get; set; } = true;
 }

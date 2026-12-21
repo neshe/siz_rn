@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Camera } from 'expo-camera';
 import * as Crypto from 'expo-crypto';
 import * as Location from 'expo-location';
@@ -11,8 +12,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState, AppStateStatus } from 'react-native';
-import { apiClient } from '../api/infoTrackApiClient';
+import { Alert, AppState, AppStateStatus, Linking, Platform } from 'react-native';
+import { apiClient, getAppVersionLabel } from '../api/infoTrackApiClient';
 import { isFieldVisible } from '../components/DynamicTaskForm';
 import { DEFAULT_TASK_TYPES, DEFAULT_TASKS, DEFAULT_USER_ACCESS } from '../data/seedTasks';
 import { localStore } from '../data/sqliteStore';
@@ -25,8 +26,10 @@ import { formatFriendlyError } from '../utils/friendlyError';
 import {
   AppConfig,
   AuthSessionState,
-  buildPointWkt,
+  buildPointGeoJson,
+  compareSemVer,
   DEFAULT_APP_CONFIG,
+  DEFAULT_RECORD_STATUSES,
   DropdownItem,
   DynamicFieldValueItem,
   FieldCaptureDraftState,
@@ -36,6 +39,7 @@ import {
   GpsBreadcrumb,
   isAuthSessionValid,
   LdapLoginResult,
+  RecordStatusDef,
   RemoteFieldRecord,
   TaskDefinition,
   TaskType,
@@ -97,9 +101,12 @@ interface AppContextValue {
   dropdownItems: DropdownItem[];
   taskTypes: TaskType[];
   tasks: TaskDefinition[];
+  recordStatuses: RecordStatusDef[];
   activeTask: TaskDefinition | null;
   userAccess: UserAccessProfile;
   appConfig: AppConfig;
+  isUpdateRequired: boolean;
+  installedAppVersion: string;
   draft: FieldCaptureDraftState;
   savedRecords: FieldRecordEntity[];
   remoteRecords: RemoteFieldRecord[];
@@ -143,8 +150,9 @@ interface AppContextValue {
   // Records & Sync actions
   deleteSavedRecord: (record: FieldRecordEntity) => Promise<void>;
   deleteUnifiedRecord: (record: UnifiedMapRecord) => Promise<void>;
+  updateUnifiedRecordStatus: (record: UnifiedMapRecord, nextStatus: string) => Promise<void>;
   refreshNearbyRecords: (silent?: boolean) => Promise<void>;
-  refreshFromOracleApi: () => Promise<void>;
+  refreshFromOracleApi: (silent?: boolean) => Promise<void>;
   syncPendingRecords: (force?: boolean) => Promise<void>;
   runPhotoRetentionCleanupNow: () => Promise<void>;
 
@@ -166,8 +174,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [dropdownItems, setDropdownItems] = useState<DropdownItem[]>([]);
   const [taskTypes, setTaskTypes] = useState<TaskType[]>(DEFAULT_TASK_TYPES);
   const [tasks, setTasks] = useState<TaskDefinition[]>(DEFAULT_TASKS);
+  const [recordStatuses, setRecordStatuses] = useState<RecordStatusDef[]>(DEFAULT_RECORD_STATUSES);
   const [userAccess, setUserAccess] = useState<UserAccessProfile>(DEFAULT_USER_ACCESS);
   const [appConfig, setAppConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
+  const installedAppVersion = getAppVersionLabel();
+  const lastVersionAlertRef = useRef<string | null>(null);
   const [draft, setDraft] = useState<FieldCaptureDraftState>(() =>
     createEmptyDraft(DEFAULT_TASKS[0] ?? null),
   );
@@ -189,6 +200,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
+  const isLoggedInRef = useRef(false);
+  useEffect(() => {
+    isLoggedInRef.current = isLoggedIn;
+  }, [isLoggedIn]);
   const [pendingOtp, setPendingOtp] = useState<LdapLoginResult | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [activeProgressText, setActiveProgressText] = useState<string | null>(null);
@@ -490,8 +505,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setNetworkState(net);
     });
 
+    const unsubGpsService = locationService.subscribeServiceState((enabled) => {
+      if (!enabled) {
+        pushNotification(
+          'GPS / Konum servisi kapalı. Konum alabilmek için cihaz ayarlarından GPS açın.',
+          'warning',
+        );
+        Alert.alert(
+          'Konum (GPS) Kapalı',
+          'Cihazınızın konum servisi (GPS) kapalı görünüyor. Harita konumu ve fotoğraf koordinatları için lütfen GPS servisini açın.',
+          [
+            { text: 'Tamam', style: 'cancel' },
+            {
+              text: 'GPS Aç / Ayarlar',
+              onPress: () => {
+                if (Platform.OS === 'android') {
+                  void Location.enableNetworkProviderAsync()
+                    .then(() => locationService.checkServicesAndRecover())
+                    .catch(() => Linking.openSettings());
+                } else {
+                  void Linking.openSettings();
+                }
+              },
+            },
+          ],
+        );
+      } else {
+        pushNotification('GPS açıldı — Konum otomatik olarak alınıyor...', 'success');
+      }
+    });
+
     void (async () => {
-      const [cfg, items, records, session, storedTasks, storedTypes, storedAccess, lastTaskId] =
+      const [cfg, items, records, session, storedTasks, storedTypes, storedStatuses, storedAccess, lastTaskId] =
         await Promise.all([
           localStore.getAppConfig(),
           localStore.getAllDropdownItems(),
@@ -499,6 +544,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           localStore.getAuthSession(),
           localStore.getTaskDefinitions(),
           localStore.getTaskTypes(),
+          localStore.getRecordStatuses(),
           localStore.getUserAccess(),
           localStore.getLastSelectedTaskId(),
         ]);
@@ -506,24 +552,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cfg.gpsCacheMaxAgeMinutes * 60_000,
       );
       setAppConfig(cfg);
+      configRef.current = cfg;
       setDropdownItems(items);
       setSavedRecords(records);
       setAuthSession(session);
+      sessionRef.current = session;
       setLastGoodBreadcrumb(cachedCrumb);
       setTasks(storedTasks);
       setTaskTypes(storedTypes);
+      setRecordStatuses(storedStatuses);
       setUserAccess(storedAccess);
 
+      let autoLoggedIn = false;
       if (cfg.authEnabled) {
-        if (cfg.rememberMe && isAuthSessionValid(session)) {
-          setIsLoggedIn(true);
-        } else {
-          setIsLoggedIn(false);
-        }
+        autoLoggedIn = Boolean(cfg.rememberMe && isAuthSessionValid(session));
       } else {
-        setIsLoggedIn(Boolean(cfg.rememberMe && cfg.testUsername?.trim()));
+        autoLoggedIn = Boolean(cfg.rememberMe && cfg.testUsername?.trim());
       }
+      setIsLoggedIn(autoLoggedIn);
+      isLoggedInRef.current = autoLoggedIn;
       setIsHydrated(true);
+
+      // Silent bootstrap refresh on startup when auto-logged in OR after an app update/reinstall
+      const currentVer = getAppVersionLabel();
+      const prevVer = await AsyncStorage.getItem('siz_last_app_version').catch(() => null);
+      const versionChanged = prevVer !== currentVer;
+      if (versionChanged) {
+        void AsyncStorage.setItem('siz_last_app_version', currentVer).catch(() => {});
+      }
+      if (autoLoggedIn || versionChanged) {
+        void refreshFromOracleApi(true);
+      }
 
       const initialTask =
         storedTasks.find((t) => t.id === lastTaskId) ?? storedTasks[0] ?? null;
@@ -605,6 +664,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           void locationService.restartTracking();
         }
         void (async () => {
+          const cfgNow = configRef.current;
+          const staleMs = Math.max(5, cfgNow.syncIntervalMinutes || 15) * 60_000;
+          const lastBoot = cfgNow.lastBootstrapSyncMillis ?? 0;
+          if (
+            isLoggedInRef.current &&
+            networkRef.current.isConnected &&
+            Date.now() - lastBoot >= staleMs
+          ) {
+            await refreshFromOracleApi(true);
+          }
+
           const pending = await localStore.getPendingFieldRecords();
           if (pending.length > 0) {
             const elig = evaluateNetworkQuality(networkRef.current, configRef.current);
@@ -619,9 +689,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     });
 
+    // Gentle periodic bootstrap check while app stays open in foreground (throttled by syncIntervalMinutes)
+    const periodicBootstrapTimer = setInterval(() => {
+      if (!isLoggedInRef.current || !networkRef.current.isConnected) return;
+      const cfgNow = configRef.current;
+      const staleMs = Math.max(5, cfgNow.syncIntervalMinutes || 15) * 60_000;
+      const lastBoot = cfgNow.lastBootstrapSyncMillis ?? 0;
+      if (Date.now() - lastBoot >= staleMs) {
+        void refreshFromOracleApi(true);
+      }
+    }, 5 * 60_000);
+
     return () => {
+      clearInterval(periodicBootstrapTimer);
       unsubLoc();
       unsubNet();
+      unsubGpsService();
       appStateSub.remove();
       locationService.stopTracking();
       networkService.stopMonitoring();
@@ -945,11 +1028,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dropdownPathLabel: pathLabel,
       dropdownPathJson: pathJson,
       notes: d.notes.trim(),
+      recordStatus: 'ACIK',
       amount: d.amount,
       estimatedCost: Number.isFinite(parsedCost) ? parsedCost : null,
       currencyCode: deepest?.currencyCode || 'USD',
       geometryType: 'POINT',
-      geometryWkt: buildPointWkt(finalLon, finalLat),
+      geometryWkt: buildPointGeoJson(finalLon, finalLat),
       latitude: finalLat,
       longitude: finalLon,
       altitudeMeters: primary?.altitudeMeters ?? loc.altitudeMeters,
@@ -1016,7 +1100,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err: any) {
       setStatusBanner(`Kayıt kaydedilemedi: ${err?.message ?? 'Yerel veritabanı hatası'}`);
     }
-  }, [draft, activeTask, userAccess.orgUnitId, syncPendingRecordsInternal]);
+  }, [draft, activeTask, currentUsername, userAccess.orgUnitId, syncPendingRecordsInternal]);
 
   // Unified deduplicated list of local + nearby DB records with ownership + admin scope flags
   const unifiedRecords = useMemo<UnifiedMapRecord[]>(() => {
@@ -1029,12 +1113,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const canViewOtherRecord = (orgUnitId: number | null, taskId: number | null) => {
       if (!userAccess.canViewAllInScope) return false;
-      if (
-        userAccess.allowedOrgUnitIds.length > 0 &&
-        orgUnitId != null &&
-        !userAccess.allowedOrgUnitIds.includes(orgUnitId)
-      ) {
-        return false;
+      const isGenel = (userAccess.orgUnitScopeType || '').toUpperCase() === 'GENEL';
+      const effectiveAllowedOrgs =
+        userAccess.allowedOrgUnitIds.length > 0
+          ? userAccess.allowedOrgUnitIds
+          : userAccess.orgUnitId != null
+            ? [userAccess.orgUnitId]
+            : [];
+      if (!isGenel) {
+        if (orgUnitId == null) return false;
+        if (effectiveAllowedOrgs.length > 0 && !effectiveAllowedOrgs.includes(orgUnitId)) {
+          return false;
+        }
       }
       if (
         userAccess.allowedViewTaskIds.length > 0 &&
@@ -1089,7 +1179,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         estimatedCost: loc.estimatedCost,
         currencyCode: loc.currencyCode,
         geometryType: loc.geometryType || 'POINT',
-        geometryWkt: loc.geometryWkt ?? buildPointWkt(loc.longitude, loc.latitude),
+        geometryWkt: loc.geometryWkt ?? buildPointGeoJson(loc.longitude, loc.latitude),
         latitude: loc.latitude,
         longitude: loc.longitude,
         accuracyMeters: loc.accuracyMeters,
@@ -1102,6 +1192,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recoveryAccuracyMeters: loc.recoveryAccuracyMeters,
         capturedAtMillis: loc.capturedAtMillis,
         syncStatus: loc.syncStatus,
+        recordStatus: remoteMatch?.recordStatus || loc.recordStatus || 'ACIK',
         syncError: loc.syncError,
         photoCount: Math.max(loc.photos.length, remoteMatch?.photoCount ?? 0),
         photos: loc.photos,
@@ -1110,11 +1201,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    // 2. Remote DB records not already in local SQLite
+    // 2. Remote DB records not already in local SQLite (defense-in-depth scope check)
     for (const rem of remoteRecords) {
       if (seen.has(rem.recordGuid)) continue;
-      seen.add(rem.recordGuid);
       const isMine = rem.username.toUpperCase() === me;
+      if (!isMine && !canViewOtherRecord(rem.orgUnitId, rem.taskId)) continue;
+      seen.add(rem.recordGuid);
       const canDelete = isMine || canAdminDeleteOrg(rem.orgUnitId);
       out.push({
         recordGuid: rem.recordGuid,
@@ -1131,7 +1223,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         estimatedCost: rem.estimatedCost,
         currencyCode: rem.currencyCode,
         geometryType: rem.geometryType || 'POINT',
-        geometryWkt: rem.geometryWkt ?? buildPointWkt(rem.longitude, rem.latitude),
+        geometryWkt: rem.geometryWkt ?? buildPointGeoJson(rem.longitude, rem.latitude),
         latitude: rem.latitude,
         longitude: rem.longitude,
         accuracyMeters: rem.accuracyMeters,
@@ -1144,6 +1236,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recoveryAccuracyMeters: rem.recoveryAccuracyMeters,
         capturedAtMillis: rem.capturedAtMillis,
         syncStatus: 'SYNCED',
+        recordStatus: rem.recordStatus || 'ACIK',
         syncError: null,
         photoCount: rem.photoCount,
         photos: [],
@@ -1156,6 +1249,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     savedRecords,
     remoteRecords,
     currentUsername,
+    userAccess.orgUnitId,
+    userAccess.orgUnitScopeType,
     userAccess.canViewAllInScope,
     userAccess.canDeleteAnyInScope,
     userAccess.allowedOrgUnitIds,
@@ -1236,58 +1331,153 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [deleteSavedRecord],
   );
 
-  const refreshFromOracleApi = useCallback(async () => {
-    setIsBusy(true);
-    setActiveProgressText('Ayarlar ve görev tanımları çekiliyor...');
-    try {
-      const cfg = configRef.current;
-      const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
-      const payload = await apiClient.fetchBootstrap(
-        cfg.apiBaseUrl,
-        sessionRef.current.accessToken,
-        activeUser,
-        cfg.httpReadTimeoutMs,
-      );
-      const merged: AppConfig = {
-        ...payload.config,
-        themeMode: cfg.themeMode,
-        colorScheme: cfg.colorScheme,
-        testUsername: cfg.testUsername,
-        rememberMe: cfg.rememberMe,
-      };
-      await localStore.replaceDropdownItems(payload.dropdownItems);
-      await localStore.saveAppConfig(merged);
-      if (payload.tasks.length > 0) {
-        await localStore.saveTaskDefinitions(payload.tasks);
-        setTasks(payload.tasks);
+  const updateUnifiedRecordStatus = useCallback(
+    async (record: UnifiedMapRecord, nextStatus: string) => {
+      if (!userAccess.canChangeRecordStatus) {
+        pushNotification('Kayıt durumunu değiştirme yetkiniz yok.', 'warning');
+        return;
       }
-      if (payload.taskTypes.length > 0) {
-        await localStore.saveTaskTypes(payload.taskTypes);
-        setTaskTypes(payload.taskTypes);
+      const clean = nextStatus.trim().toUpperCase();
+      setIsBusy(true);
+      try {
+        if (record.syncStatus === 'SYNCED') {
+          const cfg = configRef.current;
+          const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
+          const res = await apiClient.updateRecordStatus(
+            cfg.apiBaseUrl,
+            sessionRef.current.accessToken,
+            record.recordGuid,
+            clean,
+            cfg.httpReadTimeoutMs,
+            activeUser,
+          );
+          if (!res.ok) {
+            pushNotification(res.error || 'Kayıt durumu sunucuda güncellenemedi.', 'error');
+            return;
+          }
+        }
+        if (record.localRecord) {
+          await localStore.updateLocalRecordBusinessStatus(record.recordGuid, clean);
+          const all = await localStore.getAllFieldRecords();
+          setSavedRecords(all);
+        }
+        setRemoteRecords((prev) =>
+          prev.map((r) => (r.recordGuid === record.recordGuid ? { ...r, recordStatus: clean } : r)),
+        );
+        const label = recordStatuses.find((s) => s.code === clean)?.name || clean;
+        pushNotification(`Kayıt durumu "${label}" olarak güncellendi.`, 'success');
+      } finally {
+        setIsBusy(false);
       }
-      if (payload.userAccess) {
-        await localStore.saveUserAccess(payload.userAccess);
-        setUserAccess(payload.userAccess);
+    },
+    [userAccess.canChangeRecordStatus, recordStatuses, pushNotification],
+  );
+
+  const refreshFromOracleApi = useCallback(
+    async (silent: boolean = false) => {
+      if (!silent) {
+        setIsBusy(true);
+        setActiveProgressText('Ayarlar ve görev tanımları çekiliyor...');
       }
-      // Clear cached remote records from any previous test user so map/list reflect the new user's scope
-      setRemoteRecords([]);
-      const items = await localStore.getAllDropdownItems();
-      setDropdownItems(items);
-      setAppConfig(merged);
-      pushNotification(
-        `Sunucudan ${payload.dropdownItems.length} liste öğesi, ${payload.tasks.length} görev ve ayarlar güncellendi.`,
-        'success',
-      );
-    } catch (err: any) {
-      pushNotification(
-        `${formatFriendlyError(err, 'Sunucuya ulaşılamadı.')} Yerel önbellek kullanılıyor.`,
-        'error',
-      );
-    } finally {
-      setIsBusy(false);
-      setActiveProgressText(null);
-    }
-  }, [pushNotification]);
+      try {
+        const cfg = configRef.current;
+        const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
+        const payload = await apiClient.fetchBootstrap(
+          cfg.apiBaseUrl,
+          sessionRef.current.accessToken,
+          activeUser,
+          cfg.httpReadTimeoutMs,
+        );
+        const merged: AppConfig = {
+          ...payload.config,
+          themeMode: cfg.themeMode,
+          colorScheme: cfg.colorScheme,
+          testUsername: cfg.testUsername,
+          rememberMe: cfg.rememberMe,
+          lastBootstrapSyncMillis: Date.now(),
+        };
+        await localStore.replaceDropdownItems(payload.dropdownItems);
+        await localStore.saveAppConfig(merged);
+        if (payload.tasks.length > 0) {
+          await localStore.saveTaskDefinitions(payload.tasks);
+          setTasks(payload.tasks);
+        }
+        if (payload.taskTypes.length > 0) {
+          await localStore.saveTaskTypes(payload.taskTypes);
+          setTaskTypes(payload.taskTypes);
+        }
+        if (payload.recordStatuses.length > 0) {
+          await localStore.saveRecordStatuses(payload.recordStatuses);
+          setRecordStatuses(payload.recordStatuses);
+        }
+        if (payload.userAccess) {
+          await localStore.saveUserAccess(payload.userAccess);
+          setUserAccess((prev) => {
+            if (
+              prev.username.toUpperCase() !== payload.userAccess!.username.toUpperCase() ||
+              prev.roleCode !== payload.userAccess!.roleCode ||
+              prev.orgUnitId !== payload.userAccess!.orgUnitId
+            ) {
+              setRemoteRecords([]);
+            }
+            return payload.userAccess!;
+          });
+        }
+        if (!silent) {
+          // On manual refresh or user switch, clear cached remote records so map/list reflect latest scope
+          setRemoteRecords([]);
+        }
+        const items = await localStore.getAllDropdownItems();
+        setDropdownItems(items);
+        configRef.current = merged;
+        setAppConfig(merged);
+
+        // App version compatibility check after login / config update
+        const minVer = merged.appMinRequiredVersion?.trim() || '1.0.0';
+        if (compareSemVer(installedAppVersion, minVer) < 0) {
+          const alertKey = `${installedAppVersion}->${minVer}`;
+          pushNotification(
+            `Güncelleme gerekli: Mevcut v${installedAppVersion}, minimum v${minVer}.`,
+            'warning',
+          );
+          if (!merged.appForceUpdate && lastVersionAlertRef.current !== alertKey) {
+            lastVersionAlertRef.current = alertKey;
+            const buttons: any[] = [{ text: 'Daha Sonra', style: 'cancel' }];
+            if (merged.appUpdateUrl?.trim()) {
+              buttons.push({
+                text: 'Güncelle',
+                onPress: () => void Linking.openURL(merged.appUpdateUrl.trim()),
+              });
+            }
+            Alert.alert(
+              'Uygulama Güncellemesi Gerekli',
+              `${merged.appUpdateMessage}\n\nYüklü Sürüm: v${installedAppVersion}\nGerekli Sürüm: v${minVer}`,
+              buttons,
+            );
+          }
+        }
+        if (!silent) {
+          pushNotification(
+            `Sunucudan ${payload.dropdownItems.length} liste öğesi, ${payload.tasks.length} görev ve ayarlar güncellendi.`,
+            'success',
+          );
+        }
+      } catch (err: any) {
+        if (!silent) {
+          pushNotification(
+            `${formatFriendlyError(err, 'Sunucuya ulaşılamadı.')} Yerel önbellek kullanılıyor.`,
+            'error',
+          );
+        }
+      } finally {
+        if (!silent) {
+          setIsBusy(false);
+          setActiveProgressText(null);
+        }
+      }
+    },
+    [pushNotification],
+  );
 
   const syncPendingRecords = useCallback(
     async (force: boolean = false) => {
@@ -1422,9 +1612,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await localStore.saveAppConfig(updated);
     setPendingOtp(null);
     setRemoteRecords([]);
+    setUserAccess({
+      username: '',
+      roleCode: 'GUEST',
+      roleName: 'Oturum Kapalı',
+      orgUnitId: -1,
+      orgUnitScopeType: 'MUDURLUK',
+      orgUnitName: '-',
+      canViewAllInScope: false,
+      canDeleteAnyInScope: false,
+      allowedOrgUnitIds: [],
+      allowedViewTaskIds: [],
+    });
     setIsLoggedIn(false);
     setStatusBanner('Oturum kapatıldı.');
   }, []);
+
+  const isUpdateRequired = useMemo(
+    () => compareSemVer(installedAppVersion, appConfig.appMinRequiredVersion || '1.0.0') < 0,
+    [installedAppVersion, appConfig.appMinRequiredVersion],
+  );
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -1433,9 +1640,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dropdownItems,
       taskTypes,
       tasks,
+      recordStatuses,
       activeTask,
       userAccess,
       appConfig,
+      isUpdateRequired,
+      installedAppVersion,
       draft,
       savedRecords,
       remoteRecords,
@@ -1474,6 +1684,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveCurrentFieldRecord,
       deleteSavedRecord,
       deleteUnifiedRecord,
+      updateUnifiedRecordStatus,
       refreshNearbyRecords,
       refreshFromOracleApi,
       syncPendingRecords,
@@ -1492,9 +1703,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dropdownItems,
       taskTypes,
       tasks,
+      recordStatuses,
       activeTask,
       userAccess,
       appConfig,
+      isUpdateRequired,
+      installedAppVersion,
       draft,
       savedRecords,
       remoteRecords,
@@ -1533,6 +1747,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveCurrentFieldRecord,
       deleteSavedRecord,
       deleteUnifiedRecord,
+      updateUnifiedRecordStatus,
       refreshNearbyRecords,
       refreshFromOracleApi,
       syncPendingRecords,

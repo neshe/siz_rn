@@ -6,6 +6,7 @@ import {
   Alert,
   Animated,
   Image,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -49,6 +50,8 @@ const SizShell: React.FC = () => {
   const { isWideLayout, isExtraWide } = useResponsive();
   const {
     appConfig,
+    isUpdateRequired,
+    installedAppVersion,
     locationState,
     draft,
     savedRecords,
@@ -227,6 +230,25 @@ const SizShell: React.FC = () => {
           </View>
         </TouchableOpacity>
       </View>
+
+      {/* Persistent App Version Warning Banner (when installed version < APP_MIN_REQUIRED_VERSION) */}
+      {isUpdateRequired ? (
+        <View style={styles.updateBanner}>
+          <MaterialIcons name="system-update" size={16} color="#78350F" />
+          <Text style={styles.updateBannerText} numberOfLines={2}>
+            Güncelleme gerekli (v{installedAppVersion} → v{appConfig.appMinRequiredVersion}):{' '}
+            {appConfig.appUpdateMessage}
+          </Text>
+          {appConfig.appUpdateUrl?.trim() ? (
+            <TouchableOpacity
+              style={styles.updateBannerBtn}
+              onPress={() => void Linking.openURL(appConfig.appUpdateUrl.trim())}
+            >
+              <Text style={styles.updateBannerBtnText}>Güncelle</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* Persistent Notification & Progress Bar directly under Top App Bar (10-min history) */}
       <View
@@ -494,6 +516,39 @@ const SizShell: React.FC = () => {
         </Pressable>
       </Modal>
 
+      {/* Blocking Force-Update Modal (only when APP_FORCE_UPDATE = true and version is outdated) */}
+      <Modal visible={isUpdateRequired && appConfig.appForceUpdate} transparent animationType="fade">
+        <View style={styles.forceUpdateBackdrop}>
+          <View
+            style={[
+              styles.forceUpdateCard,
+              { backgroundColor: colors.surface, borderColor: colors.outline },
+            ]}
+          >
+            <MaterialIcons name="system-update" size={42} color={SIGNAL_AMBER} />
+            <Text style={[styles.forceUpdateTitle, { color: colors.onSurface }]}>
+              Zorunlu Uygulama Güncellemesi
+            </Text>
+            <Text style={[styles.forceUpdateMsg, { color: colors.onSurfaceVariant }]}>
+              {appConfig.appUpdateMessage}
+            </Text>
+            <Text style={[styles.forceUpdateMeta, { color: colors.onSurface }]}>
+              Yüklü: v{installedAppVersion} • Gerekli: v{appConfig.appMinRequiredVersion}
+            </Text>
+            {appConfig.appUpdateUrl?.trim() ? (
+              <TouchableOpacity
+                style={[styles.forceUpdateBtn, { backgroundColor: colors.primary }]}
+                onPress={() => void Linking.openURL(appConfig.appUpdateUrl.trim())}
+              >
+                <Text style={[styles.forceUpdateBtnText, { color: colors.onPrimary }]}>
+                  Şimdi Güncelle
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
       <CameraCaptureModal
         visible={cameraVisible}
         locationState={locationState}
@@ -663,6 +718,59 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  updateBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: '#FDE68A',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#D97706',
+  },
+  updateBannerText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#78350F',
+  },
+  updateBannerBtn: {
+    backgroundColor: '#B45309',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  updateBannerBtnText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  forceUpdateBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  forceUpdateCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 22,
+    alignItems: 'center',
+    gap: 10,
+  },
+  forceUpdateTitle: { fontSize: 17, fontWeight: '800', textAlign: 'center' },
+  forceUpdateMsg: { fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  forceUpdateMeta: { fontSize: 12, fontWeight: '700' },
+  forceUpdateBtn: {
+    marginTop: 6,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 11,
+  },
+  forceUpdateBtnText: { fontSize: 14, fontWeight: '700' },
   gnssPill: {
     flexDirection: 'row',
     alignItems: 'center',

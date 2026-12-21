@@ -210,6 +210,25 @@
     @media (max-width: 900px) { .cfg-row { grid-template-columns: 1fr; } }
     .cfg-key { font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; color: #38bdf8; }
     .cfg-desc { font-size: 11.5px; color: var(--muted); }
+    .info-banner {
+      background: rgba(2,132,199,0.10);
+      border: 1px solid rgba(56,189,248,0.32);
+      border-left: 4px solid #38bdf8;
+      border-radius: 10px;
+      padding: 11px 14px;
+      margin-bottom: 14px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #e2e8f0;
+    }
+    .info-banner strong { color: #38bdf8; }
+    .info-banner code {
+      background: rgba(15,23,42,0.85);
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-size: 11px;
+      color: #7dd3fc;
+    }
 
     /* Modal & Toast */
     .modal-bg {
@@ -605,7 +624,14 @@ function renderTasksTab() {
     `;
   }
 
-  return `<div class="grid-3">
+  return `<div class="info-banner">
+    <strong>Görev &amp; Dinamik Form Tasarımcısı:</strong>
+    Her görevde <strong>Saha Fotoğrafları</strong> (<code>MIN_PHOTO_COUNT</code> ile zorunlu minimum sayı belirlenir, <code>0</code> = isteğe bağlı) ve <strong>Notlar</strong> alanı mobilde her zaman gösterilir.
+    Sol paletten alan sürükleyip forma bırakabilir, form içindeki satırları sürükleyerek <code>SORT_ORDER</code> sırasını değiştirebilirsiniz.
+    <code>PARENT_FIELD_ID</code> + <code>VISIBLE_WHEN_VALUE</code> ile koşullu alanlar yalnızca üst alan eşleştiğinde görünür ve <code>IS_REQUIRED</code> kontrolü yalnızca görünür alanlara uygulanır.
+    Kaydettikten sonra mobil uygulamada <strong>Ayarlar → Ayarları Çek</strong> ile yeni formlar kod değişikliği olmadan anında aktif olur.
+  </div>
+  <div class="grid-3">
     <div class="panel">
       <div class="panel-title"><span>Görevler (${state.tasks.length})</span><button class="btn sm primary" onclick="createNewTask()">+ Yeni Görev</button></div>
       ${taskListHtml}
@@ -813,7 +839,13 @@ function renderTaskTypesTab() {
     </div>
   ` : '';
 
-  return `<div class="grid-2">
+  return `<div class="info-banner">
+    <strong>Görev Türleri (Renk &amp; 16 Vektör Harita İkonu):</strong>
+    Burada tanımlanan her görev türü (<code>IT_TASK_TYPE</code>) kendi <code>COLOR_HEX</code> rengini ve <code>ICON_CODE</code> harita ikonunu taşır.
+    Mobil haritada pinin <strong>içindeki vektör ikon</strong> görev türünü (ör. <code>BILGI</code> → <code>i</code>, <code>IS_EMRI</code> → anahtar/arıza), pinin <strong>dış rengi</strong> ise kayıt durumunu/sahipliğini (Benim = Turkuaz, Diğer DB = Mor, Bekleyen = Sarı, Seçili = Kırmızı) gösterir.
+    Sol listedeki satırları sürükleyip bırakarak görev türü sırasını değiştirebilirsiniz.
+  </div>
+  <div class="grid-2">
     <div class="panel">
       <div class="panel-title"><span>Görev Türleri (Sürükle-Bırak Sırala)</span><button class="btn sm primary" onclick="createNewTaskType()">+ Yeni Tür</button></div>
       ${listHtml}
@@ -858,7 +890,15 @@ function renderRolesTab() {
   const availTasks = state.tasks.filter(t => !assignedIds.has(t.id));
   const assignedTasks = state.tasks.filter(t => assignedIds.has(t.id));
 
-  return `<div class="grid-2">
+  return `<div class="info-banner">
+    <strong>Roller, Görev Yetkileri ve Görünürlük Kuralı (3 Şartın Kesişimi — VE / AND):</strong>
+    Bir kullanıcının başka kullanıcıların kayıtlarını haritada görebilmesi için şu 3 koşulun <strong>aynı anda</strong> sağlanması gerekir <em>(her kullanıcı kendi kayıtlarını daima görür)</em>:
+    <strong>(1)</strong> Rolde <code>CAN_VIEW_ALL_IN_SCOPE = 1</code> olmalı (<code>0</code> ise — ör. <code>saha.gizli</code> — yalnızca kendi kayıtlarını görür);
+    <strong>(2)</strong> İlgili görevde <strong>Gör (<code>CAN_VIEW = 1</code>)</strong> yetkisi bulunmalı;
+    <strong>(3)</strong> Kaydın <code>ORG_UNIT_ID</code> değeri kullanıcının kendi konum birimi veya <strong>alt hiyerarşisinde</strong> (<code>GENEL → BOLGE → IL → MUDURLUK</code>) yer almalıdır.
+    <br/><em>Örnek:</em> <code>il.ankara</code> (<code>IL=101</code>) kayıt eklerse <code>bolge.icanadolu</code> (<code>BOLGE=10</code>) ve <code>TEST_USER</code> (<code>GENEL=1</code>) bu kaydı görür; ancak <code>TEST_USER</code> (<code>GENEL=1</code>) kayıt eklediğinde <code>1</code> birimi <code>10</code> biriminin üstünde kaldığı için <code>bolge.icanadolu</code> bu kaydı görmez. <strong>Gör = true</strong> yalnızca hiyerarşi kapsamı içinde geçerlidir.
+  </div>
+  <div class="grid-2">
     <div class="panel">
       <div class="panel-title"><span>Roller (${state.roles.length})</span><button class="btn sm primary" onclick="createNewRole()">+ Yeni Rol</button></div>
       ${state.roles.map(r => `
@@ -1011,7 +1051,13 @@ function renderUsersOrgsTab() {
     `).join('');
   }
 
-  return `<div class="grid-equal">
+  return `<div class="info-banner">
+    <strong>Konum Birimleri (<code>IT_ORG_UNIT</code>) ve Kullanıcı Atamaları (<code>IT_USER_ROLE_SCOPE</code>):</strong>
+    Konum hiyerarşisi yukarıdan aşağıya <code>GENEL → BOLGE → IL → MUDURLUK</code> şeklinde çalışır ve Oracle <code>CONNECT BY</code> sorgusu ile her kullanıcının kendi birimi + tüm alt birimleri hesaplanır.
+    Sol ağaçta herhangi bir birimi başka bir birimin üzerine <strong>sürükleyip bırakarak</strong> üst birimini (<code>PARENT_ID</code>) anında değiştirebilirsiniz.
+    Sağ bölümde bir kullanıcıya rol ve konum atandığında, o kullanıcının eklediği tüm yeni saha kayıtları otomatik olarak atandığı <code>ORG_UNIT_ID</code> ile damgalanır.
+  </div>
+  <div class="grid-equal">
     <div class="panel">
       <div class="panel-title"><span>Konum Birimleri (Üst Birim Değiştirmek İçin Sürükleyip Bırakın)</span><button class="btn sm primary" onclick="createNewOrg()">+ Yeni Birim</button></div>
       <div style="max-height:360px;overflow-y:auto;">${renderOrgBranch(null, 0)}</div>
@@ -1115,7 +1161,13 @@ function renderDropdownsTab() {
     </div>`;
   }
 
-  return `<div class="grid-3">
+  return `<div class="info-banner">
+    <strong>Kademeli Açılır Liste Kataloğu (<code>IT_DROPDOWN_ITEM</code>):</strong>
+    Görevlerde <code>CASCADING_DROPDOWN</code> alan türü kullanıldığında mobil uygulama bu 3 seviyeli ağacı (Seviye 1 → Seviye 2 → Seviye 3) gösterir.
+    Bir görevde <code>DROPDOWN_ROOT_ID</code> belirleyerek kullanıcının yalnızca belirli bir Seviye 1 dalını görmesini sağlayabilirsiniz (ör. yalnızca Kablo arızaları).
+    Seviye 2 veya Seviye 3 öğelerine tanımlanan <strong>Varsayılan Birim Maliyet</strong> (<code>DEFAULT_UNIT_COST</code>), mobilde <em>Miktar × Birim Maliyet</em> olarak tahmini maliyeti otomatik doldurur.
+  </div>
+  <div class="grid-3">
     ${colHtml('Seviye 1 (Ana Katman)', 1, null, l1s, selectedL1, 'selectL1')}
     ${colHtml('Seviye 2 (Alt Kategori)', 2, selectedL1, l2s, selectedL2, 'selectL2')}
     ${colHtml('Seviye 3 (Detay / Maliyet)', 3, selectedL2, l3s, null, 'noop')}
@@ -1181,7 +1233,12 @@ function renderConfigsTab() {
     return `<input class="input" value="${esc(c.configValue)}" oninput="patchConfig('${k}',this.value)" />`;
   }
 
-  return `<div class="panel">
+  return `<div class="info-banner">
+    <strong>Sistem Ayarları (<code>IT_APP_CONFIG</code>):</strong>
+    Harita yarıçapı (<code>MAP_NEARBY_RADIUS_METERS</code>), fotoğraf sıkıştırma kalitesi (<code>PHOTO_QUALITY_LEVEL</code>), GPS doğruluk/önbellek kuralları, otomatik senkronizasyon ağ eşikleri, kimlik doğrulama zorunluluğu (<code>AUTH_ENABLED</code>) ve sunucu tarafı doğrulama modu (<code>SERVER_VALIDATION_MODE = WARN | STRICT</code>) buradan merkezi olarak yönetilir.
+    Kaydedilen değişiklikler mobil cihazlara bir sonraki <strong>Ayarlar → Ayarları Çek</strong> işleminde otomatik aktarılır.
+  </div>
+  <div class="panel">
     <div class="panel-title">
       <span>Sistem Politikaları — IT_APP_CONFIG (${filtered.length})</span>
       <div style="display:flex;gap:8px;">

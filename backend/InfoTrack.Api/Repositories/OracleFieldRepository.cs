@@ -200,7 +200,7 @@ public sealed class OracleFieldRepository : IFieldRepository
         var effectiveGeomWkt = !string.IsNullOrWhiteSpace(request.GeometryWkt)
             ? request.GeometryWkt.Trim()
             : (request.Longitude.HasValue && request.Latitude.HasValue
-                ? string.Format(CultureInfo.InvariantCulture, "POINT ({0:0.#######} {1:0.#######})", request.Longitude.Value, request.Latitude.Value)
+                ? string.Format(CultureInfo.InvariantCulture, "{{\"type\":\"Point\",\"coordinates\":[{0:0.#######},{1:0.#######}]}}", request.Longitude.Value, request.Latitude.Value)
                 : null);
 
         await conn.ExecuteAsync(new CommandDefinition(mergeRecordSql, new
@@ -731,6 +731,7 @@ public sealed class OracleFieldRepository : IFieldRepository
                         CapturedAt = ReadDateTimeOffset(reader, "CAPTUREDAT") ?? DateTimeOffset.UtcNow,
                         SyncedAtUtc = ReadDateTimeOffset(reader, "SYNCEDATUTC"),
                         Status = ReadStr(reader, "STATUS") ?? "SUBMITTED",
+                        RecordStatus = HasColumn(reader, "RECORDSTATUS") ? (ReadStr(reader, "RECORDSTATUS") ?? "ACIK") : "ACIK",
                         PhotoCount = ReadInt(reader, "PHOTOCOUNT"),
                         DistanceMeters = ReadNullableDouble(reader, "DISTANCEMETERS"),
                     });
@@ -819,8 +820,18 @@ public sealed class OracleFieldRepository : IFieldRepository
             if (!isOwner)
             {
                 if (!access.CanViewAllInScope) continue;
-                if (allowedOrgs.Count > 0 && row.OrgUnitId.HasValue && !allowedOrgs.Contains(row.OrgUnitId.Value))
-                    continue;
+                var isGenel = string.Equals(access.OrgUnitScopeType, "GENEL", StringComparison.OrdinalIgnoreCase);
+                if (allowedOrgs.Count > 0)
+                {
+                    if (!row.OrgUnitId.HasValue)
+                    {
+                        if (!isGenel) continue;
+                    }
+                    else if (!allowedOrgs.Contains(row.OrgUnitId.Value))
+                    {
+                        continue;
+                    }
+                }
                 if (allowedTasks.Count > 0 && row.TaskId.HasValue && !allowedTasks.Contains(row.TaskId.Value))
                     continue;
             }
@@ -1200,6 +1211,9 @@ public sealed class OracleFieldRepository : IFieldRepository
                     profile.OrgUnitName = ReadStr(r, "ORGUNITNAME") ?? "Genel Merkez";
                     profile.CanViewAllInScope = ReadInt(r, "CANVIEWALLINSCOPE", 1) == 1;
                     profile.CanDeleteAnyInScope = ReadInt(r, "CANDELETEANYINSCOPE", 0) == 1;
+                    profile.CanChangeRecordStatus = HasColumn(r, "CANCHANGERECORDSTATUS")
+                        ? ReadInt(r, "CANCHANGERECORDSTATUS", 0) == 1
+                        : string.Equals(profile.RoleCode, "ADMIN", StringComparison.OrdinalIgnoreCase);
                     var dbg = ReadNullableLong(r, "SHOWDEBUGTABS");
                     showDebugOverride = dbg.HasValue ? dbg.Value == 1 : null;
                 }
@@ -1381,6 +1395,65 @@ public sealed class OracleFieldRepository : IFieldRepository
             var exp = DateTimeOffset.UtcNow.AddHours(Math.Max(1, validityHours));
             await SaveAuthSessionAsync(sessionGuid, username, username, otp.Value.PhoneNumber, deviceId, exp, ct);
             return ("OK", otp.Value.PhoneNumber, exp);
+        }
+    }
+
+    private static bool HasColumn(OracleDataReader reader, string col)
+    {
+        for (int i = 0; i < reader.FieldCount; i++)
+        {
+            if (string.Equals(reader.GetName(i), col, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    public async Task<List<RecordStatusDto>> GetRecordStatusesAsync(CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
+                   INCLUDE_IN_MOBILE_SYNC AS IncludeInMobileSync, SORT_ORDER AS SortOrder
+            FROM IT_RECORD_STATUS
+            WHERE IS_ACTIVE = 1
+            ORDER BY SORT_ORDER ASC, CODE ASC
+            """;
+        try
+        {
+            await using var conn = CreateConnection();
+            var rows = (await conn.QueryAsync<RecordStatusDto>(new CommandDefinition(sql, cancellationToken: ct))).ToList();
+            if (rows.Count > 0) return rows;
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904) { }
+
+        return
+        [
+            new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10 },
+            new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20 },
+            new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = true, SortOrder = 30 },
+            new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40 },
+        ];
+    }
+
+    public async Task<string> UpdateRecordStatusAsync(string recordGuid, string requestingUsername, string recordStatus, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var conn = CreateConnection();
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "PKG_INFOTRACK.UPDATE_RECORD_STATUS";
+            cmd.BindByName = true;
+            cmd.Parameters.Add("p_record_guid", OracleDbType.Varchar2, recordGuid, ParameterDirection.Input);
+            cmd.Parameters.Add("p_username", OracleDbType.Varchar2, requestingUsername, ParameterDirection.Input);
+            cmd.Parameters.Add("p_record_status", OracleDbType.Varchar2, recordStatus, ParameterDirection.Input);
+            var pOut = cmd.Parameters.Add("o_status", OracleDbType.Varchar2, 32, null, ParameterDirection.Output);
+            await cmd.ExecuteNonQueryAsync(ct);
+            return pOut.Value?.ToString() ?? "NOT_FOUND";
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            return "FORBIDDEN";
         }
     }
 

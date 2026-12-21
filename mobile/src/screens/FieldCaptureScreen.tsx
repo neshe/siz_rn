@@ -82,6 +82,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     appConfig,
     taskTypes,
     tasks,
+    recordStatuses,
+    userAccess,
     activeTask,
     unifiedRecords,
     isBusy,
@@ -105,6 +107,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     refreshFromOracleApi,
     refreshNearbyRecords,
     deleteUnifiedRecord,
+    updateUnifiedRecordStatus,
   } = useApp();
 
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>('NONE');
@@ -120,6 +123,9 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const [showPendingLayer, setShowPendingLayer] = useState(true);
   const [previewPhoto, setPreviewPhoto] = useState<FieldPhotoEntity | null>(null);
   const [taskModalVisible, setTaskModalVisible] = useState(false);
+  const [showTaskDesc, setShowTaskDesc] = useState(false);
+  const [listSearchOpen, setListSearchOpen] = useState(false);
+  const [statusPickerRecord, setStatusPickerRecord] = useState<UnifiedMapRecord | null>(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const slideAnim = useRef(new Animated.Value(0)).current;
@@ -445,11 +451,46 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                   color={hasEnoughPhotos ? SIGNAL_GREEN : SIGNAL_AMBER}
                 />
               </View>
-              <Text style={[styles.taskSelectorName, { color: colors.onSurface }]}>
-                {activeTask.name}
-              </Text>
-              {activeTask.description ? (
-                <Text style={[styles.sheetSub, { color: colors.onSurfaceVariant }]} numberOfLines={2}>
+              <View style={styles.taskNameRow}>
+                <Text style={[styles.taskSelectorName, { color: colors.onSurface, flex: 1 }]}>
+                  {activeTask.name}
+                </Text>
+                {activeTask.description ? (
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      setShowTaskDesc((v) => !v);
+                    }}
+                    style={[
+                      styles.taskInfoBtn,
+                      {
+                        backgroundColor: showTaskDesc
+                          ? `${colors.primary}22`
+                          : 'transparent',
+                      },
+                    ]}
+                  >
+                    <MaterialIcons
+                      name={showTaskDesc ? 'info' : 'info-outline'}
+                      size={20}
+                      color={colors.primary}
+                    />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              {showTaskDesc && activeTask.description ? (
+                <Text
+                  style={[
+                    styles.taskDescBox,
+                    {
+                      color: colors.onSurfaceVariant,
+                      backgroundColor: colors.surface,
+                      borderColor: colors.outline,
+                    },
+                  ]}
+                >
                   {activeTask.description}
                 </Text>
               ) : null}
@@ -714,21 +755,69 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     </View>
   );
 
-  // --- Sheet 2: LIST ("Listele") ---
+  // --- Sheet 2: LIST ("Listele") — Compact Toolbar Layout ---
   const renderListSheet = () => (
     <View style={{ flex: 1 }}>
       <Pressable style={styles.sheetHeader} onPress={() => Keyboard.dismiss()}>
         <View style={[styles.dragHandle, { backgroundColor: `${colors.outline}99` }]} />
         <View style={styles.sheetTitleRow}>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={[styles.sheetTitle, { color: colors.onSurface }]}>
               Kayıtlar ({filteredRecords.length})
             </Text>
-            <Text style={[styles.sheetSub, { color: colors.onSurfaceVariant }]}>
-              Yarıçap: {appConfig.mapNearbyRadiusMeters}m • {eligibility.reason}
+            <Text style={[styles.sheetSub, { color: colors.onSurfaceVariant }]} numberOfLines={1}>
+              {appConfig.mapNearbyRadiusMeters}m
+              {appConfig.mapNearbyDaysWindow > 0 ? ` • Son ${appConfig.mapNearbyDaysWindow} gün` : ''}
             </Text>
           </View>
           <View style={styles.sheetHeaderActions}>
+            {pendingCount > 0 ? (
+              <TouchableOpacity
+                disabled={isBusy}
+                onPress={() => {
+                  if (!eligibility.isEligible) {
+                    Alert.alert(
+                      'Ağ Koşulları Yetersiz',
+                      `${eligibility.reason}\n\nYine de ${pendingCount} bekleyen kaydı zorla aktarmak ister misiniz?`,
+                      [
+                        { text: 'Vazgeç', style: 'cancel' },
+                        { text: 'Zorla Aktar', onPress: () => void syncPendingRecords(true) },
+                      ],
+                    );
+                  } else {
+                    void syncPendingRecords(false);
+                  }
+                }}
+                style={[styles.headerSyncPill, { backgroundColor: colors.primary }]}
+              >
+                {isBusy ? (
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
+                ) : (
+                  <MaterialIcons name="cloud-upload" size={14} color={colors.onPrimary} />
+                )}
+                <Text style={[styles.headerSyncPillText, { color: colors.onPrimary }]}>
+                  Aktar ({pendingCount})
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              style={[
+                styles.headerIconBtn,
+                listSearchOpen && { backgroundColor: `${colors.primary}22`, borderRadius: 8 },
+              ]}
+              onPress={() => {
+                setListSearchOpen((v) => {
+                  if (v) setSearchQuery('');
+                  return !v;
+                });
+              }}
+            >
+              <MaterialIcons
+                name={listSearchOpen ? 'search-off' : 'search'}
+                size={20}
+                color={listSearchOpen ? colors.primary : colors.onSurfaceVariant}
+              />
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.headerIconBtn}
               disabled={isLoadingNearby}
@@ -757,61 +846,31 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         </View>
       </Pressable>
 
-      {/* Search + Sync Actions + Filter Chips */}
+      {/* Compact Toolbar: Collapsible Search + Single-Line Filter Chips */}
       <View style={styles.listToolbar}>
-        <View
-          style={[
-            styles.searchBox,
-            { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
-          ]}
-        >
-          <MaterialIcons name="search" size={18} color={colors.onSurfaceVariant} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Kategori, not, oluşturan, dosya ara..."
-            placeholderTextColor={colors.onSurfaceVariant}
-            style={[styles.searchInput, { color: colors.onSurface }]}
-          />
-          {searchQuery.length > 0 ? (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <MaterialIcons name="close" size={17} color={colors.onSurfaceVariant} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        <View style={styles.syncRow}>
-          <ActionButton
-            label={`Aktar (${pendingCount})`}
-            disabled={isBusy || pendingCount === 0}
-            onPress={() => void syncPendingRecords(false)}
-            style={{ flex: 1, minHeight: 36, paddingVertical: 7 }}
-            icon={
-              isBusy ? (
-                <ActivityIndicator size="small" color={colors.onPrimary} />
-              ) : (
-                <MaterialIcons name="cloud-upload" size={15} color={colors.onPrimary} />
-              )
-            }
-          />
-          <ActionButton
-            label="Tanımları Çek"
-            variant="secondary"
-            disabled={isBusy}
-            onPress={() => void refreshFromOracleApi()}
-            style={{ flex: 1, minHeight: 36, paddingVertical: 7 }}
-            icon={<MaterialIcons name="sync" size={15} color={colors.onPrimaryContainer} />}
-          />
-          {pendingCount > 0 && !eligibility.isEligible ? (
-            <ActionButton
-              label="Zorla"
-              variant="outline"
-              disabled={isBusy}
-              onPress={() => void syncPendingRecords(true)}
-              style={{ minHeight: 36, paddingVertical: 7, paddingHorizontal: 10 }}
+        {listSearchOpen || searchQuery.length > 0 ? (
+          <View
+            style={[
+              styles.searchBox,
+              { backgroundColor: colors.surfaceVariant, borderColor: colors.outline },
+            ]}
+          >
+            <MaterialIcons name="search" size={17} color={colors.onSurfaceVariant} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              autoFocus={listSearchOpen}
+              placeholder="Kategori, not, oluşturan, GUID ara..."
+              placeholderTextColor={colors.onSurfaceVariant}
+              style={[styles.searchInput, { color: colors.onSurface }]}
             />
-          ) : null}
-        </View>
+            {searchQuery.length > 0 ? (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <MaterialIcons name="close" size={17} color={colors.onSurfaceVariant} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
 
         <ScrollView
           horizontal
@@ -822,7 +881,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             [
               { id: 'ALL', label: 'Tümü' },
               { id: 'MINE', label: 'Benim' },
-              { id: 'OTHERS', label: 'Diğer Kullanıcılar' },
+              { id: 'OTHERS', label: 'Diğer' },
               { id: 'PENDING', label: `Bekleyen (${pendingCount})` },
             ] as { id: ListFilter; label: string }[]
           ).map((f) => {
@@ -880,16 +939,13 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             ? taskTypes.find((tt) => tt.code.toUpperCase() === item.taskTypeCode!.toUpperCase())
             : undefined;
           const taskIcon = getTaskIconDef(matchedTaskType?.iconCode, item.taskTypeCode);
+          const statusDef =
+            recordStatuses.find((s) => s.code.toUpperCase() === (item.recordStatus || 'ACIK').toUpperCase()) ??
+            recordStatuses[0] ?? { code: 'ACIK', name: 'Açık', colorHex: '#0284C7', includeInMobileSync: true, sortOrder: 10 };
+          const canEditStatus = Boolean(userAccess.canChangeRecordStatus);
 
           return (
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => {
-                setSelectedRecordGuid(item.recordGuid);
-                setExpandedRecordGuid((prev) =>
-                  prev === item.recordGuid ? null : item.recordGuid,
-                );
-              }}
+            <View
               style={[
                 styles.recordCard,
                 {
@@ -899,8 +955,17 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                 },
               ]}
             >
-              {/* Compact Horizontal Row: Photo on left, Info on right */}
-              <View style={styles.compactRow}>
+              {/* Compact Horizontal Row: Photo on left, Info on right (tap header to expand/collapse) */}
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  setSelectedRecordGuid(item.recordGuid);
+                  setExpandedRecordGuid((prev) =>
+                    prev === item.recordGuid ? null : item.recordGuid,
+                  );
+                }}
+                style={styles.compactRow}
+              >
                 {firstPhoto ? (
                   <TouchableOpacity
                     activeOpacity={0.8}
@@ -948,6 +1013,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
 
                   <View style={styles.compactMetaLine}>
                     <PillBadge label={badge.label} color={badge.color} />
+                    <PillBadge label={statusDef.name} color={statusDef.colorHex} />
                     <Text
                       style={[styles.recordSub, { color: colors.onSurfaceVariant, flex: 1 }]}
                       numberOfLines={1}
@@ -967,7 +1033,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                       : ''}
                   </Text>
                 </View>
-              </View>
+              </TouchableOpacity>
 
               {/* Inline Expandable Detail Section (unified for both map tap & list tap) */}
               {isExpanded ? (
@@ -1005,11 +1071,41 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                     </View>
                   ) : null}
 
+                  {/* Business Record Status Dropdown (Editable for permitted roles like ADMIN; Read-Only for others) */}
                   <View style={styles.expandedBlock}>
                     <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
-                      Konum ({item.geometryType || 'POINT'})
+                      Kayıt Durumu {!canEditStatus ? '(Salt Okunur)' : ''}
                     </Text>
-                    <Text style={[styles.coordMono, { color: colors.onSurface }]}>
+                    <TouchableOpacity
+                      disabled={!canEditStatus || isBusy}
+                      activeOpacity={0.75}
+                      onPress={() => setStatusPickerRecord(item)}
+                      style={[
+                        styles.statusDropdownTrigger,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: canEditStatus ? statusDef.colorHex : colors.outline,
+                          opacity: canEditStatus ? 1 : 0.72,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.legendCircle, { backgroundColor: statusDef.colorHex }]} />
+                      <Text style={[styles.statusDropdownText, { color: colors.onSurface, flex: 1 }]}>
+                        {statusDef.name} ({statusDef.code})
+                      </Text>
+                      <MaterialIcons
+                        name={canEditStatus ? 'arrow-drop-down' : 'lock-outline'}
+                        size={18}
+                        color={canEditStatus ? colors.primary : colors.onSurfaceVariant}
+                      />
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.expandedBlock}>
+                    <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
+                      Konum (GeoJSON • {item.geometryType || 'POINT'})
+                    </Text>
+                    <Text selectable style={[styles.coordMono, { color: colors.onSurface }]}>
                       {item.geometryWkt
                         ? item.geometryWkt
                         : item.latitude != null && item.longitude != null
@@ -1027,6 +1123,15 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                         {item.recoveryAccuracyMeters?.toFixed(0)}m)
                       </Text>
                     ) : null}
+                  </View>
+
+                  <View style={styles.expandedBlock}>
+                    <Text style={[styles.detailStatLabel, { color: colors.onSurfaceVariant }]}>
+                      Kayıt GUID
+                    </Text>
+                    <Text selectable style={[styles.coordMono, { color: colors.onSurface }]}>
+                      {item.recordGuid}
+                    </Text>
                   </View>
 
                   {item.photos.length > 1 ? (
@@ -1100,7 +1205,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                   </View>
                 </View>
               ) : null}
-            </TouchableOpacity>
+            </View>
           );
         }}
       />
@@ -1386,6 +1491,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                         ]}
                         onPress={() => {
                           selectTask(t.id);
+                          setShowTaskDesc(false);
                           setTaskModalVisible(false);
                         }}
                       >
@@ -1413,6 +1519,80 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                   })}
                 </View>
               ))}
+            </ScrollView>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Record Business Status Picker Modal (for permitted roles, e.g. ADMIN) */}
+      <Modal
+        visible={statusPickerRecord != null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setStatusPickerRecord(null)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          style={styles.modalBackdrop}
+          onPress={() => setStatusPickerRecord(null)}
+        >
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.outline,
+                maxWidth: isWideLayout ? 420 : '100%',
+              },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.onSurface }]}>
+                Kayıt Durumu Seçin
+              </Text>
+              <TouchableOpacity onPress={() => setStatusPickerRecord(null)}>
+                <MaterialIcons name="close" size={22} color={colors.onSurfaceVariant} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={{ paddingBottom: 12 }}>
+              {recordStatuses.map((st) => {
+                const selected =
+                  (statusPickerRecord?.recordStatus || 'ACIK').toUpperCase() ===
+                  st.code.toUpperCase();
+                return (
+                  <TouchableOpacity
+                    key={st.code}
+                    style={[
+                      styles.optionItem,
+                      {
+                        borderBottomColor: colors.outline,
+                        backgroundColor: selected ? `${st.colorHex}1F` : 'transparent',
+                      },
+                    ]}
+                    onPress={() => {
+                      const target = statusPickerRecord;
+                      setStatusPickerRecord(null);
+                      if (target) {
+                        void updateUnifiedRecordStatus(target, st.code);
+                      }
+                    }}
+                  >
+                    <View style={[styles.legendCircle, { backgroundColor: st.colorHex }]} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.optionName, { color: colors.onSurface }]}>
+                        {st.name}
+                      </Text>
+                      <Text style={[styles.optionDesc, { color: colors.onSurfaceVariant }]}>
+                        {st.code}
+                        {!st.includeInMobileSync ? ' • Mobil listeden gizlenir' : ''}
+                      </Text>
+                    </View>
+                    {selected ? (
+                      <MaterialIcons name="check-circle" size={18} color={st.colorHex} />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
           </View>
         </TouchableOpacity>
@@ -1678,6 +1858,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  headerSyncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  headerSyncPillText: { fontSize: 11, fontWeight: '700' },
+  statusDropdownTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 9,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  statusDropdownText: { fontSize: 12.5, fontWeight: '700' },
   sheetScroll: {
     paddingHorizontal: 14,
     paddingTop: 6,
@@ -1947,7 +2146,29 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     padding: 12,
   },
-  taskSelectorName: { fontSize: 15, fontWeight: '700' },
+  taskNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  taskSelectorName: { fontSize: 18, fontWeight: '800' },
+  taskInfoBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  taskDescBox: {
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
   changeTaskBadge: {
     flexDirection: 'row',
     alignItems: 'center',

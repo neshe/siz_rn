@@ -4,13 +4,15 @@ import { Platform } from 'react-native';
 import {
   AppConfig,
   BatchSyncResult,
-  buildPointWkt,
+  buildPointGeoJson,
   DEFAULT_APP_CONFIG,
+  DEFAULT_RECORD_STATUSES,
   DropdownItem,
   FieldRecordEntity,
   GeometryType,
   LdapLoginResult,
   PhotoQualityLevelName,
+  RecordStatusDef,
   RemoteFieldRecord,
   TaskDefinition,
   TaskType,
@@ -24,6 +26,7 @@ export interface BootstrapPayload {
   dropdownItems: DropdownItem[];
   taskTypes: TaskType[];
   tasks: TaskDefinition[];
+  recordStatuses: RecordStatusDef[];
   userAccess: UserAccessProfile | null;
 }
 
@@ -145,6 +148,15 @@ export class InfoTrackApiClient {
       mapDefaultCenterLon: Number(cfg.mapDefaultCenterLon ?? 32.8541),
       mapNearbyRadiusMeters: Number(cfg.mapNearbyRadiusMeters ?? 5000),
       mapNearbyMaxRecords: Number(cfg.mapNearbyMaxRecords ?? 200),
+      mapNearbyDaysWindow: Number(cfg.mapNearbyDaysWindow ?? 30),
+      appMinRequiredVersion: String(cfg.appMinRequiredVersion ?? '1.0.0'),
+      appForceUpdate: Boolean(cfg.appForceUpdate ?? false),
+      appUpdateMessage: String(
+        cfg.appUpdateMessage ?? 'Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
+      ),
+      appUpdateUrl: /^https?:\/\//i.test(String(cfg.appUpdateUrl ?? '').trim())
+        ? String(cfg.appUpdateUrl).trim()
+        : '',
       fileUploadEnabled: Boolean(cfg.fileUploadEnabled ?? false),
       fileUploadApiUrl: String(
         cfg.fileUploadApiUrl ?? 'https://files.example.local/api/v1/fileupload',
@@ -232,6 +244,16 @@ export class InfoTrackApiClient {
         }))
       : [];
 
+    const recordStatuses: RecordStatusDef[] = Array.isArray(json.recordStatuses) && json.recordStatuses.length > 0
+      ? json.recordStatuses.map((s: any) => ({
+          code: String(s.code || 'ACIK'),
+          name: String(s.name || s.code || 'Açık'),
+          colorHex: String(s.colorHex || '#0284C7'),
+          includeInMobileSync: Boolean(s.includeInMobileSync ?? true),
+          sortOrder: Number(s.sortOrder ?? 0),
+        }))
+      : DEFAULT_RECORD_STATUSES;
+
     const userAccess: UserAccessProfile | null = json.userAccess
       ? {
           username: String(json.userAccess.username || 'TEST_USER'),
@@ -242,6 +264,7 @@ export class InfoTrackApiClient {
           orgUnitName: String(json.userAccess.orgUnitName || 'Genel Merkez'),
           canViewAllInScope: Boolean(json.userAccess.canViewAllInScope ?? true),
           canDeleteAnyInScope: Boolean(json.userAccess.canDeleteAnyInScope ?? false),
+          canChangeRecordStatus: Boolean(json.userAccess.canChangeRecordStatus ?? false),
           allowedOrgUnitIds: Array.isArray(json.userAccess.allowedOrgUnitIds)
             ? json.userAccess.allowedOrgUnitIds.map(Number)
             : [],
@@ -251,7 +274,7 @@ export class InfoTrackApiClient {
         }
       : null;
 
-    return { config, dropdownItems, taskTypes, tasks, userAccess };
+    return { config, dropdownItems, taskTypes, tasks, recordStatuses, userAccess };
   }
 
   async uploadRecordsBatch(
@@ -293,11 +316,12 @@ export class InfoTrackApiClient {
         selectedItemId: rec.selectedItemId,
         dropdownPathJson: rec.dropdownPathJson,
         notes: rec.notes,
+        recordStatus: rec.recordStatus || 'ACIK',
         amount: rec.amount,
         estimatedCost: rec.estimatedCost,
         currencyCode: rec.currencyCode,
         geometryType: rec.geometryType || 'POINT',
-        geometryWkt: rec.geometryWkt ?? buildPointWkt(rec.longitude, rec.latitude),
+        geometryWkt: rec.geometryWkt ?? buildPointGeoJson(rec.longitude, rec.latitude),
         latitude: rec.latitude,
         longitude: rec.longitude,
         altitudeMeters: rec.altitudeMeters,
@@ -479,7 +503,7 @@ export class InfoTrackApiClient {
       geometryType: (r.geometryType as GeometryType) || 'POINT',
       geometryWkt:
         r.geometryWkt ??
-        buildPointWkt(
+        buildPointGeoJson(
           r.longitude == null ? null : Number(r.longitude),
           r.latitude == null ? null : Number(r.latitude),
         ),
@@ -494,6 +518,7 @@ export class InfoTrackApiClient {
       capturedAtMillis: r.capturedAt ? Date.parse(r.capturedAt) || Date.now() : Date.now(),
       syncedAtMillis: r.syncedAtUtc ? Date.parse(r.syncedAtUtc) || null : null,
       status: String(r.status || 'SUBMITTED'),
+      recordStatus: String(r.recordStatus || 'ACIK'),
       photoCount: Number(r.photoCount ?? 0),
       distanceMeters: r.distanceMeters == null ? null : Number(r.distanceMeters),
     }));
@@ -501,6 +526,40 @@ export class InfoTrackApiClient {
       radiusMeters: Number(json.radiusMeters ?? radiusMeters),
       records,
     };
+  }
+
+  async updateRecordStatus(
+    baseUrl: string,
+    bearerToken: string | null,
+    recordGuid: string,
+    recordStatus: string,
+    timeoutMs: number = 15000,
+    testUsername?: string | null,
+  ): Promise<{ ok: boolean; forbidden?: boolean; error?: string }> {
+    try {
+      const res = await fetchWithTimeout(
+        `${trimBaseUrl(baseUrl)}/api/v1/records/${encodeURIComponent(recordGuid)}/status`,
+        {
+          method: 'PATCH',
+          headers: {
+            ...getClientHeaders(bearerToken, testUsername),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ recordStatus }),
+        },
+        timeoutMs,
+      );
+      if (res.status === 403) {
+        return { ok: false, forbidden: true, error: 'Kayıt durumunu değiştirme yetkiniz yok.' };
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        return { ok: false, error: text || `HTTP ${res.status}` };
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message };
+    }
   }
 
   async deleteRecord(

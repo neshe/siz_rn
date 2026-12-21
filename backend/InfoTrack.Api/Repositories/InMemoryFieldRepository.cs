@@ -202,6 +202,24 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     public Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default)
         => Task.FromResult(_taskTypes.OrderBy(t => t.SortOrder).ToList());
 
+    public Task<List<RecordStatusDto>> GetRecordStatusesAsync(CancellationToken ct = default)
+        => Task.FromResult(new List<RecordStatusDto>
+        {
+            new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10 },
+            new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20 },
+            new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = true, SortOrder = 30 },
+            new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40 },
+        });
+
+    public async Task<string> UpdateRecordStatusAsync(string recordGuid, string requestingUsername, string recordStatus, CancellationToken ct = default)
+    {
+        var access = await GetUserAccessProfileAsync(requestingUsername, ct);
+        if (!access.CanChangeRecordStatus) return "FORBIDDEN";
+        if (!_records.TryGetValue(recordGuid, out var entry) || entry.IsDeleted) return "NOT_FOUND";
+        entry.Request.RecordStatus = recordStatus.Trim().ToUpperInvariant();
+        return "UPDATED";
+    }
+
     public Task<UserAccessProfileDto> GetUserAccessProfileAsync(string username, CancellationToken ct = default)
         => Task.FromResult(new UserAccessProfileDto
         {
@@ -213,6 +231,7 @@ public sealed class InMemoryFieldRepository : IFieldRepository
             OrgUnitName = "Genel Merkez",
             CanViewAllInScope = true,
             CanDeleteAnyInScope = false,
+            CanChangeRecordStatus = true,
             AllowedOrgUnitIds = [1, 10, 20, 101, 201, 1011, 2011],
             AllowedViewTaskIds = _tasks.Select(t => t.Id).ToList()
         });

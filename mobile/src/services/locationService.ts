@@ -1,8 +1,9 @@
 import * as Location from 'expo-location';
-import { Platform } from 'react-native';
+import { AppState, AppStateStatus, Platform } from 'react-native';
 import { INITIAL_LOCATION_STATE, LocationUiState } from '../types/location';
 
 type Listener = (state: LocationUiState) => void;
+type ServiceStateListener = (enabled: boolean) => void;
 
 class LocationTelemetryService {
   private state: LocationUiState = {
@@ -10,8 +11,13 @@ class LocationTelemetryService {
     supportsRawSatellites: false,
   };
   private listeners = new Set<Listener>();
+  private serviceListeners = new Set<ServiceStateListener>();
   private watchSub: Location.LocationSubscription | null = null;
   private fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
+  private serviceMonitorTimer: ReturnType<typeof setInterval> | null = null;
+  private appStateSub: { remove: () => void } | null = null;
+  private wantTracking = false;
+  private lastServicesEnabled: boolean | null = null;
 
   getState(): LocationUiState {
     return this.state;
@@ -23,6 +29,74 @@ class LocationTelemetryService {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  subscribeServiceState(listener: ServiceStateListener): () => void {
+    this.serviceListeners.add(listener);
+    return () => {
+      this.serviceListeners.delete(listener);
+    };
+  }
+
+  private emitServiceState(enabled: boolean): void {
+    this.serviceListeners.forEach((fn) => fn(enabled));
+  }
+
+  private ensureMonitors(): void {
+    if (!this.serviceMonitorTimer) {
+      this.serviceMonitorTimer = setInterval(() => {
+        void this.checkServicesAndRecover();
+      }, 2500);
+    }
+    if (!this.appStateSub) {
+      this.appStateSub = AppState.addEventListener('change', (next: AppStateStatus) => {
+        if (next === 'active') {
+          void this.checkServicesAndRecover();
+        }
+      });
+    }
+  }
+
+  async checkServicesAndRecover(): Promise<void> {
+    if (!this.wantTracking) return;
+    const perm = await Location.getForegroundPermissionsAsync().catch(() => ({ granted: false }));
+    if (!perm.granted) return;
+
+    const enabled = await Location.hasServicesEnabledAsync().catch(() => true);
+    const prev = this.lastServicesEnabled;
+
+    if (!enabled) {
+      if (this.watchSub) {
+        this.watchSub.remove();
+        this.watchSub = null;
+      }
+      if (this.fallbackPollTimer) {
+        clearInterval(this.fallbackPollTimer);
+        this.fallbackPollTimer = null;
+      }
+      if (prev !== false) {
+        this.lastServicesEnabled = false;
+        this.update({
+          isTracking: false,
+          gnssActive: false,
+          gpsProviderEnabled: false,
+          networkProviderEnabled: false,
+          statusMessage: 'GPS / Konum servisi kapalı — Lütfen cihaz ayarlarından açın',
+        });
+        this.emitServiceState(false);
+      }
+      return;
+    }
+
+    // Services are ON: if previously OFF or watch was stopped, automatically restart!
+    if (prev === false || !this.watchSub) {
+      const wasOff = prev === false;
+      this.lastServicesEnabled = true;
+      if (wasOff) {
+        this.emitServiceState(true);
+      }
+      await this.startWatchInternal();
+    }
   }
 
   private update(patch: Partial<LocationUiState>): void {
@@ -43,7 +117,8 @@ class LocationTelemetryService {
   }
 
   async startTracking(): Promise<void> {
-    if (this.watchSub) return;
+    this.wantTracking = true;
+    this.ensureMonitors();
 
     const perm = await Location.getForegroundPermissionsAsync();
     if (!perm.granted) {
@@ -59,13 +134,29 @@ class LocationTelemetryService {
     await this.refreshProviderStatus();
 
     if (!servicesEnabled) {
+      const changed = this.lastServicesEnabled !== false;
+      this.lastServicesEnabled = false;
       this.update({
         isTracking: false,
         gnssActive: false,
-        statusMessage: 'Konum servisi kapalı — Cihaz ayarlarından GPS açın',
+        gpsProviderEnabled: false,
+        networkProviderEnabled: false,
+        statusMessage: 'GPS / Konum servisi kapalı — Lütfen cihaz ayarlarından açın',
       });
+      if (changed) {
+        this.emitServiceState(false);
+      }
       return;
     }
+
+    this.lastServicesEnabled = true;
+    if (this.watchSub) return;
+    await this.startWatchInternal();
+  }
+
+  private async startWatchInternal(): Promise<void> {
+    if (this.watchSub) return;
+    await this.refreshProviderStatus();
 
     this.update({
       isTracking: true,
@@ -200,6 +291,7 @@ class LocationTelemetryService {
   }
 
   stopTracking(): void {
+    this.wantTracking = false;
     if (this.watchSub) {
       this.watchSub.remove();
       this.watchSub = null;
@@ -208,6 +300,15 @@ class LocationTelemetryService {
       clearInterval(this.fallbackPollTimer);
       this.fallbackPollTimer = null;
     }
+    if (this.serviceMonitorTimer) {
+      clearInterval(this.serviceMonitorTimer);
+      this.serviceMonitorTimer = null;
+    }
+    if (this.appStateSub) {
+      this.appStateSub.remove();
+      this.appStateSub = null;
+    }
+    this.lastServicesEnabled = null;
     this.update({
       isTracking: false,
       gnssActive: false,

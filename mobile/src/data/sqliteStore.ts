@@ -3,13 +3,15 @@ import * as SQLite from 'expo-sqlite';
 import {
   AppConfig,
   AuthSessionState,
-  buildPointWkt,
+  buildPointGeoJson,
   DEFAULT_APP_CONFIG,
+  DEFAULT_RECORD_STATUSES,
   DropdownItem,
   FieldPhotoEntity,
   FieldRecordEntity,
   GeometryType,
   GpsBreadcrumb,
+  RecordStatusDef,
   SyncStatus,
   TaskDefinition,
   TaskType,
@@ -26,6 +28,7 @@ const KEY_APP_CONFIG = 'siz_app_config_v1';
 const KEY_AUTH_SESSION = 'siz_auth_session_v1';
 const KEY_TASKS_CACHE = 'siz_tasks_cache_v1';
 const KEY_TASK_TYPES_CACHE = 'siz_task_types_cache_v1';
+const KEY_RECORD_STATUSES = 'siz_record_statuses_v1';
 const KEY_USER_ACCESS = 'siz_user_access_v1';
 const KEY_LAST_TASK_ID = 'siz_last_task_id_v1';
 
@@ -202,6 +205,7 @@ class SqliteFieldDataStore {
       'ALTER TABLE field_records ADD COLUMN dynamic_values_json TEXT',
       "ALTER TABLE field_records ADD COLUMN geometry_type TEXT NOT NULL DEFAULT 'POINT'",
       'ALTER TABLE field_records ADD COLUMN geometry_wkt TEXT',
+      "ALTER TABLE field_records ADD COLUMN record_status TEXT NOT NULL DEFAULT 'ACIK'",
     ];
     for (const stmt of alterCols) {
       try {
@@ -211,13 +215,14 @@ class SqliteFieldDataStore {
       }
     }
 
-    // Migrate any existing local SQLite x/y coordinates into OGC WKT: POINT (lon lat)
+    // Migrate any existing local SQLite WKT / x-y coordinates into RFC 7946 GeoJSON: {"type":"Point","coordinates":[lon,lat]}
     try {
       await db.runAsync(
         `UPDATE field_records
          SET geometry_type = COALESCE(geometry_type, 'POINT'),
-             geometry_wkt = 'POINT (' || longitude || ' ' || latitude || ')'
-         WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND (geometry_wkt IS NULL OR geometry_wkt = '')`,
+             geometry_wkt = '{"type":"Point","coordinates":[' || longitude || ',' || latitude || ']}'
+         WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+           AND (geometry_wkt IS NULL OR geometry_wkt = '' OR substr(trim(geometry_wkt), 1, 1) != '{')`,
       );
     } catch {
       // ignore
@@ -472,6 +477,23 @@ class SqliteFieldDataStore {
     }
   }
 
+  async getRecordStatuses(): Promise<RecordStatusDef[]> {
+    try {
+      const raw = await AsyncStorage.getItem(KEY_RECORD_STATUSES);
+      if (!raw) return DEFAULT_RECORD_STATUSES;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_RECORD_STATUSES;
+    } catch {
+      return DEFAULT_RECORD_STATUSES;
+    }
+  }
+
+  async saveRecordStatuses(statuses: RecordStatusDef[]): Promise<void> {
+    if (statuses.length > 0) {
+      await AsyncStorage.setItem(KEY_RECORD_STATUSES, JSON.stringify(statuses));
+    }
+  }
+
   async getUserAccess(): Promise<UserAccessProfile> {
     try {
       const raw = await AsyncStorage.getItem(KEY_USER_ACCESS);
@@ -508,7 +530,7 @@ class SqliteFieldDataStore {
         `INSERT OR REPLACE INTO field_records (
           record_guid, created_by, task_id, task_type_code, task_name, org_unit_id, dynamic_values_json,
           level1_item_id, level2_item_id, level3_item_id, selected_item_id,
-          dropdown_path_label, dropdown_path_json, notes, amount, estimated_cost, currency_code,
+          dropdown_path_label, dropdown_path_json, notes, record_status, amount, estimated_cost, currency_code,
           geometry_type, geometry_wkt, latitude, longitude, altitude_meters, accuracy_meters, location_provider, location_source,
           location_fix_age_seconds, orig_latitude, orig_longitude, orig_accuracy_meters,
           orig_location_provider, orig_location_source, used_satellites, total_satellites,
@@ -516,7 +538,7 @@ class SqliteFieldDataStore {
           network_transport, network_quality_label, cellular_type, signal_dbm, signal_level,
           downstream_kbps, upstream_kbps, captured_at_millis, sync_status, sync_error
         ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )`,
         [
           record.recordGuid,
@@ -533,11 +555,12 @@ class SqliteFieldDataStore {
           record.dropdownPathLabel,
           record.dropdownPathJson,
           record.notes,
+          record.recordStatus || 'ACIK',
           record.amount,
           record.estimatedCost ?? null,
           record.currencyCode || 'USD',
           record.geometryType || 'POINT',
-          record.geometryWkt ?? buildPointWkt(record.longitude, record.latitude),
+          record.geometryWkt ?? buildPointGeoJson(record.longitude, record.latitude),
           record.latitude ?? null,
           record.longitude ?? null,
           record.altitudeMeters ?? null,
@@ -648,13 +671,14 @@ class SqliteFieldDataStore {
         dropdownPathLabel: String(r.dropdown_path_label),
         dropdownPathJson: String(r.dropdown_path_json),
         notes: String(r.notes ?? ''),
+        recordStatus: String(r.record_status || 'ACIK'),
         amount: Number(r.amount ?? 1),
         estimatedCost: r.estimated_cost == null ? null : Number(r.estimated_cost),
         currencyCode: String(r.currency_code || 'USD'),
         geometryType: (r.geometry_type as GeometryType) || 'POINT',
         geometryWkt:
           r.geometry_wkt ??
-          buildPointWkt(
+          buildPointGeoJson(
             r.longitude == null ? null : Number(r.longitude),
             r.latitude == null ? null : Number(r.latitude),
           ),
@@ -730,11 +754,21 @@ class SqliteFieldDataStore {
     status: SyncStatus,
     error: string | null,
   ): Promise<void> {
-    const db = await this.getDb();
-    await db.runAsync(
-      'UPDATE field_records SET sync_status = ?, sync_error = ? WHERE record_guid = ?',
-      [status, error, recordGuid],
-    );
+    await this.runExclusive(async (db) => {
+      await db.runAsync(
+        'UPDATE field_records SET sync_status = ?, sync_error = ? WHERE record_guid = ?',
+        [status, error, recordGuid],
+      );
+    });
+  }
+
+  async updateLocalRecordBusinessStatus(recordGuid: string, recordStatus: string): Promise<void> {
+    await this.runExclusive(async (db) => {
+      await db.runAsync(
+        'UPDATE field_records SET record_status = ? WHERE record_guid = ?',
+        [recordStatus, recordGuid],
+      );
+    });
   }
 
   async getExpiredSyncedPhotos(cutoffMillis: number): Promise<FieldPhotoEntity[]> {
