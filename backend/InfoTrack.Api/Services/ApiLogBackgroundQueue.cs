@@ -54,7 +54,10 @@ public sealed class ApiLogBackgroundQueue : BackgroundService
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                _logger.LogWarning(ex, "Failed to persist {Count} API log entries to IT_SYSTEM_LOG", batch.Count);
+                _logger.LogError(ex,
+                    "[DB_LOG_FALLBACK] Failed to persist {Count} API log entries to SIZ_SYSTEM_LOG. Events: {Events}",
+                    batch.Count,
+                    string.Join(", ", batch.Select(b => $"{b.Category}:{b.EventName}({b.Username})")));
             }
         }
     }

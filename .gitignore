@@ -9,10 +9,11 @@ android/keystore.properties
 *.jks
 *.keystore
 
-# .NET build outputs & local staging
+# .NET build outputs, local staging & rolling logs
 backend/**/bin/
 backend/**/obj/
 backend/**/App_Data/
+backend/**/logs/
 
 # Environment / secret files (keep .env.example committed)
 .env

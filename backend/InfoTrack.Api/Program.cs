@@ -18,6 +18,7 @@ LoadDotEnvIfExists(
     Path.Combine(AppContext.BaseDirectory, ".env"));
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Logging.AddDailyRollingFileLogger(builder.Configuration);
 
 builder.Services.AddOpenApi();
 builder.Services.AddRequestDecompression();
@@ -171,6 +172,15 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
+var startupLogger = app.Logger;
+startupLogger.LogInformation(
+    "[STARTUP] SİZ API initialized | Mode={Mode} | Schema={Schema} | AuthEnabled={AuthEnabled} | LdapProvider={LdapProvider} | FileUploadEnabled={FileUploadEnabled}",
+    useInMemory ? "InMemory" : "Oracle",
+    string.IsNullOrWhiteSpace(builder.Configuration["Database:SchemaName"]) ? "(default)" : builder.Configuration["Database:SchemaName"],
+    builder.Configuration.GetValue("Auth:Enabled", false),
+    ldapProvider,
+    builder.Configuration.GetValue("FileUpload:Enabled", false));
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -196,6 +206,14 @@ app.Use(async (context, next) =>
     {
         unhandled = ex;
         context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        var reqLogger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("ApiRequest");
+        reqLogger.LogError(ex,
+            "[API_EXCEPTION] {Method} {Path} failed for user={User} ip={Ip} after {ElapsedMs}ms",
+            context.Request.Method,
+            context.Request.Path.Value,
+            context.User.Identity?.Name ?? "anonymous",
+            context.Connection.RemoteIpAddress?.ToString(),
+            sw.ElapsedMilliseconds);
         throw;
     }
     finally

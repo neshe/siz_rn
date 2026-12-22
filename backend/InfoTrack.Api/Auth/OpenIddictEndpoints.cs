@@ -43,9 +43,11 @@ public static class OpenIddictEndpoints
             IFieldRepository repo,
             IOpenIddictTokenManager tokenManager,
             ApiLogBackgroundQueue logQueue,
+            ILoggerFactory loggerFactory,
             IConfiguration cfg,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("SizAuth");
             var oidRequest = http.GetOpenIddictServerRequest()
                 ?? throw new InvalidOperationException("OpenIddict authorization request could not be retrieved.");
 
@@ -68,6 +70,8 @@ public static class OpenIddictEndpoints
             var ldapResult = await ldapAuth.AuthenticateAsync(username, password, ct);
             if (!ldapResult.Success)
             {
+                logger.LogWarning("[AUTH] LDAP login FAILED | user={User} | device={Device} | ip={Ip} | reason={Reason}",
+                    username, deviceId, http.Connection.RemoteIpAddress?.ToString(), ldapResult.ErrorMessage);
                 // Persist failed login audit entry into SIZ_SYSTEM_LOG (never logs password)
                 logQueue.Enqueue(new SystemLogItemDto
                 {
@@ -104,6 +108,8 @@ public static class OpenIddictEndpoints
             var (userAllowed, denyReason) = await repo.IsUserAllowedToLoginAsync(ldapResult.Username, requireRegisteredUser, ct);
             if (!userAllowed)
             {
+                logger.LogWarning("[AUTH] Login DENIED (passive/unregistered) | user={User} | device={Device} | ip={Ip} | reason={Reason}",
+                    ldapResult.Username, deviceId, http.Connection.RemoteIpAddress?.ToString(), denyReason);
                 logQueue.Enqueue(new SystemLogItemDto
                 {
                     LogGuid = Guid.NewGuid().ToString("D"),
@@ -170,6 +176,8 @@ public static class OpenIddictEndpoints
 
             // 3. Resolve Oracle role & log new device session
             var access = await repo.GetUserAccessProfileAsync(ldapResult.Username, ct);
+            logger.LogInformation("[AUTH] Login SUCCEEDED | user={User} | role={Role} | orgUnitId={OrgId} | device={Device} | ip={Ip} | singleDevice={SingleDevice}",
+                ldapResult.Username, access.RoleCode, access.OrgUnitId, deviceId, http.Connection.RemoteIpAddress?.ToString(), singleDevice);
             var sessionGuid = Guid.NewGuid().ToString("D");
             var sessionExp = DateTimeOffset.UtcNow.AddHours(refreshTokenHours);
             await repo.SaveAuthSessionAsync(
@@ -301,8 +309,10 @@ public static class OpenIddictEndpoints
             HttpContext http,
             IOpenIddictTokenManager tokenManager,
             IFieldRepository repo,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("SizAuth");
             var username = http.User.Identity?.Name;
             if (!string.IsNullOrWhiteSpace(username))
             {
@@ -311,6 +321,8 @@ public static class OpenIddictEndpoints
                     await tokenManager.TryRevokeAsync(tok, ct);
                 }
                 await repo.RevokeUserAuthSessionsAsync(username, ct);
+                logger.LogInformation("[AUTH] Logout revoked tokens & sessions | user={User} | ip={Ip}",
+                    username, http.Connection.RemoteIpAddress?.ToString());
             }
             return Results.Ok(new { revoked = true });
         });
