@@ -448,6 +448,8 @@ public sealed class UserRoleScopeDto
 public sealed class UserConfigDto
 {
     public string Username { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+    public string? DisplayName { get; set; }
     public bool ShowDebugTabs { get; set; } = false;
     public string? Notes { get; set; }
 }

@@ -35,6 +35,11 @@ export interface PkceLoginResult {
   error?: string;
 }
 
+export interface RefreshTokenResult {
+  status: 'OK' | 'REJECTED' | 'OFFLINE_ERROR';
+  session?: AuthSessionState;
+}
+
 /**
  * OAuth 2.0 Authorization Code + PKCE client for SİZ (OpenIddict + Active Directory).
  * Uses OS secure browser (Chrome Custom Tabs on Android / ASWebAuthenticationSession on iOS).
@@ -128,8 +133,8 @@ export const oauthPkceService = {
     apiBaseUrl: string,
     refreshToken: string,
     currentUsername: string | null,
-  ): Promise<AuthSessionState | null> {
-    if (!refreshToken) return null;
+  ): Promise<RefreshTokenResult> {
+    if (!refreshToken) return { status: 'REJECTED' };
     try {
       const base = trimBaseUrl(apiBaseUrl);
       const form = new URLSearchParams({
@@ -144,9 +149,13 @@ export const oauthPkceService = {
         body: form.toString(),
       });
 
+      if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+        return { status: 'REJECTED' };
+      }
+
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok || !json?.access_token) {
-        return null;
+        return { status: 'OFFLINE_ERROR' };
       }
 
       const accessToken = String(json.access_token);
@@ -155,15 +164,19 @@ export const oauthPkceService = {
       const claims = decodeJwtPayload(json.id_token || '') ?? decodeJwtPayload(accessToken) ?? {};
 
       return {
-        isAuthenticated: true,
-        username: String(claims.name || claims.sub || currentUsername || '').trim() || null,
-        accessToken,
-        refreshToken: nextRefresh,
-        sessionGuid: claims.sid ? String(claims.sid) : null,
-        expiresAtMillis: Date.now() + expiresInSec * 1000,
+        status: 'OK',
+        session: {
+          isAuthenticated: true,
+          username: String(claims.name || claims.sub || currentUsername || '').trim() || null,
+          accessToken,
+          refreshToken: nextRefresh,
+          sessionGuid: claims.sid ? String(claims.sid) : null,
+          expiresAtMillis: Date.now() + expiresInSec * 1000,
+        },
       };
     } catch {
-      return null;
+      // Network unreachable / DNS / timeout -> keep stored session for offline field capture
+      return { status: 'OFFLINE_ERROR' };
     }
   },
 

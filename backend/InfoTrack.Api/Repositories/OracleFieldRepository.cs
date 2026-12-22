@@ -1668,11 +1668,15 @@ public sealed class OracleFieldRepository : IFieldRepository
         try
         {
             snap.UserConfigs = (await conn.QueryAsync<UserConfigDto>(new CommandDefinition("""
-                SELECT USERNAME AS Username, SHOW_DEBUG_TABS AS ShowDebugTabs, NOTES AS Notes
+                SELECT USERNAME AS Username,
+                       NVL(IS_ACTIVE, 1) AS IsActive,
+                       DISPLAY_NAME AS DisplayName,
+                       SHOW_DEBUG_TABS AS ShowDebugTabs,
+                       NOTES AS Notes
                 FROM SIZ_USER_CONFIG ORDER BY USERNAME ASC
                 """, cancellationToken: ct))).ToList();
         }
-        catch (OracleException ex) when (ex.Number == 942) { }
+        catch (OracleException ex) when (ex.Number is 942 or 904) { }
 
         return snap;
     }
@@ -1794,16 +1798,68 @@ public sealed class OracleFieldRepository : IFieldRepository
             MERGE INTO SIZ_USER_CONFIG t
             USING (SELECT :Username AS USERNAME FROM DUAL) s
             ON (UPPER(t.USERNAME) = UPPER(s.USERNAME))
-            WHEN MATCHED THEN UPDATE SET SHOW_DEBUG_TABS = :ShowDebugTabs, NOTES = :Notes
-            WHEN NOT MATCHED THEN INSERT (USERNAME, SHOW_DEBUG_TABS, NOTES) VALUES (:Username, :ShowDebugTabs, :Notes)
+            WHEN MATCHED THEN
+                UPDATE SET IS_ACTIVE = :IsActive,
+                           DISPLAY_NAME = :DisplayName,
+                           SHOW_DEBUG_TABS = :ShowDebugTabs,
+                           NOTES = :Notes,
+                           UPDATED_AT = SYSTIMESTAMP
+            WHEN NOT MATCHED THEN
+                INSERT (USERNAME, IS_ACTIVE, DISPLAY_NAME, SHOW_DEBUG_TABS, NOTES)
+                VALUES (:Username, :IsActive, :DisplayName, :ShowDebugTabs, :Notes)
             """;
         await using var conn = CreateConnection();
         await conn.ExecuteAsync(new CommandDefinition(sql, new
         {
             userCfg.Username,
+            IsActive = userCfg.IsActive ? 1 : 0,
+            userCfg.DisplayName,
             ShowDebugTabs = userCfg.ShowDebugTabs ? 1 : 0,
             userCfg.Notes
         }, cancellationToken: ct));
+    }
+
+    public async Task<(bool Allowed, string? Reason)> IsUserAllowedToLoginAsync(
+        string username,
+        bool requireRegisteredUser,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+            return (false, "Geçersiz kullanıcı adı.");
+
+        await using var conn = CreateConnection();
+
+        // 1. Explicit Active/Passive check in SIZ_USER_CONFIG
+        try
+        {
+            var isActive = await conn.QueryFirstOrDefaultAsync<int?>(new CommandDefinition(
+                "SELECT IS_ACTIVE FROM SIZ_USER_CONFIG WHERE UPPER(USERNAME) = UPPER(:Username)",
+                new { Username = username }, cancellationToken: ct));
+
+            if (isActive.HasValue && isActive.Value == 0)
+            {
+                return (false, "SİZ hesabınız pasif durumdadır. Yönetici ile iletişime geçin.");
+            }
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904)
+        {
+            // Column/table not migrated yet -> continue to role scope check
+        }
+
+        // 2. Allowlist check: when AUTH_REQUIRE_REGISTERED_USER = true, user must have an active SIZ_USER_ROLE_SCOPE row
+        if (requireRegisteredUser)
+        {
+            var activeRoleCount = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                "SELECT COUNT(*) FROM SIZ_USER_ROLE_SCOPE WHERE UPPER(USERNAME) = UPPER(:Username) AND IS_ACTIVE = 1",
+                new { Username = username }, cancellationToken: ct));
+
+            if (activeRoleCount == 0)
+            {
+                return (false, "Bu sicil için SİZ uygulama erişim yetkisi tanımlı değil. Yönetici ile iletişime geçin.");
+            }
+        }
+
+        return (true, null);
     }
 
     public async Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default)

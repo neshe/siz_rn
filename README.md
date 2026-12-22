@@ -551,12 +551,12 @@ Bu branch, kurumsal **Active Directory** kimlik doğrulamasını modern **OAuth 
 ### 11.1 Veritabanı Şema Parametresi, `SIZ_*` Tablo Adları ve Kurumsal Kullanıcılar
 - **Tüm Oracle tabloları `SIZ_` önekiyle adlandırılmıştır** (`SIZ_FIELD_RECORD`, `SIZ_FIELD_PHOTO`, `SIZ_APP_CONFIG`, `SIZ_ROLE`, `SIZ_USER_ROLE_SCOPE`, `SIZ_OPENIDDICT_*` vb.) ve PL/SQL paketi **`PKG_SIZ`** adını taşır.
 - **Kurulum Anında Şema Seçimi (`&&SIZ_SCHEMA`)**: Tüm `database/01..21*.sql` dosyaları başında `ALTER SESSION SET CURRENT_SCHEMA = &&SIZ_SCHEMA;` çalıştırır.
-  - **Sıfırdan kurulum (tek komut):**
+  - **Sıfırdan tek seferde final kurulum (Önerilen — geçişleri tek tek çalıştırmaz):**
     ```sql
     DEFINE SIZ_SCHEMA = SIZ_PROD
-    @database/00_deploy_all.sql
+    @database/00_deploy_final_schema.sql
     ```
-    *(veya `DEFINE` yazmadan `@database/00_deploy_all.sql` çalıştırıldığında şema adını interaktif sorar).*
+    *(21 tablonun tamamını, `VW_SIZ_FIELD_RECORDS_DETAIL`, `PKG_SIZ` paketini ve tüm başlangıç verilerini tek dosyada idempotent olarak kurar; `DEFINE` yazmadan çalıştırıldığında şema adını interaktif sorar. Bireysel geçişler `04..21` ve `00_deploy_all.sql` mevcut ortamları artımlı yükseltmek için korunur.)*
   - **Mevcut eski `IT_*` veritabanını yükseltme:**
     ```sql
     DEFINE SIZ_SCHEMA = APP_USER
@@ -566,10 +566,13 @@ Bu branch, kurumsal **Active Directory** kimlik doğrulamasını modern **OAuth 
     @database/20_migration_openiddict_and_security.sql
     ```
   - **API tarafında farklı şema hedefleme:** `appsettings.json` içindeki `Database:SchemaName` (veya `Database__SchemaName` ortam değişkeni) dolu ise hem Dapper bağlantıları (`ALTER SESSION SET CURRENT_SCHEMA`) hem `OpenIddictDbContext` (`HasDefaultSchema`) o şemayı kullanır; boş bırakılırsa bağlantı dizesindeki `User Id` şeması kullanılır.
-- **Öntanımlı Kurumsal Sicil Kullanıcıları** (`16_seed_test_roles_users_tasks.sql` & `21_migration_rename_it_to_siz_and_users.sql`):
+- **Öntanımlı Kurumsal Sicil Kullanıcıları** (`16_seed_test_roles_users_tasks.sql`, `21_migration_rename_it_to_siz_and_users.sql`, `22_migration_user_active_status.sql` & `00_deploy_final_schema.sql`):
   - **`184575`**: `ADMIN` — Genel Merkez (tüm yetkiler, kayıt durumu değiştirme, Admin Studio ve debug açık)
   - **`184844`**: `GENERAL_USER` — Genel Merkez
   - **`062850`**: `NORMAL_USER` — Ankara İli
+- **Kullanıcı Aktif / Pasif & Allowlist Politikası (`SIZ_USER_CONFIG.IS_ACTIVE` & `AUTH_REQUIRE_REGISTERED_USER`)**:
+  - `AUTH_REQUIRE_REGISTERED_USER = 'true'` (varsayılan, Allowlist): Kullanıcı Active Directory (`ldapcheckservice`) doğrulamasını geçse bile SİZ'de aktif bir `SIZ_USER_ROLE_SCOPE` (`IS_ACTIVE = 1`) kaydına sahip olmalı ve `SIZ_USER_CONFIG.IS_ACTIVE = 0` (Pasif) olmamalıdır.
+  - Admin Studio (`/admin/` → Birimler & Kullanıcılar) üzerinden bir kullanıcı **Pasif** yapıldığında mevcut tüm OpenIddict token'ları ve `SIZ_AUTH_SESSION` satırları anında iptal edilir.
 
 ### 11.2 Backend Yapılandırması — Option B (`ldapcheckservice`) + `cbsUploadAPI`
 - **Test modu (`"Auth": { "Enabled": false }`)**: Şifresiz test kullanıcıları (`TEST_USER`, `184575`, `il.ankara` vb.) mevcut haliyle çalışmaya devam eder.
@@ -589,7 +592,11 @@ Bu branch, kurumsal **Active Directory** kimlik doğrulamasını modern **OAuth 
 ### 11.4 Mobil Güvenlik Sertleştirmeleri (`mobile/`)
 - **OAuth 2.0 + PKCE (`oauthPkceService.ts`)**: `Auth:Enabled = true` olduğunda `LoginScreen` işletim sistemi güvenli tarayıcısını (Android Chrome Custom Tabs / iOS `ASWebAuthenticationSession`) açar; `siz://callback` deep-link ile döner ve şifre hiçbir zaman uygulama belleğinde tutulmaz.
 - **Donanım Destekli Token Saklama (`secureAuthStorage.ts`)**: Access + Refresh token'lar `expo-secure-store` (Android Keystore / iOS Keychain) içinde saklanır; eski `AsyncStorage` oturumları otomatik temizlenir.
-- **Şifreli Yerel SQLite (`SQLCipher`)**: `app.json` içinde `expo-sqlite` `useSQLCipher: true` etkinleştirilmiştir; 256-bit rastgele anahtar `expo-secure-store` içinde üretilip açılışta `PRAGMA key` olarak uygulanır.
+- **Şifreli Yerel SQLite (`SQLCipher`)**:
+  - `mobile/app.json` içinde `["expo-sqlite", { "useSQLCipher": true }]` eklentisi native derlemeye **SQLCipher (AES-256-CBC)** motorunu dahil eder.
+  - İlk açılışta `mobile/src/services/secureAuthStorage.ts` (`getOrCreateDbEncryptionKey`), `expo-crypto.getRandomBytesAsync(32)` ile cihaza özel **256-bit (64 hex karakter) rastgele anahtar** üretir ve bunu yalnızca donanım destekli **Android Keystore / iOS Keychain** (`expo-secure-store`, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`) içinde `siz_sqlite_enc_key_v1` anahtarıyla saklar (asla kodda, `AsyncStorage`'da veya loglarda tutulmaz).
+  - `mobile/src/data/sqliteStore.ts` (`getDb`), `siz_field_track.db` dosyasını açar açmaz ilk komut olarak `PRAGMA key = "x'<64-hex-key>'";` çalıştırır. Tüm SQLite sayfaları (saha kayıtları, notlar, koordinatlar, telemetri, önbellekler) diskte **AES-256** ile şifreli tutulur; dosya cihazdan kopyalansa bile anahtar olmadan okunamaz.
+  - Uygulama kaldırıldığında işletim sistemi Keystore/Keychain anahtarını siler; `android:allowBackup="false"` sayesinde şifreli DB bulut/ADB yedeğine de çıkmaz.
 - **APK/IPA Sertleştirme**: `android:allowBackup="false"`, `android.enableMinifyInReleaseBuilds=true`, `android.enableShrinkResourcesInReleaseBuilds=true` (üretim dağıtımı öncesi `usesCleartextTraffic` ve iOS `NSAllowsArbitraryLoads` kaldırılıp HTTPS'e geçilmelidir).
 
 ### 11.5 Adım Adım Doğrulama Kontrol Listesi
@@ -598,6 +605,38 @@ Bu branch, kurumsal **Active Directory** kimlik doğrulamasını modern **OAuth 
 3. Tarayıcıdan `http://<API-IP>:5000/connect/authorize?client_id=siz-mobile&response_type=code&redirect_uri=siz://callback&scope=openid%20profile%20offline_access%20siz_api&code_challenge=TEST&code_challenge_method=S256` adresini açarak markalı SİZ AD giriş sayfasını doğrulayın.
 4. Mobil APK'yı `cd mobile && npm run apk:release` ile derleyip cihazda **Active Directory ile Giriş Yap (OAuth 2.0 + PKCE)** akışını, ardından ikinci bir cihazda aynı kullanıcıyla giriş yaparak ilk cihazın oturumunun iptal edildiğini (tek aktif cihaz) test edin.
 5. `POST /api/v1/photos/upload` uç noktasına sahte bir `.txt` dosyasını `.jpg` adıyla göndererek `400 Bad Request` ile reddedildiğini ve gerçek bir JPEG dosyasının `200 OK` + `sha256` ile kabul edildiğini doğrulayın.
+
+### 11.6 Uçtan Uca Kimlik Doğrulama Akışı (`Auth:Ldap:Provider = "HttpCheckService"` — Dosya ve Fonksiyon Detayı)
+
+`Auth:Enabled = true` ve `Auth:Ldap:Provider = "HttpCheckService"` (Option B) aktifken mobil uygulamanın giriş, yenileme ve çıkış adımları şu sırayla çalışır:
+
+1. **Giriş Başlatma (Mobil UI → Context)**
+   - `mobile/src/screens/LoginScreen.tsx` (`handleSignIn`): `appConfig.authEnabled === true` olduğunda uygulama içinde şifre almaz; `loginWithOAuthPkce(rememberMe, apiUrl.trim())` çağırır.
+   - `mobile/src/context/AppContext.tsx` (`loginWithOAuthPkce`): `apiBaseUrl` ve `rememberMe` ayarlarını kaydeder ve `oauthPkceService.loginWithPkce(effectiveBaseUrl, getDeviceIdLabel())` başlatır.
+2. **Sistem Tarayıcısı + PKCE (`GET /connect/authorize`)**
+   - `mobile/src/services/oauthPkceService.ts` (`loginWithPkce`): `expo-auth-session` ile rastgele `code_verifier` ve `S256` `code_challenge` üretir (`clientId: 'siz-mobile'`, `scopes: ['openid', 'profile', 'offline_access', 'siz_api']`, `redirectUri: 'siz://callback'`, `extraParams: { device_id }`) ve OS güvenli tarayıcısını (Android Chrome Custom Tabs / iOS `ASWebAuthenticationSession`) açar.
+   - `backend/InfoTrack.Api/Auth/OpenIddictEndpoints.cs` (`MapGet("/connect/authorize")` → `RenderBrandedLoginHtml`): Markalı **SİZ — Sahanın İzi** HTML giriş sayfasını (Sicil No / Kullanıcı Adı + Şifre + gizli `device_id`) döner.
+3. **`ldapcheckservice` Üzerinden Doğrulama (Option B Gateway)**
+   - `backend/InfoTrack.Api/Auth/OpenIddictEndpoints.cs` (`MapPost("/connect/authorize")`, `"auth"` rate-limit = 10 istek/dk/IP): Formdan `username`, `password`, `device_id` alır ve `ILdapAuthService.AuthenticateAsync(...)` çağırır.
+   - `backend/InfoTrack.Api/Program.cs` DI kaydı `Auth:Ldap:Provider = "HttpCheckService"` için `backend/InfoTrack.Api/Services/HttpLdapCheckAuthService.cs` (`AuthenticateAsync`) sınıfını enjekte eder:
+     - `identity` değerini `Trim()` eder, şifreyi UTF-8 Base64 kodlar (`DTOUser.EncodedPassword` gereksinimi).
+     - Sunucu tarafındaki `Authorization: Basic` başlığını (`Auth:LdapCheck:UserName` / `Password`) ekler; bu kimlik bilgileri hiçbir zaman mobil cihaza gönderilmez.
+     - 10 sn zaman aşımına sahip `"LdapCheck"` `HttpClient` ile `POST {Auth:LdapCheck:BaseUrl}/api/CheckUser` çağrısı yapar.
+     - Yanıt HTTP 200 dönse bile JSON içindeki `code` alanını kontrol eder: `code != 200` ise ham AD/doğrulama mesajını yalnızca sunucu loguna yazar, tarayıcıya genel `"Sicil veya şifre hatalı."` mesajını döner; `code == 200` ise doğrulamayı onaylar.
+4. **Tek Aktif Cihaz İptali, Oracle Rol Çözümleme ve Yetki Kodu**
+   - `OpenIddictEndpoints.cs` (`MapPost("/connect/authorize")`):
+     - `Auth:SingleActiveDevice = true` ise kullanıcının `SIZ_OPENIDDICT_TOKENS` tablosundaki önceki token'larını (`tokenManager.TryRevokeAsync`) ve `SIZ_AUTH_SESSION` kayıtlarını (`repo.RevokeUserAuthSessionsAsync`) iptal eder.
+     - `OracleFieldRepository.GetUserAccessProfileAsync(username)` ile kullanıcının Oracle rolünü ve birim kapsamını (`RoleCode`, `OrgUnitId`) çeker.
+     - Yeni cihaz oturumunu `SIZ_AUTH_SESSION` tablosuna kaydeder (`repo.SaveAuthSessionAsync`).
+     - `sub`, `name`, `role`, `org_unit_id`, `device_id`, `sid` claim'leriyle `Results.SignIn(...)` çağırır; OpenIddict tek kullanımlık `code` üretip tarayıcıyı `siz://callback?code=...&state=...` adresine yönlendirir.
+5. **PKCE Kod Değişimi (`POST /connect/token`) ve Donanım Destekli Token Saklama**
+   - `oauthPkceService.ts` (`loginWithPkce`): `siz://callback` deep-link dönüşünü yakalar (`AndroidManifest.xml` intent-filter / `app.json` `"scheme": "siz"`) ve `POST {apiBaseUrl}/connect/token` ucuna `grant_type=authorization_code`, `code`, `code_verifier` gönderir.
+   - `OpenIddictEndpoints.cs` (`MapPost("/connect/token")`): OpenIddict `SHA256(code_verifier) == code_challenge` doğrulamasını otomatik yapar, `repo.IsAuthSessionRevokedAsync(sid)` kontrolünden geçirir, güncel Oracle rolünü claim'lere işler ve `access_token` (varsayılan 30 dk) + dönen `refresh_token` (varsayılan 16 saat) döner.
+   - `mobile/src/services/secureAuthStorage.ts` (`saveAuthSession`) / `sqliteStore.ts`: Token'ları **Android Keystore / iOS Keychain** (`expo-secure-store`, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`) içine yazar; `AppContext.tsx` `isLoggedIn = true` yapıp `refreshFromOracleApi()` ile görevleri ve ayarları yükler.
+6. **Yetkili API İstekleri, Sessiz Yenileme ve Çıkış**
+   - **API Çağrıları**: `mobile/src/api/infoTrackApiClient.ts` her istekte `Authorization: Bearer <access_token>` gönderir; `Program.cs` OpenIddict Validation ile doğrular ve `/api/v1/admin/*` uçlarında `ADMIN` rolünü zorunlu tutar.
+   - **Sessiz Token Yenileme**: Uygulama açılışında veya senkronizasyon öncesinde (`AppContext.tsx`) `access_token` süresi dolmuşsa `oauthPkceService.refreshAccessToken` (`POST /connect/token`, `grant_type=refresh_token`) çalışır. Başka bir cihazdan giriş yapıldıysa `IsAuthSessionRevokedAsync` yenilemeyi reddeder ve kullanıcıyı tekrar giriş ekranına yönlendirir.
+   - **Çıkış**: `AppContext.tsx` (`logout`) önce `POST /api/v1/auth/logout` ile sunucu tarafındaki OpenIddict token'larını ve `SIZ_AUTH_SESSION` satırını iptal eder, ardından cihazdaki `expo-secure-store` oturumunu temizler.
 
 ---
 
@@ -674,6 +713,8 @@ export FileUpload__Password="GERCEK_FILEUPLOADER_SIFRE"
 ```sql
 UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = 'true'  WHERE CONFIG_KEY = 'FILE_UPLOAD_ENABLED';
 UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = 'true'  WHERE CONFIG_KEY = 'AUTH_SINGLE_ACTIVE_DEVICE';
+UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = '30'    WHERE CONFIG_KEY = 'AUTH_ACCESS_TOKEN_MINUTES';
+UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = '16'    WHERE CONFIG_KEY = 'AUTH_REFRESH_TOKEN_HOURS';
 UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = 'false' WHERE CONFIG_KEY = 'SHOW_DEBUG_TABS';
 UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = '1.0.0' WHERE CONFIG_KEY = 'APP_MIN_REQUIRED_VERSION';
 UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = 'false' WHERE CONFIG_KEY = 'APP_FORCE_UPDATE';

@@ -37,5 +37,6 @@ ALTER SESSION SET CURRENT_SCHEMA = &SIZ_SCHEMA;
 @@18_migration_pkg_infotrack.sql
 @@19_migration_geojson_status_version.sql
 @@20_migration_openiddict_and_security.sql
+@@22_migration_user_active_status.sql
 
 PROMPT === SİZ Deployment Completed Successfully on schema &SIZ_SCHEMA ===

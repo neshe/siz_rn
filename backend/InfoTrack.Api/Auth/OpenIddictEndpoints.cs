@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text.Json;
+using InfoTrack.Api.Models;
 using InfoTrack.Api.Repositories;
 using InfoTrack.Api.Services;
 using Microsoft.AspNetCore;
@@ -40,6 +42,7 @@ public static class OpenIddictEndpoints
             ILdapAuthService ldapAuth,
             IFieldRepository repo,
             IOpenIddictTokenManager tokenManager,
+            ApiLogBackgroundQueue logQueue,
             IConfiguration cfg,
             CancellationToken ct) =>
         {
@@ -65,11 +68,94 @@ public static class OpenIddictEndpoints
             var ldapResult = await ldapAuth.AuthenticateAsync(username, password, ct);
             if (!ldapResult.Success)
             {
+                // Persist failed login audit entry into SIZ_SYSTEM_LOG (never logs password)
+                logQueue.Enqueue(new SystemLogItemDto
+                {
+                    LogGuid = Guid.NewGuid().ToString("D"),
+                    Source = "API",
+                    Layer = "API",
+                    LogLevel = "WARN",
+                    Category = "AUTH_FAILED",
+                    EventName = "LDAP_LOGIN_FAILED",
+                    Message = ldapResult.ErrorMessage ?? "Sicil veya şifre hatalı.",
+                    PayloadJson = JsonSerializer.Serialize(new
+                    {
+                        provider = cfg["Auth:Ldap:Provider"] ?? "HttpCheckService",
+                        remoteIp = http.Connection.RemoteIpAddress?.ToString(),
+                        userAgent = http.Request.Headers.UserAgent.ToString()
+                    }),
+                    Username = username,
+                    DeviceId = deviceId,
+                    CorrelationId = http.TraceIdentifier,
+                    HttpMethod = "POST",
+                    HttpPath = "/connect/authorize",
+                    HttpStatusCode = StatusCodes.Status401Unauthorized,
+                    OccurredAt = DateTimeOffset.UtcNow
+                });
+
                 return Results.Content(
                     RenderBrandedLoginHtml(http.Request.QueryString.Value ?? string.Empty, username, deviceId,
                         ldapResult.ErrorMessage ?? "Sicil veya şifre hatalı."),
                     "text/html; charset=utf-8");
             }
+
+            // 1b. Enforce SİZ Active/Passive & Allowlist policy (SIZ_USER_CONFIG.IS_ACTIVE + SIZ_USER_ROLE_SCOPE)
+            var (accessTokenMins, refreshTokenHours, requireRegisteredUser) = await ResolveAuthPolicyAsync(repo, cfg, ct);
+            var (userAllowed, denyReason) = await repo.IsUserAllowedToLoginAsync(ldapResult.Username, requireRegisteredUser, ct);
+            if (!userAllowed)
+            {
+                logQueue.Enqueue(new SystemLogItemDto
+                {
+                    LogGuid = Guid.NewGuid().ToString("D"),
+                    Source = "API",
+                    Layer = "API",
+                    LogLevel = "WARN",
+                    Category = "AUTH_FAILED",
+                    EventName = "USER_PASSIVE_OR_UNREGISTERED",
+                    Message = denyReason ?? "SİZ erişimi pasif veya yetkisiz.",
+                    PayloadJson = JsonSerializer.Serialize(new
+                    {
+                        requireRegisteredUser,
+                        remoteIp = http.Connection.RemoteIpAddress?.ToString()
+                    }),
+                    Username = ldapResult.Username,
+                    DeviceId = deviceId,
+                    CorrelationId = http.TraceIdentifier,
+                    HttpMethod = "POST",
+                    HttpPath = "/connect/authorize",
+                    HttpStatusCode = StatusCodes.Status403Forbidden,
+                    OccurredAt = DateTimeOffset.UtcNow
+                });
+
+                return Results.Content(
+                    RenderBrandedLoginHtml(http.Request.QueryString.Value ?? string.Empty, username, deviceId,
+                        denyReason ?? "SİZ hesabınız pasif durumdadır."),
+                    "text/html; charset=utf-8");
+            }
+
+            // Persist successful login audit entry into SIZ_SYSTEM_LOG
+            logQueue.Enqueue(new SystemLogItemDto
+            {
+                LogGuid = Guid.NewGuid().ToString("D"),
+                Source = "API",
+                Layer = "API",
+                LogLevel = "INFO",
+                Category = "AUTH_SUCCESS",
+                EventName = "LDAP_LOGIN_SUCCESS",
+                Message = "Kurumsal giriş başarılı (OAuth 2.0 + PKCE).",
+                PayloadJson = JsonSerializer.Serialize(new
+                {
+                    provider = cfg["Auth:Ldap:Provider"] ?? "HttpCheckService",
+                    remoteIp = http.Connection.RemoteIpAddress?.ToString()
+                }),
+                Username = ldapResult.Username,
+                DeviceId = deviceId,
+                CorrelationId = http.TraceIdentifier,
+                HttpMethod = "POST",
+                HttpPath = "/connect/authorize",
+                HttpStatusCode = StatusCodes.Status200OK,
+                OccurredAt = DateTimeOffset.UtcNow
+            });
 
             // 2. Enforce 1 Active Device at a Time: revoke previous OpenIddict tokens & SIZ_AUTH_SESSION rows
             var singleDevice = cfg.GetValue("Auth:SingleActiveDevice", true);
@@ -82,11 +168,10 @@ public static class OpenIddictEndpoints
                 await repo.RevokeUserAuthSessionsAsync(ldapResult.Username, ct);
             }
 
-            // 3. Resolve Oracle role & org scope + log new device session
+            // 3. Resolve Oracle role & log new device session
             var access = await repo.GetUserAccessProfileAsync(ldapResult.Username, ct);
             var sessionGuid = Guid.NewGuid().ToString("D");
-            var validityHours = cfg.GetValue("Auth:SessionValidityHours", 16);
-            var sessionExp = DateTimeOffset.UtcNow.AddHours(Math.Max(1, validityHours));
+            var sessionExp = DateTimeOffset.UtcNow.AddHours(refreshTokenHours);
             await repo.SaveAuthSessionAsync(
                 sessionGuid,
                 ldapResult.Username,
@@ -118,8 +203,12 @@ public static class OpenIddictEndpoints
                 _ => [Destinations.AccessToken]
             });
 
+            var principal = new ClaimsPrincipal(identity);
+            principal.SetAccessTokenLifetime(TimeSpan.FromMinutes(accessTokenMins));
+            principal.SetRefreshTokenLifetime(TimeSpan.FromHours(refreshTokenHours));
+
             return Results.SignIn(
-                new ClaimsPrincipal(identity),
+                principal,
                 properties: null,
                 authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }).AllowAnonymous().RequireRateLimiting("auth");
@@ -127,6 +216,7 @@ public static class OpenIddictEndpoints
         app.MapPost("/connect/token", async (
             HttpContext http,
             IFieldRepository repo,
+            IConfiguration cfg,
             CancellationToken ct) =>
         {
             var oidRequest = http.GetOpenIddictServerRequest()
@@ -165,6 +255,19 @@ public static class OpenIddictEndpoints
                     }
                 }
 
+                var (accessTokenMins, refreshTokenHours, requireRegisteredUser) = await ResolveAuthPolicyAsync(repo, cfg, ct);
+                var (stillAllowed, denyReason) = await repo.IsUserAllowedToLoginAsync(subject, requireRegisteredUser, ct);
+                if (!stillAllowed)
+                {
+                    return Results.Forbid(
+                        authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme],
+                        properties: new AuthenticationProperties(new Dictionary<string, string?>
+                        {
+                            [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidGrant,
+                            [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = denyReason ?? "SİZ hesabınız pasif duruma alınmıştır."
+                        }));
+                }
+
                 var access = await repo.GetUserAccessProfileAsync(subject, ct);
                 var identity = new ClaimsIdentity(
                     principal.Claims,
@@ -181,8 +284,12 @@ public static class OpenIddictEndpoints
                     _ => [Destinations.AccessToken]
                 });
 
+                var refreshedPrincipal = new ClaimsPrincipal(identity);
+                refreshedPrincipal.SetAccessTokenLifetime(TimeSpan.FromMinutes(accessTokenMins));
+                refreshedPrincipal.SetRefreshTokenLifetime(TimeSpan.FromHours(refreshTokenHours));
+
                 return Results.SignIn(
-                    new ClaimsPrincipal(identity),
+                    refreshedPrincipal,
                     properties: null,
                     authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
             }
@@ -207,6 +314,34 @@ public static class OpenIddictEndpoints
             }
             return Results.Ok(new { revoked = true });
         });
+    }
+
+    private static async Task<(int AccessTokenMinutes, int RefreshTokenHours, bool RequireRegisteredUser)> ResolveAuthPolicyAsync(
+        IFieldRepository repo,
+        IConfiguration cfg,
+        CancellationToken ct)
+    {
+        var fallbackAccess = cfg.GetValue("Auth:OpenIddict:AccessTokenMinutes", 30);
+        var fallbackRefresh = cfg.GetValue("Auth:OpenIddict:RefreshTokenHours", cfg.GetValue("Auth:SessionValidityHours", 16));
+        var fallbackRequireRegistered = cfg.GetValue("Auth:RequireRegisteredUser", true);
+        try
+        {
+            var entries = await repo.GetAppConfigEntriesAsync(ct);
+            var accessEntry = entries.FirstOrDefault(e => e.ConfigKey.Equals("AUTH_ACCESS_TOKEN_MINUTES", StringComparison.OrdinalIgnoreCase));
+            var refreshEntry = entries.FirstOrDefault(e => e.ConfigKey.Equals("AUTH_REFRESH_TOKEN_HOURS", StringComparison.OrdinalIgnoreCase));
+            var regEntry = entries.FirstOrDefault(e => e.ConfigKey.Equals("AUTH_REQUIRE_REGISTERED_USER", StringComparison.OrdinalIgnoreCase));
+
+            var accessMins = accessEntry != null && int.TryParse(accessEntry.ConfigValue, out var a) ? a : fallbackAccess;
+            var refreshHrs = refreshEntry != null && int.TryParse(refreshEntry.ConfigValue, out var r) ? r : fallbackRefresh;
+            var requireReg = regEntry != null
+                ? regEntry.ConfigValue.Equals("true", StringComparison.OrdinalIgnoreCase) || regEntry.ConfigValue == "1"
+                : fallbackRequireRegistered;
+            return (Math.Clamp(accessMins, 5, 240), Math.Clamp(refreshHrs, 1, 168), requireReg);
+        }
+        catch
+        {
+            return (Math.Clamp(fallbackAccess, 5, 240), Math.Clamp(fallbackRefresh, 1, 168), fallbackRequireRegistered);
+        }
     }
 
     private static string RenderBrandedLoginHtml(string queryString, string username, string deviceId, string? errorMessage)

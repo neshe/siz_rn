@@ -26,6 +26,7 @@ public interface IFieldRepository
     Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default);
     Task RevokeUserAuthSessionsAsync(string username, CancellationToken ct = default);
     Task<bool> IsAuthSessionRevokedAsync(string sessionGuid, CancellationToken ct = default);
+    Task<(bool Allowed, string? Reason)> IsUserAllowedToLoginAsync(string username, bool requireRegisteredUser, CancellationToken ct = default);
     Task MarkPhotoUploadedAsync(string photoGuid, string sha256, string remoteUrl, CancellationToken ct = default);
     Task<List<RecordPhotoMetaDto>> GetRecordPhotosAsync(string recordGuid, CancellationToken ct = default);
     Task<RecordPhotoMetaDto?> GetPhotoByGuidAsync(string photoGuid, CancellationToken ct = default);

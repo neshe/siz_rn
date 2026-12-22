@@ -353,21 +353,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let activeSession = session;
     if (cfg.authEnabled && !isAuthSessionValid(activeSession)) {
       if (activeSession.refreshToken) {
-        const refreshedSession = await oauthPkceService.refreshAccessToken(
+        const refreshRes = await oauthPkceService.refreshAccessToken(
           cfg.apiBaseUrl,
           activeSession.refreshToken,
           activeSession.username,
         );
-        if (refreshedSession) {
-          activeSession = refreshedSession;
-          sessionRef.current = refreshedSession;
-          setAuthSession(refreshedSession);
-          await localStore.saveAuthSession(refreshedSession);
+        if (refreshRes.status === 'OK' && refreshRes.session) {
+          activeSession = refreshRes.session;
+          sessionRef.current = refreshRes.session;
+          setAuthSession(refreshRes.session);
+          await localStore.saveAuthSession(refreshRes.session);
+        } else if (refreshRes.status === 'OFFLINE_ERROR') {
+          setStatusBanner(
+            'Senkronizasyon ertelendi: sunucuya erişilemedi. Bağlantı geldiğinde oturum otomatik yenilenecek.',
+          );
+          return;
         }
       }
       if (!isAuthSessionValid(activeSession)) {
         setStatusBanner(
-          `Senkronizasyon duraklatıldı: oturum süresi doldu veya başka cihazdan giriş yapıldı. Lütfen tekrar giriş yapın.`,
+          'Senkronizasyon duraklatıldı: oturum süresi doldu veya başka cihazdan giriş yapıldı. Lütfen tekrar giriş yapın.',
         );
         return;
       }
@@ -616,17 +621,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (cfg.rememberMe && isAuthSessionValid(session)) {
           autoLoggedIn = true;
         } else if (cfg.rememberMe && session.refreshToken) {
-          const refreshedSession = await oauthPkceService.refreshAccessToken(
+          const refreshRes = await oauthPkceService.refreshAccessToken(
             cfg.apiBaseUrl,
             session.refreshToken,
             session.username,
           );
-          if (refreshedSession) {
-            await localStore.saveAuthSession(refreshedSession);
-            setAuthSession(refreshedSession);
-            sessionRef.current = refreshedSession;
+          if (refreshRes.status === 'OK' && refreshRes.session) {
+            await localStore.saveAuthSession(refreshRes.session);
+            setAuthSession(refreshRes.session);
+            sessionRef.current = refreshRes.session;
             autoLoggedIn = true;
+          } else if (refreshRes.status === 'OFFLINE_ERROR') {
+            // Device is offline: preserve refresh token and allow offline field capture
+            autoLoggedIn = true;
+            pushNotification(
+              'Çevrimdışı mod: kayıtlar cihazda güvenle saklanacak, bağlantı geldiğinde oturum otomatik yenilenecek.',
+              'warning',
+            );
           } else {
+            // Server explicitly rejected refresh (expired > 16h or revoked by another device)
             await localStore.clearAuthSession();
           }
         }

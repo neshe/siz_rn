@@ -544,6 +544,21 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         return Task.CompletedTask;
     }
 
+    public Task<(bool Allowed, string? Reason)> IsUserAllowedToLoginAsync(
+        string username,
+        bool requireRegisteredUser,
+        CancellationToken ct = default)
+    {
+        var cfg = _userConfigs.FirstOrDefault(x => x.Username.Equals(username, StringComparison.OrdinalIgnoreCase));
+        if (cfg is not null && !cfg.IsActive)
+            return Task.FromResult<(bool, string?)>((false, "SİZ hesabınız pasif durumdadır. Yönetici ile iletişime geçin."));
+
+        if (requireRegisteredUser && !_userScopes.Any(s => s.Username.Equals(username, StringComparison.OrdinalIgnoreCase) && s.IsActive))
+            return Task.FromResult<(bool, string?)>((false, "Bu sicil için SİZ uygulama erişim yetkisi tanımlı değil. Yönetici ile iletişime geçin."));
+
+        return Task.FromResult<(bool, string?)>((true, null));
+    }
+
     public Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default)
     {
         var idx = _taskTypes.FindIndex(x => x.Id == taskType.Id);

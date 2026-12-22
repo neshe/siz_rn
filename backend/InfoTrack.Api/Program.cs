@@ -778,9 +778,24 @@ adminApi.MapDelete("/user-scopes/{id:long}", async (long id, IFieldRepository re
     return Results.Ok(new { deleted = id });
 });
 
-adminApi.MapPost("/user-configs", async (UserConfigDto userCfg, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/user-configs", async (
+    UserConfigDto userCfg,
+    IFieldRepository repo,
+    OpenIddict.Abstractions.IOpenIddictTokenManager tokenManager,
+    CancellationToken ct) =>
 {
     await repo.UpsertUserConfigAsync(userCfg, ct);
+
+    // If an admin sets a user to Passive (IsActive = false), immediately revoke all active tokens & sessions
+    if (!userCfg.IsActive && !string.IsNullOrWhiteSpace(userCfg.Username))
+    {
+        await foreach (var tok in tokenManager.FindBySubjectAsync(userCfg.Username.Trim(), ct))
+        {
+            await tokenManager.TryRevokeAsync(tok, ct);
+        }
+        await repo.RevokeUserAuthSessionsAsync(userCfg.Username.Trim(), ct);
+    }
+
     return Results.Ok(userCfg);
 });
 

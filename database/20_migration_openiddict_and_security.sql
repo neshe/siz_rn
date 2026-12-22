@@ -130,8 +130,10 @@ END;
 
 -- 3. Seed Security / Photo Upload Config Keys
 MERGE INTO SIZ_APP_CONFIG t USING (
-    SELECT 'AUTH_SINGLE_ACTIVE_DEVICE' AS CONFIG_KEY, 'true' AS CONFIG_VALUE, 'BOOL' AS VALUE_TYPE, 'AUTH'  AS CATEGORY, 'true ise kullanıcı yeni cihazdan giriş yaptığında önceki cihazın oturumu/tokenları iptal edilir.' AS DESCRIPTION FROM DUAL UNION ALL
-    SELECT 'PHOTO_MAX_UPLOAD_MB',                     '10',                   'INT',                'PHOTO',             'Doğrulamalı fotoğraf yükleme ucu için maksimum dosya boyutu (MB).'                               FROM DUAL
+    SELECT 'AUTH_SINGLE_ACTIVE_DEVICE'  AS CONFIG_KEY, 'true' AS CONFIG_VALUE, 'BOOL' AS VALUE_TYPE, 'AUTH'  AS CATEGORY, 'true ise kullanıcı yeni cihazdan giriş yaptığında önceki cihazın oturumu/tokenları iptal edilir.' AS DESCRIPTION FROM DUAL UNION ALL
+    SELECT 'AUTH_ACCESS_TOKEN_MINUTES',                '30',                   'INT',                'AUTH',              'OAuth 2.0 Access Token geçerlilik süresi (dakika, varsayılan 30 dk).'                             FROM DUAL UNION ALL
+    SELECT 'AUTH_REFRESH_TOKEN_HOURS',                 '16',                   'INT',                'AUTH',              'OAuth 2.0 Refresh Token ve çevrimdışı oturum geçerlilik süresi (saat, varsayılan 16 saat).'       FROM DUAL UNION ALL
+    SELECT 'PHOTO_MAX_UPLOAD_MB',                      '10',                   'INT',                'PHOTO',             'Doğrulamalı fotoğraf yükleme ucu için maksimum dosya boyutu (MB).'                                FROM DUAL
 ) s ON (t.CONFIG_KEY = s.CONFIG_KEY)
 WHEN NOT MATCHED THEN
     INSERT (CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY, DESCRIPTION)
