@@ -25,10 +25,12 @@ public static class ConfigMapper
             map.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : def;
 
         var globalShowDebug = GetBool("SHOW_DEBUG_TABS", false);
+        var serverAuthEnabled = fallback.GetValue<bool>("Auth:Enabled");
 
         return new TypedAppConfigDto
         {
-            AuthEnabled = GetBool("AUTH_ENABLED", fallback.GetValue<bool>("Auth:Enabled")),
+            // Server Auth:Enabled=true is authoritative and cannot be downgraded by a stale DB APP_CONFIG row
+            AuthEnabled = serverAuthEnabled || GetBool("AUTH_ENABLED", false),
             AuthSessionValidityHours = GetInt("AUTH_SESSION_VALIDITY_HOURS", fallback.GetValue<int>("Auth:SessionValidityHours", 16)),
             AuthSmsOtpExpiryMinutes = GetInt("AUTH_SMS_OTP_EXPIRY_MINUTES", fallback.GetValue<int>("Auth:OtpExpiryMinutes", 5)),
             AuthMaxOtpAttempts = GetInt("AUTH_MAX_OTP_ATTEMPTS", 5),

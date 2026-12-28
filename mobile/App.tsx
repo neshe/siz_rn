@@ -19,6 +19,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { CameraCaptureModal } from './src/components/CameraCaptureModal';
 import { AppProvider, NotificationSeverity, useApp } from './src/context/AppContext';
 import { useResponsive } from './src/hooks/useResponsive';
+import { FiberSpliceScreen } from './src/screens/FiberSpliceScreen';
 import { FieldCaptureScreen } from './src/screens/FieldCaptureScreen';
 import { LocationScreen } from './src/screens/LocationScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -28,7 +29,7 @@ import { telemetryManager } from './src/telemetry/telemetryManager';
 import { SIGNAL_AMBER, SIGNAL_GREEN, SIGNAL_RED } from './src/theme/palettes';
 import { SizThemeProvider, useTheme } from './src/theme/ThemeContext';
 
-type AppTabId = 'CAPTURE' | 'GNSS' | 'NETWORK' | 'SETTINGS';
+type AppTabId = 'CAPTURE' | 'FIBER' | 'GNSS' | 'NETWORK' | 'SETTINGS';
 
 interface TabDef {
   id: AppTabId;
@@ -39,6 +40,7 @@ interface TabDef {
 
 const ALL_TABS: TabDef[] = [
   { id: 'CAPTURE', titleTr: 'Harita ve Kayıtlar', navLabelTr: 'Harita', icon: 'map' },
+  { id: 'FIBER', titleTr: 'Fiber Ek & ODF Yönetimi', navLabelTr: 'Fiber', icon: 'cable' },
   { id: 'GNSS', titleTr: 'GNSS Telemetri (Test)', navLabelTr: 'GNSS', icon: 'satellite-alt' },
   { id: 'NETWORK', titleTr: 'Ağ Kalitesi (Test)', navLabelTr: 'Ağ', icon: 'network-check' },
   { id: 'SETTINGS', titleTr: 'Ayarlar ve Giriş', navLabelTr: 'Ayarlar', icon: 'tune' },
@@ -102,17 +104,21 @@ const SizShell: React.FC = () => {
 
   const visibleTabs = useMemo(
     () =>
-      appConfig.showDebugTabs
-        ? ALL_TABS
-        : ALL_TABS.filter((t) => t.id !== 'GNSS' && t.id !== 'NETWORK'),
-    [appConfig.showDebugTabs],
+      ALL_TABS.filter((t) => {
+        if (!appConfig.showDebugTabs && (t.id === 'GNSS' || t.id === 'NETWORK')) return false;
+        if (t.id === 'FIBER' && !userAccess.canAccessFiber) return false;
+        return true;
+      }),
+    [appConfig.showDebugTabs, userAccess.canAccessFiber],
   );
 
   useEffect(() => {
     if (!appConfig.showDebugTabs && (selectedTab === 'GNSS' || selectedTab === 'NETWORK')) {
       setSelectedTab('CAPTURE');
+    } else if (selectedTab === 'FIBER' && !userAccess.canAccessFiber) {
+      setSelectedTab('CAPTURE');
     }
-  }, [appConfig.showDebugTabs, selectedTab]);
+  }, [appConfig.showDebugTabs, userAccess.canAccessFiber, selectedTab]);
 
   useEffect(() => {
     telemetryManager.setCurrentScreen(selectedTab);
@@ -147,6 +153,8 @@ const SizShell: React.FC = () => {
     switch (selectedTab) {
       case 'CAPTURE':
         return <FieldCaptureScreen onOpenCamera={() => setCameraVisible(true)} />;
+      case 'FIBER':
+        return <FiberSpliceScreen />;
       case 'GNSS':
         return <LocationScreen onOpenCamera={() => setCameraVisible(true)} />;
       case 'NETWORK':

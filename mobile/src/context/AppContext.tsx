@@ -16,6 +16,7 @@ import { Alert, AppState, AppStateStatus, Linking, Platform } from 'react-native
 import { apiClient, getAppVersionLabel, getDeviceIdLabel } from '../api/infoTrackApiClient';
 import { isFieldVisible } from '../components/DynamicTaskForm';
 import { DEFAULT_TASK_TYPES, DEFAULT_TASKS, DEFAULT_USER_ACCESS } from '../data/seedTasks';
+import { fiberStore } from '../data/fiberStore';
 import { localStore } from '../data/sqliteStore';
 import { deleteLocalPhoto } from '../services/geoPhotoService';
 import { locationService } from '../services/locationService';
@@ -25,8 +26,13 @@ import { evaluateNetworkQuality } from '../sync/networkQualityEvaluator';
 import { telemetryManager } from '../telemetry/telemetryManager';
 import { formatFriendlyError } from '../utils/friendlyError';
 import {
+  DEFAULT_FIBER_COLOR_STANDARDS,
+  FiberColorStandard,
+} from '../types/fiber';
+import {
   AppConfig,
   AuthSessionState,
+  BUILD_ENFORCES_AUTH,
   buildPointGeoJson,
   compareSemVer,
   DEFAULT_APP_CONFIG,
@@ -103,6 +109,7 @@ interface AppContextValue {
   taskTypes: TaskType[];
   tasks: TaskDefinition[];
   recordStatuses: RecordStatusDef[];
+  fiberColorStandards: FiberColorStandard[];
   activeTask: TaskDefinition | null;
   userAccess: UserAccessProfile;
   appConfig: AppConfig;
@@ -179,6 +186,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [taskTypes, setTaskTypes] = useState<TaskType[]>(DEFAULT_TASK_TYPES);
   const [tasks, setTasks] = useState<TaskDefinition[]>(DEFAULT_TASKS);
   const [recordStatuses, setRecordStatuses] = useState<RecordStatusDef[]>(DEFAULT_RECORD_STATUSES);
+  const [fiberColorStandards, setFiberColorStandards] = useState<FiberColorStandard[]>(
+    DEFAULT_FIBER_COLOR_STANDARDS,
+  );
   const [userAccess, setUserAccess] = useState<UserAccessProfile>(DEFAULT_USER_ACCESS);
   const [appConfig, setAppConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const installedAppVersion = getAppVersionLabel();
@@ -607,7 +617,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     void (async () => {
-      const [cfg, items, records, session, storedTasks, storedTypes, storedStatuses, storedAccess, lastTaskId] =
+      const [cfg, items, records, session, storedTasks, storedTypes, storedStatuses, storedAccess, lastTaskId, storedFiberStds] =
         await Promise.all([
           localStore.getAppConfig(),
           localStore.getAllDropdownItems(),
@@ -618,6 +628,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           localStore.getRecordStatuses(),
           localStore.getUserAccess(),
           localStore.getLastSelectedTaskId(),
+          fiberStore.getColorStandards(),
         ]);
       const cachedCrumb = await localStore.getLatestGoodBreadcrumb(
         cfg.gpsCacheMaxAgeMinutes * 60_000,
@@ -632,6 +643,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTasks(storedTasks);
       setTaskTypes(storedTypes);
       setRecordStatuses(storedStatuses);
+      setFiberColorStandards(storedFiberStds);
       setUserAccess(storedAccess);
 
       let autoLoggedIn = false;
@@ -1568,6 +1580,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         const merged: AppConfig = {
           ...payload.config,
+          authEnabled: BUILD_ENFORCES_AUTH ? true : payload.config.authEnabled,
           themeMode: cfg.themeMode,
           colorScheme: cfg.colorScheme,
           testUsername: cfg.testUsername,
@@ -1587,6 +1600,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (payload.recordStatuses.length > 0) {
           await localStore.saveRecordStatuses(payload.recordStatuses);
           setRecordStatuses(payload.recordStatuses);
+        }
+        if (payload.fiberColorStandards && payload.fiberColorStandards.length > 0) {
+          await fiberStore.saveColorStandards(payload.fiberColorStandards);
+          setFiberColorStandards(payload.fiberColorStandards);
         }
         if (payload.userAccess) {
           await localStore.saveUserAccess(payload.userAccess);
@@ -1687,7 +1704,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateConfig = useCallback((transform: (prev: AppConfig) => AppConfig) => {
     setAppConfig((prev) => {
-      const updated = transform(prev);
+      const next = transform(prev);
+      const updated = BUILD_ENFORCES_AUTH ? { ...next, authEnabled: true } : next;
       configRef.current = updated;
       void localStore.saveAppConfig(updated);
       return updated;
@@ -1696,6 +1714,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginAsTestUser = useCallback(
     async (rawUsername: string, rememberMe: boolean, apiBaseUrl?: string) => {
+      if (BUILD_ENFORCES_AUTH || configRef.current.authEnabled) {
+        pushNotification(
+          'Kurumsal kimlik doğrulama aktif; şifresiz test girişi kapalıdır.',
+          'warning',
+        );
+        return;
+      }
       const nextUser = rawUsername.trim() || 'TEST_USER';
       const updated: AppConfig = {
         ...configRef.current,
@@ -1840,7 +1865,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sessionGuid: null,
       expiresAtMillis: null,
     });
-    const updated: AppConfig = { ...configRef.current, rememberMe: false };
+    const updated: AppConfig = {
+      ...configRef.current,
+      authEnabled: BUILD_ENFORCES_AUTH ? true : configRef.current.authEnabled,
+      rememberMe: false,
+    };
     configRef.current = updated;
     setAppConfig(updated);
     await localStore.saveAppConfig(updated);
@@ -1875,6 +1904,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       taskTypes,
       tasks,
       recordStatuses,
+      fiberColorStandards,
       activeTask,
       userAccess,
       appConfig,
@@ -1941,6 +1971,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       taskTypes,
       tasks,
       recordStatuses,
+      fiberColorStandards,
       activeTask,
       userAccess,
       appConfig,

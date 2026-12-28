@@ -11,7 +11,7 @@ namespace InfoTrack.Api.Repositories;
 /// <summary>
 /// Production Oracle repository targeting the tables defined in database/01_ddl_schema.sql.
 /// </summary>
-public sealed class OracleFieldRepository : IFieldRepository
+public sealed partial class OracleFieldRepository : IFieldRepository
 {
     private readonly string _connectionString;
     private readonly string? _schemaName;
@@ -575,6 +575,8 @@ public sealed class OracleFieldRepository : IFieldRepository
                     new CommandDefinition(taskAccessSql, new { RoleId = roleId, profile.OrgUnitId }, cancellationToken: ct));
                 profile.AllowedViewTaskIds = taskIds.ToList();
             }
+
+            profile.CanAccessFiber = await ResolveUserCanAccessFiberAsync(conn, profile.Username, profile.RoleCode, ct);
         }
         catch (OracleException ex) when (ex.Number == 942)
         {
@@ -1406,6 +1408,8 @@ public sealed class OracleFieldRepository : IFieldRepository
                 }
             }
 
+            profile.CanAccessFiber = await ResolveUserCanAccessFiberAsync(conn, effectiveUser, profile.RoleCode, ct);
+
             return (profile, taskTypes, tasks, showDebugOverride);
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
@@ -1677,6 +1681,8 @@ public sealed class OracleFieldRepository : IFieldRepository
                 """, cancellationToken: ct))).ToList();
         }
         catch (OracleException ex) when (ex.Number is 942 or 904) { }
+
+        snap.FiberColorStandards = await GetFiberColorStandardsAsync(ct);
 
         return snap;
     }

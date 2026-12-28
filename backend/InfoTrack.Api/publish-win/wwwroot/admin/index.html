@@ -335,6 +335,7 @@ const TABS = [
   { id:'usersOrgs', label:'4. Kullanıcılar & Konum Birimleri' },
   { id:'dropdowns', label:'5. Kademeli Liste (DROPDOWN_ITEM)' },
   { id:'configs', label:'6. Sistem Ayarları (APP_CONFIG)' },
+  { id:'fiberColors', label:'7. Fiber Renk Standartları' },
 ];
 
 // ==================== State ====================
@@ -343,8 +344,9 @@ let isLiveApi = false;
 let activeTab = 'tasks';
 let state = {
   configs: [], orgUnits: [], roles: [], userRoleScopes: [], userConfigs: [],
-  taskTypes: [], tasks: [], taskRoleAccess: [], dropdownItems: []
+  taskTypes: [], tasks: [], taskRoleAccess: [], dropdownItems: [], fiberColorStandards: []
 };
+let selectedFiberStdId = null;
 let selectedTaskId = null;
 let selectedFieldId = null;
 let selectedTaskTypeId = null;
@@ -509,6 +511,7 @@ function render() {
   else if (activeTab === 'usersOrgs') root.innerHTML = renderUsersOrgsTab();
   else if (activeTab === 'dropdowns') root.innerHTML = renderDropdownsTab();
   else if (activeTab === 'configs') root.innerHTML = renderConfigsTab();
+  else if (activeTab === 'fiberColors') root.innerHTML = renderFiberColorsTab();
 }
 
 // ==================== TAB 1: Tasks & Drag-Drop Form Builder ====================
@@ -1316,6 +1319,72 @@ function promptNewConfig() {
 function saveAllConfigs() {
   saveToApi('/api/v1/admin/configs', state.configs, `${state.configs.length} APP_CONFIG ayarı Oracle'a kaydedildi.`);
 }
+
+// ==================== TAB 7: Fiber Color Standards ====================
+function renderFiberColorsTab() {
+  const stds = state.fiberColorStandards || [];
+  const std = stds.find(s => s.id === selectedFiberStdId) || stds[0] || null;
+  if (std) selectedFiberStdId = std.id;
+  const colors = std ? [...(std.colors || [])].sort((a,b) => a.seqNo - b.seqNo) : [];
+  return `<div class="info-banner">
+    <strong>Fiber Renk Standartları (FIBER_COLOR_STANDARD &amp; FIBER_COLOR_CODE):</strong>
+    TIA-598-D, IEC 60304, DIN VDE 0888 veya özel kurumsal fiber renk standartlarını buradan düzenleyebilirsiniz.
+    Değişiklikler mobil uygulamada <strong>Ayarlar → Ayarları Çek</strong> ile otomatik senkronize edilir.
+  </div>
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-title"><span>Standartlar (${stds.length})</span><button class="btn sm primary" onclick="createFiberStd()">+ Yeni Standart</button></div>
+      ${stds.map(s => `<div class="list-item ${std && s.id===std.id?'selected':''}" onclick="selectedFiberStdId=${s.id};render()">
+        <div style="flex:1;"><strong>${esc(s.name)}</strong> <span class="badge">${esc(s.code)}</span> ${s.isDefault?'<span class="badge cond">VARSAYILAN</span>':''}</div>
+        <span style="font-size:11px;color:var(--muted);">${(s.colors||[]).length} renk</span>
+      </div>`).join('')}
+    </div>
+    <div class="panel">
+      ${std ? `
+        <div class="panel-title">
+          <span>${esc(std.name)} — Renk Kodları</span>
+          <div style="display:flex;gap:8px;">
+            <button class="btn sm" onclick="addFiberColorRow()">+ Renk Ekle</button>
+            <button class="btn success" onclick="saveFiberStd()">Kaydet</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Kod</label><input class="input" value="${esc(std.code)}" oninput="patchFiberStd('code',this.value.toUpperCase())" /></div>
+          <div class="field"><label>Ad</label><input class="input" value="${esc(std.name)}" oninput="patchFiberStd('name',this.value)" /></div>
+          <div class="field" style="flex:0 0 auto;display:flex;align-items:flex-end;"><label><input type="checkbox" ${std.isDefault?'checked':''} onchange="patchFiberStd('isDefault',this.checked);render()" /> Varsayılan</label></div>
+        </div>
+        <div style="max-height:460px;overflow-y:auto;margin-top:8px;">
+          ${colors.map((c, idx) => `<div style="display:grid;grid-template-columns:46px 76px 56px 56px 1fr 70px 44px;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid #1e293b;">
+            <input class="input" type="number" value="${c.seqNo}" oninput="patchFiberColor(${idx},'seqNo',Number(this.value)||1)" />
+            <div style="background:${esc(c.hexColor)};color:${esc(c.textColor||'#fff')};border:1px solid ${esc(c.borderColor||c.hexColor)};border-radius:6px;padding:4px 6px;font-family:monospace;font-weight:800;font-size:11px;text-align:center;${c.hasStripe?'background-image:repeating-linear-gradient(135deg,transparent,transparent 4px,rgba(17,24,39,0.55) 4px,rgba(17,24,39,0.55) 6px);':''}">${String(c.seqNo).padStart(2,'0')} ${esc(c.shortCode)}</div>
+            <input class="input" maxlength="4" value="${esc(c.shortCode)}" oninput="patchFiberColor(${idx},'shortCode',this.value.toUpperCase());render()" />
+            <input type="color" value="${esc(c.hexColor)}" oninput="patchFiberColor(${idx},'hexColor',this.value);render()" style="width:100%;height:30px;border:none;background:none;" />
+            <input class="input" value="${esc(c.colorNameEn||'')}" placeholder="EN Name" oninput="patchFiberColor(${idx},'colorNameEn',this.value)" />
+            <label style="font-size:11px;display:flex;align-items:center;gap:4px;"><input type="checkbox" ${c.hasStripe?'checked':''} onchange="patchFiberColor(${idx},'hasStripe',this.checked);render()" /> Çizgi</label>
+            <button class="btn sm danger" onclick="removeFiberColor(${idx})">×</button>
+          </div>`).join('')}
+        </div>
+      ` : '<div style="color:var(--muted);">Bir standart seçin.</div>'}
+    </div>
+  </div>`;
+}
+function createFiberStd() {
+  const maxId = (state.fiberColorStandards||[]).reduce((m,s)=>Math.max(m,s.id), 10);
+  const s = { id:maxId+1, code:'CUSTOM_'+(maxId+1), name:'Özel Standart', isDefault:false, isActive:true, sortOrder:100, colors:[] };
+  state.fiberColorStandards = [...(state.fiberColorStandards||[]), s];
+  selectedFiberStdId = s.id;
+  render();
+}
+function patchFiberStd(k,v) { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s) s[k]=v; }
+function patchFiberColor(idx,k,v) { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s && s.colors[idx]) s.colors[idx][k]=v; }
+function addFiberColorRow() {
+  const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (!s) return;
+  const nextSeq = (s.colors||[]).length + 1;
+  s.colors.push({ id:0, standardId:s.id, seqNo:nextSeq, colorNameTr:'Renk '+nextSeq, colorNameEn:'Color '+nextSeq, shortCode:'C'+nextSeq, hexColor:'#2563EB', textColor:'#FFFFFF', borderColor:null, hasStripe:nextSeq>12, stripeColor:'#111827' });
+  render();
+}
+function removeFiberColor(idx) { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s) { s.colors.splice(idx,1); render(); } }
+function saveFiberStd() { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s) saveToApi('/api/v1/admin/fiber-color-standards', s, `"${s.name}" fiber renk standardı kaydedildi.`); }
 
 // ==================== Oracle SQL Export ====================
 function q(s) { return s == null ? 'NULL' : "'" + String(s).replace(/'/g,"''") + "'"; }

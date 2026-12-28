@@ -232,6 +232,7 @@ public sealed class InMemoryFieldRepository : IFieldRepository
             CanViewAllInScope = true,
             CanDeleteAnyInScope = false,
             CanChangeRecordStatus = true,
+            CanAccessFiber = true,
             AllowedOrgUnitIds = [1, 10, 20, 101, 201, 1011, 2011],
             AllowedViewTaskIds = _tasks.Select(t => t.Id).ToList()
         });
@@ -635,4 +636,74 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         }
         return Task.FromResult<RecordPhotoMetaDto?>(null);
     }
+
+    private readonly List<FiberColorStandardDto> _fiberStandards =
+    [
+        new()
+        {
+            Id = 1, Code = "TIA_598_D", Name = "TIA-598-D (EIA/TIA)", IsDefault = true, IsActive = true, SortOrder = 10,
+            Colors =
+            [
+                new() { Id = 1, StandardId = 1, SeqNo = 1,  ColorNameTr = "Mavi",       ColorNameEn = "Blue",   ShortCode = "BL", HexColor = "#2563EB", TextColor = "#FFFFFF" },
+                new() { Id = 2, StandardId = 1, SeqNo = 2,  ColorNameTr = "Turuncu",    ColorNameEn = "Orange", ShortCode = "OR", HexColor = "#F97316", TextColor = "#111827" },
+                new() { Id = 3, StandardId = 1, SeqNo = 3,  ColorNameTr = "Yeşil",      ColorNameEn = "Green",  ShortCode = "GR", HexColor = "#16A34A", TextColor = "#FFFFFF" },
+                new() { Id = 4, StandardId = 1, SeqNo = 4,  ColorNameTr = "Kahverengi", ColorNameEn = "Brown",  ShortCode = "BR", HexColor = "#78350F", TextColor = "#FFFFFF" },
+                new() { Id = 5, StandardId = 1, SeqNo = 5,  ColorNameTr = "Gri",        ColorNameEn = "Slate",  ShortCode = "SL", HexColor = "#64748B", TextColor = "#FFFFFF" },
+                new() { Id = 6, StandardId = 1, SeqNo = 6,  ColorNameTr = "Beyaz",      ColorNameEn = "White",  ShortCode = "WH", HexColor = "#F8FAFC", TextColor = "#111827", BorderColor = "#9CA3AF" },
+                new() { Id = 7, StandardId = 1, SeqNo = 7,  ColorNameTr = "Kırmızı",    ColorNameEn = "Red",    ShortCode = "RD", HexColor = "#DC2626", TextColor = "#FFFFFF" },
+                new() { Id = 8, StandardId = 1, SeqNo = 8,  ColorNameTr = "Siyah",      ColorNameEn = "Black",  ShortCode = "BK", HexColor = "#111827", TextColor = "#FFFFFF", BorderColor = "#475569" },
+                new() { Id = 9, StandardId = 1, SeqNo = 9,  ColorNameTr = "Sarı",       ColorNameEn = "Yellow", ShortCode = "YL", HexColor = "#FACC15", TextColor = "#111827", BorderColor = "#CA8A04" },
+                new() { Id = 10, StandardId = 1, SeqNo = 10, ColorNameTr = "Mor",       ColorNameEn = "Violet", ShortCode = "VI", HexColor = "#7C3AED", TextColor = "#FFFFFF" },
+                new() { Id = 11, StandardId = 1, SeqNo = 11, ColorNameTr = "Pembe",     ColorNameEn = "Rose",   ShortCode = "RS", HexColor = "#F472B6", TextColor = "#111827" },
+                new() { Id = 12, StandardId = 1, SeqNo = 12, ColorNameTr = "Turkuaz",   ColorNameEn = "Aqua",   ShortCode = "AQ", HexColor = "#22D3EE", TextColor = "#111827", BorderColor = "#0891B2" },
+            ]
+        }
+    ];
+
+    private readonly ConcurrentDictionary<string, FiberEnclosureBundleDto> _fiberEnclosures = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<List<FiberColorStandardDto>> GetFiberColorStandardsAsync(CancellationToken ct = default)
+        => Task.FromResult(_fiberStandards.OrderBy(s => s.SortOrder).ToList());
+
+    public Task UpsertFiberColorStandardAsync(FiberColorStandardDto standard, CancellationToken ct = default)
+    {
+        var idx = _fiberStandards.FindIndex(s => s.Id == standard.Id);
+        if (idx >= 0) _fiberStandards[idx] = standard; else _fiberStandards.Add(standard);
+        return Task.CompletedTask;
+    }
+
+    public Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(string requestingUsername, CancellationToken ct = default)
+    {
+        var list = _fiberEnclosures.Values.Select(e => new FiberEnclosureSummaryDto
+        {
+            EnclosureGuid = e.EnclosureGuid,
+            Code = e.Code,
+            Name = e.Name,
+            EnclosureType = e.EnclosureType,
+            Latitude = e.Latitude,
+            Longitude = e.Longitude,
+            OrgUnitId = e.OrgUnitId,
+            Username = e.Username,
+            CassetteCount = e.Cassettes.Count,
+            CableCount = e.Cables.Count,
+            SpliceCount = e.Connections.Count(c => c.ConnType == "SPLICE"),
+            ParkedCount = e.Connections.Count(c => c.ConnType == "PARKED"),
+            UpdatedAt = e.UpdatedAt
+        }).OrderByDescending(x => x.UpdatedAt).ToList();
+        return Task.FromResult(list);
+    }
+
+    public Task<FiberEnclosureBundleDto?> GetFiberEnclosureBundleAsync(string enclosureGuid, CancellationToken ct = default)
+        => Task.FromResult(_fiberEnclosures.TryGetValue(enclosureGuid, out var b) ? b : null);
+
+    public Task<FiberEnclosureBundleDto> UpsertFiberEnclosureBundleAsync(FiberEnclosureBundleDto bundle, string username, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(bundle.Username)) bundle.Username = username;
+        bundle.UpdatedAt = DateTimeOffset.UtcNow;
+        _fiberEnclosures[bundle.EnclosureGuid] = bundle;
+        return Task.FromResult(bundle);
+    }
+
+    public Task<(bool Deleted, bool Forbidden)> DeleteFiberEnclosureAsync(string enclosureGuid, string requestingUsername, CancellationToken ct = default)
+        => Task.FromResult((_fiberEnclosures.TryRemove(enclosureGuid, out _), false));
 }

@@ -139,6 +139,7 @@ BEGIN
                 CAN_VIEW_ALL_IN_SCOPE    NUMBER(1)     DEFAULT 1 NOT NULL,
                 CAN_DELETE_ANY_IN_SCOPE  NUMBER(1)     DEFAULT 0 NOT NULL,
                 CAN_CHANGE_RECORD_STATUS NUMBER(1)     DEFAULT 0 NOT NULL,
+                CAN_ACCESS_FIBER         NUMBER(1)     DEFAULT 0 NOT NULL,
                 SHOW_DEBUG_TABS          NUMBER(1)     DEFAULT 0 NOT NULL,
                 IS_ACTIVE                NUMBER(1)     DEFAULT 1 NOT NULL,
                 CONSTRAINT UK_ROLE_CODE UNIQUE (CODE)
@@ -756,15 +757,16 @@ WHEN NOT MATCHED THEN
 
 -- 3.5 ROLE (All 5 roles with CAN_CHANGE_RECORD_STATUS)
 MERGE INTO ROLE t USING (
-    SELECT 1 AS ID, 'ADMIN'         AS CODE, 'Yönetici (Admin)'        AS NAME, 'Tüm görevlere, durum değiştirme ve kapsam içi silme yetkisine sahip.'       AS DESCRIPTION, 1 AS CAN_VIEW_ALL_IN_SCOPE, 1 AS CAN_DELETE_ANY_IN_SCOPE, 1 AS CAN_CHANGE_RECORD_STATUS, 1 AS SHOW_DEBUG_TABS FROM DUAL UNION ALL
-    SELECT 2,       'GENERAL_USER',          'Genel Kullanıcı',                 'Kapsamı içindeki tüm kullanıcı kayıtlarını görebilir.',                                      1, 0, 0, 0 FROM DUAL UNION ALL
-    SELECT 3,       'NORMAL_USER',           'Saha Kullanıcısı',                'Atanan görevleri girer ve kapsamı içindeki kayıtları görüntüler.',                           1, 0, 0, 0 FROM DUAL UNION ALL
-    SELECT 4,       'FIELD_PRIVATE',         'Kısıtlı Saha Personeli',          'Yalnızca kendi oluşturduğu kayıtları haritada görebilir (CAN_VIEW_ALL_IN_SCOPE = 0).',       0, 0, 0, 0 FROM DUAL UNION ALL
-    SELECT 5,       'AUDITOR',               'Bölge Denetçisi',                 'Kapsamı içindeki tüm kayıtları ve denetim görevlerini görüntüler, debug sekmeleri açıktır.', 1, 0, 0, 1 FROM DUAL
+    SELECT 1 AS ID, 'ADMIN'         AS CODE, 'Yönetici (Admin)'         AS NAME, 'Tüm görevlere, fiber sekmesine, durum değiştirme ve kapsam içi silme yetkisine sahip.' AS DESCRIPTION, 1 AS CAN_VIEW_ALL_IN_SCOPE, 1 AS CAN_DELETE_ANY_IN_SCOPE, 1 AS CAN_CHANGE_RECORD_STATUS, 1 AS CAN_ACCESS_FIBER, 1 AS SHOW_DEBUG_TABS FROM DUAL UNION ALL
+    SELECT 2,       'GENERAL_USER',          'Genel Kullanıcı',                  'Kapsamı içindeki tüm kullanıcı kayıtlarını görebilir.',                                        1, 0, 0, 0, 0 FROM DUAL UNION ALL
+    SELECT 3,       'NORMAL_USER',           'Saha Kullanıcısı',                 'Atanan görevleri girer ve kapsamı içindeki kayıtları görüntüler.',                             1, 0, 0, 0, 0 FROM DUAL UNION ALL
+    SELECT 4,       'FIELD_PRIVATE',         'Kısıtlı Saha Personeli',           'Yalnızca kendi oluşturduğu kayıtları haritada görebilir (CAN_VIEW_ALL_IN_SCOPE = 0).',         0, 0, 0, 0, 0 FROM DUAL UNION ALL
+    SELECT 5,       'AUDITOR',               'Bölge Denetçisi',                  'Kapsamı içindeki tüm kayıtları ve denetim görevlerini görüntüler, debug sekmeleri açıktır.',   1, 0, 0, 0, 1 FROM DUAL UNION ALL
+    SELECT 6,       'FIBER_TECH',            'Fiber Ek / ODF Teknisyeni',        'Fiber ek kutusu (Closure) ve ODF ekleme/matris sekmesine erişim yetkisi.',                     1, 0, 0, 1, 0 FROM DUAL
 ) s ON (t.ID = s.ID)
 WHEN NOT MATCHED THEN
-    INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, CAN_CHANGE_RECORD_STATUS, SHOW_DEBUG_TABS)
-    VALUES (s.ID, s.CODE, s.NAME, s.DESCRIPTION, s.CAN_VIEW_ALL_IN_SCOPE, s.CAN_DELETE_ANY_IN_SCOPE, s.CAN_CHANGE_RECORD_STATUS, s.SHOW_DEBUG_TABS);
+    INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, CAN_CHANGE_RECORD_STATUS, CAN_ACCESS_FIBER, SHOW_DEBUG_TABS)
+    VALUES (s.ID, s.CODE, s.NAME, s.DESCRIPTION, s.CAN_VIEW_ALL_IN_SCOPE, s.CAN_DELETE_ANY_IN_SCOPE, s.CAN_CHANGE_RECORD_STATUS, s.CAN_ACCESS_FIBER, s.SHOW_DEBUG_TABS);
 
 -- 3.6 USER_ROLE_SCOPE (Corporate sicils 184575, 184844, 062850 + test personas)
 MERGE INTO USER_ROLE_SCOPE t USING (
@@ -891,6 +893,316 @@ MERGE INTO TASK_ROLE_ACCESS t USING (
 WHEN NOT MATCHED THEN
     INSERT (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
     VALUES (s.TASK_ID, s.ROLE_ID, NULL, 1, 1);
+
+COMMIT;
+
+-- Assign FIBER_TECH (ID=6) to all seeded users in USER_ROLE_SCOPE
+MERGE INTO USER_ROLE_SCOPE t USING (
+    SELECT DISTINCT USERNAME, 6 AS ROLE_ID, MIN(ORG_UNIT_ID) AS ORG_UNIT_ID
+    FROM USER_ROLE_SCOPE
+    WHERE IS_ACTIVE = 1
+    GROUP BY USERNAME
+) s ON (UPPER(t.USERNAME) = UPPER(s.USERNAME) AND t.ROLE_ID = s.ROLE_ID AND t.ORG_UNIT_ID = s.ORG_UNIT_ID)
+WHEN NOT MATCHED THEN
+    INSERT (USERNAME, ROLE_ID, ORG_UNIT_ID, IS_ACTIVE)
+    VALUES (s.USERNAME, s.ROLE_ID, s.ORG_UNIT_ID, 1);
+
+COMMIT;
+
+-- =============================================================================
+-- PART 3B: FIBER SPLICE & ODF TABLES + DB-CONFIGURABLE COLOR STANDARDS (10 Tables)
+-- =============================================================================
+-- 2. Create Fiber Color & Splice Tracking Tables (10 Tables)
+DECLARE
+    v_owner VARCHAR2(128) := SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA');
+
+    FUNCTION table_exists(p_name VARCHAR2) RETURN BOOLEAN IS
+        v_cnt NUMBER;
+    BEGIN
+        SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = v_owner AND table_name = p_name;
+        RETURN v_cnt > 0;
+    END;
+BEGIN
+    IF NOT table_exists('FIBER_COLOR_STANDARD') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_COLOR_STANDARD (
+                ID          NUMBER(19)    PRIMARY KEY,
+                CODE        VARCHAR2(50)  NOT NULL,
+                NAME        VARCHAR2(120) NOT NULL,
+                DESCRIPTION VARCHAR2(400) NULL,
+                IS_DEFAULT  NUMBER(1)     DEFAULT 0 NOT NULL,
+                IS_ACTIVE   NUMBER(1)     DEFAULT 1 NOT NULL,
+                SORT_ORDER  NUMBER(10)    DEFAULT 0 NOT NULL,
+                CONSTRAINT UK_FIBER_STD_CODE UNIQUE (CODE),
+                CONSTRAINT CK_FIBER_STD_DEF  CHECK (IS_DEFAULT IN (0, 1)),
+                CONSTRAINT CK_FIBER_STD_ACT  CHECK (IS_ACTIVE IN (0, 1))
+            )
+        ]';
+    END IF;
+
+    IF NOT table_exists('FIBER_COLOR_CODE') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_COLOR_CODE (
+                ID            NUMBER(19)   GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                STANDARD_ID   NUMBER(19)   NOT NULL,
+                SEQ_NO        NUMBER(4)    NOT NULL,
+                COLOR_NAME_TR VARCHAR2(60) NOT NULL,
+                COLOR_NAME_EN VARCHAR2(60) NOT NULL,
+                SHORT_CODE    VARCHAR2(8)  NOT NULL,
+                HEX_COLOR     VARCHAR2(16) NOT NULL,
+                TEXT_COLOR    VARCHAR2(16) DEFAULT '#FFFFFF' NOT NULL,
+                BORDER_COLOR  VARCHAR2(16) NULL,
+                HAS_STRIPE    NUMBER(1)    DEFAULT 0 NOT NULL,
+                STRIPE_COLOR  VARCHAR2(16) DEFAULT '#111827' NULL,
+                CONSTRAINT FK_FIBER_CC_STD   FOREIGN KEY (STANDARD_ID) REFERENCES FIBER_COLOR_STANDARD(ID) ON DELETE CASCADE,
+                CONSTRAINT UK_FIBER_CC_SEQ   UNIQUE (STANDARD_ID, SEQ_NO),
+                CONSTRAINT CK_FIBER_CC_STRP  CHECK (HAS_STRIPE IN (0, 1))
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_CC_STD ON FIBER_COLOR_CODE (STANDARD_ID, SEQ_NO)';
+    END IF;
+
+    IF NOT table_exists('FIBER_ENCLOSURE') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_ENCLOSURE (
+                ENCLOSURE_GUID    VARCHAR2(36)  PRIMARY KEY,
+                CODE              VARCHAR2(80)  NOT NULL,
+                NAME              VARCHAR2(200) NOT NULL,
+                ENCLOSURE_TYPE    VARCHAR2(20)  DEFAULT 'CLOSURE' NOT NULL,
+                GLAND_LAYOUT_JSON CLOB          NULL,
+                LATITUDE          NUMBER(10, 7) NULL,
+                LONGITUDE         NUMBER(10, 7) NULL,
+                GEOMETRY_WKT      CLOB          NULL,
+                ORG_UNIT_ID       NUMBER(19)    NULL,
+                USERNAME          VARCHAR2(100) NOT NULL,
+                NOTES             CLOB          NULL,
+                IS_DELETED        NUMBER(1)     DEFAULT 0 NOT NULL,
+                CAPTURED_AT       TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+                UPDATED_AT        TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+                CONSTRAINT CK_FIBER_ENC_TYPE CHECK (ENCLOSURE_TYPE IN ('CLOSURE', 'ODF')),
+                CONSTRAINT CK_FIBER_ENC_DEL  CHECK (IS_DELETED IN (0, 1))
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_ENC_USER ON FIBER_ENCLOSURE (USERNAME, UPDATED_AT DESC)';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_ENC_ORG  ON FIBER_ENCLOSURE (ORG_UNIT_ID)';
+    END IF;
+
+    IF NOT table_exists('FIBER_CASSETTE') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_CASSETTE (
+                CASSETTE_GUID  VARCHAR2(36)  PRIMARY KEY,
+                ENCLOSURE_GUID VARCHAR2(36)  NOT NULL,
+                LABEL          VARCHAR2(100) NOT NULL,
+                SEQUENCE_NO    NUMBER(5)     DEFAULT 1 NOT NULL,
+                CAPACITY       NUMBER(5)     DEFAULT 12 NOT NULL,
+                NOTES          VARCHAR2(400) NULL,
+                CONSTRAINT FK_FIBER_CAS_ENC FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_CAS_ENC ON FIBER_CASSETTE (ENCLOSURE_GUID, SEQUENCE_NO)';
+    END IF;
+
+    IF NOT table_exists('FIBER_CABLE') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_CABLE (
+                CABLE_GUID          VARCHAR2(36)  PRIMARY KEY,
+                ENCLOSURE_GUID      VARCHAR2(36)  NOT NULL,
+                LABEL               VARCHAR2(120) NOT NULL,
+                DIRECTION           VARCHAR2(20)  DEFAULT 'IN' NOT NULL,
+                FIBER_COUNT         NUMBER(5)     DEFAULT 12 NOT NULL,
+                TUBES_COUNT         NUMBER(4)     DEFAULT 1 NOT NULL,
+                FIBERS_PER_TUBE     NUMBER(4)     DEFAULT 12 NOT NULL,
+                COLOR_STANDARD_CODE VARCHAR2(50)  DEFAULT 'TIA_598_D' NOT NULL,
+                ENTRY_PORT_ID       VARCHAR2(40)  NULL,
+                NOTES               VARCHAR2(400) NULL,
+                CONSTRAINT FK_FIBER_CBL_ENC FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE,
+                CONSTRAINT CK_FIBER_CBL_DIR CHECK (DIRECTION IN ('IN', 'OUT', 'MIDSPAN'))
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_CBL_ENC ON FIBER_CABLE (ENCLOSURE_GUID)';
+    END IF;
+
+    IF NOT table_exists('FIBER_MIDSPAN_BREAKOUT') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_MIDSPAN_BREAKOUT (
+                ID          NUMBER(19)   GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                CABLE_GUID  VARCHAR2(36) NOT NULL,
+                TUBE_NO     NUMBER(4)    NOT NULL,
+                FIBER_NO    NUMBER(5)    NOT NULL,
+                CONSTRAINT FK_FIBER_MSB_CBL FOREIGN KEY (CABLE_GUID) REFERENCES FIBER_CABLE(CABLE_GUID) ON DELETE CASCADE,
+                CONSTRAINT UK_FIBER_MSB_CF  UNIQUE (CABLE_GUID, FIBER_NO)
+            )
+        ]';
+    END IF;
+
+    IF NOT table_exists('FIBER_SPLITTER') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_SPLITTER (
+                SPLITTER_GUID  VARCHAR2(36)  PRIMARY KEY,
+                ENCLOSURE_GUID VARCHAR2(36)  NOT NULL,
+                CASSETTE_GUID  VARCHAR2(36)  NULL,
+                LABEL          VARCHAR2(100) NOT NULL,
+                TECH           VARCHAR2(16)  DEFAULT 'PLC' NOT NULL,
+                RATIO          VARCHAR2(30)  DEFAULT '1:8' NOT NULL,
+                LEG_SPEC_JSON  CLOB          NULL,
+                CONSTRAINT FK_FIBER_SPL_ENC FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE,
+                CONSTRAINT CK_FIBER_SPL_TCH CHECK (TECH IN ('PLC', 'FBT'))
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_SPL_ENC ON FIBER_SPLITTER (ENCLOSURE_GUID)';
+    END IF;
+
+    IF NOT table_exists('FIBER_ODF_BLOCK') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_ODF_BLOCK (
+                BLOCK_GUID     VARCHAR2(36)  PRIMARY KEY,
+                ENCLOSURE_GUID VARCHAR2(36)  NOT NULL,
+                LABEL          VARCHAR2(100) NOT NULL,
+                FRAME_NO       VARCHAR2(30)  DEFAULT '1' NOT NULL,
+                SHELF_NO       VARCHAR2(30)  DEFAULT '1' NOT NULL,
+                PORT_START     NUMBER(5)     DEFAULT 1 NOT NULL,
+                PORT_END       NUMBER(5)     DEFAULT 24 NOT NULL,
+                CONNECTOR_TYPE VARCHAR2(30)  DEFAULT 'SC/APC' NOT NULL,
+                CONSTRAINT FK_FIBER_ODF_ENC FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_ODF_ENC ON FIBER_ODF_BLOCK (ENCLOSURE_GUID)';
+    END IF;
+
+    IF NOT table_exists('FIBER_CONNECTION') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_CONNECTION (
+                CONNECTION_GUID   VARCHAR2(36)  PRIMARY KEY,
+                ENCLOSURE_GUID    VARCHAR2(36)  NOT NULL,
+                CASSETTE_GUID     VARCHAR2(36)  NOT NULL,
+                SLOT_NUMBER       NUMBER(5)     NULL,
+                CONN_TYPE         VARCHAR2(20)  DEFAULT 'SPLICE' NOT NULL,
+                PARK_STATUS       VARCHAR2(20)  NULL,
+                A_KIND            VARCHAR2(20)  NOT NULL,
+                A_REF_ID          VARCHAR2(36)  NOT NULL,
+                A_SUB_IDX         NUMBER(5)     NOT NULL,
+                A_SIDE            VARCHAR2(12)  NULL,
+                B_KIND            VARCHAR2(20)  NULL,
+                B_REF_ID          VARCHAR2(36)  NULL,
+                B_SUB_IDX         NUMBER(5)     NULL,
+                B_SIDE            VARCHAR2(12)  NULL,
+                WORK_ORDER_STATUS VARCHAR2(20)  DEFAULT 'AS_BUILT' NOT NULL,
+                NOTES             VARCHAR2(400) NULL,
+                CREATED_AT        TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+                CONSTRAINT FK_FIBER_CON_ENC  FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE,
+                CONSTRAINT FK_FIBER_CON_CAS  FOREIGN KEY (CASSETTE_GUID)  REFERENCES FIBER_CASSETTE(CASSETTE_GUID),
+                CONSTRAINT CK_FIBER_CON_TYPE CHECK (CONN_TYPE IN ('SPLICE', 'PARKED')),
+                CONSTRAINT CK_FIBER_CON_PARK CHECK (PARK_STATUS IS NULL OR PARK_STATUS IN ('SPARE', 'DARK', 'DAMAGED')),
+                CONSTRAINT CK_FIBER_CON_AK   CHECK (A_KIND IN ('CABLE_FIBER', 'ODF_PORT', 'SPLITTER_IN', 'SPLITTER_OUT')),
+                CONSTRAINT CK_FIBER_CON_BK   CHECK (B_KIND IS NULL OR B_KIND IN ('CABLE_FIBER', 'ODF_PORT', 'SPLITTER_IN', 'SPLITTER_OUT')),
+                CONSTRAINT CK_FIBER_CON_WO   CHECK (WORK_ORDER_STATUS IN ('AS_BUILT', 'CONFIRMED', 'DEVIATED'))
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_CON_ENC ON FIBER_CONNECTION (ENCLOSURE_GUID, CASSETTE_GUID)';
+    END IF;
+
+    IF NOT table_exists('FIBER_PLANNED_CONNECTION') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE FIBER_PLANNED_CONNECTION (
+                ID                     NUMBER(19)    GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                WORK_ORDER_ID          VARCHAR2(64)  NOT NULL,
+                ENCLOSURE_GUID         VARCHAR2(36)  NOT NULL,
+                A_KIND                 VARCHAR2(20)  NOT NULL,
+                A_REF_ID               VARCHAR2(36)  NOT NULL,
+                A_SUB_IDX              NUMBER(5)     NOT NULL,
+                A_SIDE                 VARCHAR2(12)  NULL,
+                B_KIND                 VARCHAR2(20)  NOT NULL,
+                B_REF_ID               VARCHAR2(36)  NOT NULL,
+                B_SUB_IDX              NUMBER(5)     NOT NULL,
+                B_SIDE                 VARCHAR2(12)  NULL,
+                PLANNED_CASSETTE_LABEL VARCHAR2(100) NULL,
+                CONSTRAINT FK_FIBER_PLN_ENC FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE
+            )
+        ]';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_PLN_ENC ON FIBER_PLANNED_CONNECTION (ENCLOSURE_GUID)';
+    END IF;
+END;
+/
+
+-- 3. Seed Fiber Color Standards (TIA-598-D default, IEC 60304, DIN VDE 0888)
+MERGE INTO FIBER_COLOR_STANDARD t USING (
+    SELECT 1 AS ID, 'TIA_598_D'    AS CODE, 'TIA-598-D (EIA/TIA)' AS NAME, 'Standart 12/24 renk kodu (13-24 siyah çizgili).' AS DESCRIPTION, 1 AS IS_DEFAULT, 10 AS SORT_ORDER FROM DUAL UNION ALL
+    SELECT 2,       'IEC_60304',            'IEC 60304',                   'Uluslararası IEC 60304 fiber renk standardı.',                     0,               20               FROM DUAL UNION ALL
+    SELECT 3,       'DIN_VDE_0888',         'DIN VDE 0888',                'Alman DIN VDE 0888 (Kırmızı-Yeşil-Mavi başlangıçlı) standardı.',    0,               30               FROM DUAL
+) s ON (t.ID = s.ID)
+WHEN NOT MATCHED THEN
+    INSERT (ID, CODE, NAME, DESCRIPTION, IS_DEFAULT, IS_ACTIVE, SORT_ORDER)
+    VALUES (s.ID, s.CODE, s.NAME, s.DESCRIPTION, s.IS_DEFAULT, 1, s.SORT_ORDER);
+
+-- 4. Seed TIA-598-D Color Codes (1..24, English 2-letter short codes; 13..24 striped)
+MERGE INTO FIBER_COLOR_CODE t USING (
+    SELECT 1 AS STANDARD_ID,  1 AS SEQ_NO, 'Mavi'         AS COLOR_NAME_TR, 'Blue'     AS COLOR_NAME_EN, 'BL' AS SHORT_CODE, '#2563EB' AS HEX_COLOR, '#FFFFFF' AS TEXT_COLOR, NULL      AS BORDER_COLOR, 0 AS HAS_STRIPE, NULL      AS STRIPE_COLOR FROM DUAL UNION ALL
+    SELECT 1,                 2,           'Turuncu',                       'Orange',                    'OR',               '#F97316',              '#111827',               NULL,                      0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                 3,           'Yeşil',                         'Green',                     'GR',               '#16A34A',              '#FFFFFF',               NULL,                      0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                 4,           'Kahverengi',                    'Brown',                     'BR',               '#78350F',              '#FFFFFF',               NULL,                      0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                 5,           'Gri',                           'Slate',                     'SL',               '#64748B',              '#FFFFFF',               NULL,                      0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                 6,           'Beyaz',                         'White',                     'WH',               '#F8FAFC',              '#111827',               '#9CA3AF',                 0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                 7,           'Kırmızı',                       'Red',                       'RD',               '#DC2626',              '#FFFFFF',               NULL,                      0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                 8,           'Siyah',                         'Black',                     'BK',               '#111827',              '#FFFFFF',               '#475569',                 0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                 9,           'Sarı',                          'Yellow',                    'YL',               '#FACC15',              '#111827',               '#CA8A04',                 0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                10,           'Mor',                           'Violet',                    'VI',               '#7C3AED',              '#FFFFFF',               NULL,                      0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                11,           'Pembe',                         'Rose',                      'RS',               '#F472B6',              '#111827',               NULL,                      0,               NULL                      FROM DUAL UNION ALL
+    SELECT 1,                12,           'Turkuaz',                       'Aqua',                      'AQ',               '#22D3EE',              '#111827',               '#0891B2',                 0,               NULL                      FROM DUAL UNION ALL
+    -- 13..24 Striped (Black dash/stripe overlay; #20 Black uses Yellow stripe)
+    SELECT 1,                13,           'Mavi (Çizgili)',                'Blue/Blk',                  'BL',               '#2563EB',              '#FFFFFF',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                14,           'Turuncu (Çizgili)',             'Orange/Blk',                'OR',               '#F97316',              '#111827',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                15,           'Yeşil (Çizgili)',               'Green/Blk',                 'GR',               '#16A34A',              '#FFFFFF',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                16,           'Kahverengi (Çizgili)',          'Brown/Blk',                 'BR',               '#78350F',              '#FFFFFF',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                17,           'Gri (Çizgili)',                 'Slate/Blk',                 'SL',               '#64748B',              '#FFFFFF',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                18,           'Beyaz (Çizgili)',               'White/Blk',                 'WH',               '#F8FAFC',              '#111827',               '#9CA3AF',                 1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                19,           'Kırmızı (Çizgili)',             'Red/Blk',                   'RD',               '#DC2626',              '#FFFFFF',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                20,           'Siyah (Sarı Çizgili)',          'Black/Yel',                 'BK',               '#111827',              '#FFFFFF',               '#475569',                 1,               '#FACC15'                 FROM DUAL UNION ALL
+    SELECT 1,                21,           'Sarı (Çizgili)',                'Yellow/Blk',                'YL',               '#FACC15',              '#111827',               '#CA8A04',                 1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                22,           'Mor (Çizgili)',                 'Violet/Blk',                'VI',               '#7C3AED',              '#FFFFFF',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                23,           'Pembe (Çizgili)',               'Rose/Blk',                  'RS',               '#F472B6',              '#111827',               NULL,                      1,               '#111827'                 FROM DUAL UNION ALL
+    SELECT 1,                24,           'Turkuaz (Çizgili)',             'Aqua/Blk',                  'AQ',               '#22D3EE',              '#111827',               '#0891B2',                 1,               '#111827'                 FROM DUAL
+) s ON (t.STANDARD_ID = s.STANDARD_ID AND t.SEQ_NO = s.SEQ_NO)
+WHEN NOT MATCHED THEN
+    INSERT (STANDARD_ID, SEQ_NO, COLOR_NAME_TR, COLOR_NAME_EN, SHORT_CODE, HEX_COLOR, TEXT_COLOR, BORDER_COLOR, HAS_STRIPE, STRIPE_COLOR)
+    VALUES (s.STANDARD_ID, s.SEQ_NO, s.COLOR_NAME_TR, s.COLOR_NAME_EN, s.SHORT_CODE, s.HEX_COLOR, s.TEXT_COLOR, s.BORDER_COLOR, s.HAS_STRIPE, s.STRIPE_COLOR);
+
+-- 5. Seed IEC 60304 Color Codes (1..12)
+MERGE INTO FIBER_COLOR_CODE t USING (
+    SELECT 2 AS STANDARD_ID,  1 AS SEQ_NO, 'Mavi'         AS COLOR_NAME_TR, 'Blue'       AS COLOR_NAME_EN, 'BL' AS SHORT_CODE, '#2563EB' AS HEX_COLOR, '#FFFFFF' AS TEXT_COLOR, NULL      AS BORDER_COLOR, 0 AS HAS_STRIPE, NULL AS STRIPE_COLOR FROM DUAL UNION ALL
+    SELECT 2,                 2,           'Turuncu',                       'Orange',                      'OR',               '#F97316',              '#111827',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                 3,           'Yeşil',                         'Green',                       'GR',               '#16A34A',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                 4,           'Kahverengi',                    'Brown',                       'BR',               '#78350F',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                 5,           'Gri',                           'Grey',                        'GY',               '#64748B',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                 6,           'Beyaz',                         'White',                       'WH',               '#F8FAFC',              '#111827',               '#9CA3AF',                 0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                 7,           'Kırmızı',                       'Red',                         'RD',               '#DC2626',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                 8,           'Siyah',                         'Black',                       'BK',               '#111827',              '#FFFFFF',               '#475569',                 0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                 9,           'Sarı',                          'Yellow',                      'YL',               '#FACC15',              '#111827',               '#CA8A04',                 0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                10,           'Mor',                           'Violet',                      'VI',               '#7C3AED',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                11,           'Pembe',                         'Pink',                        'PK',               '#F472B6',              '#111827',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 2,                12,           'Turkuaz',                       'Turquoise',                   'TQ',               '#22D3EE',              '#111827',               '#0891B2',                 0,               NULL                 FROM DUAL
+) s ON (t.STANDARD_ID = s.STANDARD_ID AND t.SEQ_NO = s.SEQ_NO)
+WHEN NOT MATCHED THEN
+    INSERT (STANDARD_ID, SEQ_NO, COLOR_NAME_TR, COLOR_NAME_EN, SHORT_CODE, HEX_COLOR, TEXT_COLOR, BORDER_COLOR, HAS_STRIPE, STRIPE_COLOR)
+    VALUES (s.STANDARD_ID, s.SEQ_NO, s.COLOR_NAME_TR, s.COLOR_NAME_EN, s.SHORT_CODE, s.HEX_COLOR, s.TEXT_COLOR, s.BORDER_COLOR, s.HAS_STRIPE, s.STRIPE_COLOR);
+
+-- 6. Seed DIN VDE 0888 Color Codes (1..12: Red, Green, Blue, Yellow, White, Grey, Brown, Violet, Turquoise, Black, Orange, Pink)
+MERGE INTO FIBER_COLOR_CODE t USING (
+    SELECT 3 AS STANDARD_ID,  1 AS SEQ_NO, 'Kırmızı'      AS COLOR_NAME_TR, 'Red'        AS COLOR_NAME_EN, 'RD' AS SHORT_CODE, '#DC2626' AS HEX_COLOR, '#FFFFFF' AS TEXT_COLOR, NULL      AS BORDER_COLOR, 0 AS HAS_STRIPE, NULL AS STRIPE_COLOR FROM DUAL UNION ALL
+    SELECT 3,                 2,           'Yeşil',                         'Green',                       'GR',               '#16A34A',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                 3,           'Mavi',                          'Blue',                        'BL',               '#2563EB',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                 4,           'Sarı',                          'Yellow',                      'YL',               '#FACC15',              '#111827',               '#CA8A04',                 0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                 5,           'Beyaz',                         'White',                       'WH',               '#F8FAFC',              '#111827',               '#9CA3AF',                 0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                 6,           'Gri',                           'Grey',                        'GY',               '#64748B',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                 7,           'Kahverengi',                    'Brown',                       'BR',               '#78350F',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                 8,           'Mor',                           'Violet',                      'VI',               '#7C3AED',              '#FFFFFF',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                 9,           'Turkuaz',                       'Turquoise',                   'TQ',               '#22D3EE',              '#111827',               '#0891B2',                 0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                10,           'Siyah',                         'Black',                       'BK',               '#111827',              '#FFFFFF',               '#475569',                 0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                11,           'Turuncu',                       'Orange',                      'OR',               '#F97316',              '#111827',               NULL,                      0,               NULL                 FROM DUAL UNION ALL
+    SELECT 3,                12,           'Pembe',                         'Pink',                        'PK',               '#F472B6',              '#111827',               NULL,                      0,               NULL                 FROM DUAL
+) s ON (t.STANDARD_ID = s.STANDARD_ID AND t.SEQ_NO = s.SEQ_NO)
+WHEN NOT MATCHED THEN
+    INSERT (STANDARD_ID, SEQ_NO, COLOR_NAME_TR, COLOR_NAME_EN, SHORT_CODE, HEX_COLOR, TEXT_COLOR, BORDER_COLOR, HAS_STRIPE, STRIPE_COLOR)
+    VALUES (s.STANDARD_ID, s.SEQ_NO, s.COLOR_NAME_TR, s.COLOR_NAME_EN, s.SHORT_CODE, s.HEX_COLOR, s.TEXT_COLOR, s.BORDER_COLOR, s.HAS_STRIPE, s.STRIPE_COLOR);
 
 COMMIT;
 

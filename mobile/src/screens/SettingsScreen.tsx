@@ -22,6 +22,7 @@ import { SIGNAL_GREEN } from '../theme/palettes';
 import { useTheme } from '../theme/ThemeContext';
 import {
   APP_COLOR_SCHEMES,
+  BUILD_ENFORCES_AUTH,
   isAuthSessionValid,
   PHOTO_QUALITY_PRESETS,
   PhotoQualityLevelName,
@@ -305,17 +306,25 @@ export const SettingsScreen: React.FC = () => {
       subtitle={`Aktif Kullanıcı: ${currentUsername} • ${userAccess.roleName}`}
       rightAction={
         <PillBadge
-          label={appConfig.authEnabled ? 'LDAP + SMS' : 'TEST MODU'}
+          label={appConfig.authEnabled ? 'AD • PKCE' : 'TEST MODU'}
           color={SIGNAL_GREEN}
         />
       }
     >
       <View style={styles.switchRow}>
-        <Text style={[styles.switchLabel, { color: colors.onSurface }]}>
-          Kimlik Doğrulama Zorunlu (Şifre + SMS)
-        </Text>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.switchLabel, { color: colors.onSurface }]}>
+            Kimlik Doğrulama Zorunlu (Active Directory • PKCE)
+          </Text>
+          {BUILD_ENFORCES_AUTH ? (
+            <Text style={[styles.infoLine, { color: colors.onSurfaceVariant, marginTop: 2 }]}>
+              Üretim derlemesinde zorunlu — kapatılamaz
+            </Text>
+          ) : null}
+        </View>
         <Switch
           value={appConfig.authEnabled}
+          disabled={BUILD_ENFORCES_AUTH}
           onValueChange={(v) => updateConfig((prev) => ({ ...prev, authEnabled: v }))}
         />
       </View>

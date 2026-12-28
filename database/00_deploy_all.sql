@@ -38,5 +38,6 @@ ALTER SESSION SET CURRENT_SCHEMA = &TARGET_SCHEMA;
 @@19_migration_geojson_status_version.sql
 @@20_migration_openiddict_and_security.sql
 @@22_migration_user_active_status.sql
+@@23_migration_fiber_splice_tracking.sql
 
 PROMPT === SİZ Deployment Completed Successfully on schema &TARGET_SCHEMA ===

@@ -146,9 +146,11 @@ export interface AppConfig {
   lastBootstrapSyncMillis: number | null;
 }
 
+export const BUILD_ENFORCES_AUTH = process.env.EXPO_PUBLIC_AUTH_ENABLED === 'true';
+
 export const DEFAULT_APP_CONFIG: AppConfig = {
   apiBaseUrl: (process.env.EXPO_PUBLIC_API_URL || 'https://cbstest.turktelekom.com.tr:30500').trim(),
-  authEnabled: process.env.EXPO_PUBLIC_AUTH_ENABLED === 'true',
+  authEnabled: BUILD_ENFORCES_AUTH,
   authSessionValidityHours: 16,
   authSmsOtpExpiryMinutes: 5,
   authMaxOtpAttempts: 5,
@@ -371,6 +373,7 @@ export interface UserAccessProfile {
   canViewAllInScope: boolean;
   canDeleteAnyInScope: boolean;
   canChangeRecordStatus?: boolean;
+  canAccessFiber?: boolean;
   allowedOrgUnitIds: number[];
   allowedViewTaskIds: number[];
 }

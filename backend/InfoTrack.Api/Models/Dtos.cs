@@ -91,6 +91,7 @@ public sealed class BootstrapResponseDto
     public List<TaskTypeDto> TaskTypes { get; set; } = [];
     public List<TaskDefinitionDto> Tasks { get; set; } = [];
     public List<RecordStatusDto> RecordStatuses { get; set; } = [];
+    public List<FiberColorStandardDto> FiberColorStandards { get; set; } = [];
     public UserAccessProfileDto? UserAccess { get; set; }
 }
 
@@ -169,6 +170,7 @@ public sealed class UserAccessProfileDto
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
+    public bool CanAccessFiber { get; set; } = false;
     public List<long> AllowedOrgUnitIds { get; set; } = [];
     public List<long> AllowedViewTaskIds { get; set; } = [];
 }
@@ -432,6 +434,7 @@ public sealed class RoleDto
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
+    public bool CanAccessFiber { get; set; } = false;
     public bool ShowDebugTabs { get; set; } = false;
     public bool IsActive { get; set; } = true;
 }
@@ -474,4 +477,5 @@ public sealed class AdminSnapshotDto
     public List<TaskDefinitionDto> Tasks { get; set; } = [];
     public List<TaskRoleAccessDto> TaskRoleAccess { get; set; } = [];
     public List<DropdownItemDto> DropdownItems { get; set; } = [];
+    public List<FiberColorStandardDto> FiberColorStandards { get; set; } = [];
 }

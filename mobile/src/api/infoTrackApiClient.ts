@@ -3,6 +3,11 @@ import * as Device from 'expo-device';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import {
+  DEFAULT_FIBER_COLOR_STANDARDS,
+  FiberColorStandard,
+  FiberEnclosureBundle,
+} from '../types/fiber';
+import {
   AppConfig,
   BatchSyncResult,
   buildPointGeoJson,
@@ -41,6 +46,7 @@ export interface BootstrapPayload {
   taskTypes: TaskType[];
   tasks: TaskDefinition[];
   recordStatuses: RecordStatusDef[];
+  fiberColorStandards: FiberColorStandard[];
   userAccess: UserAccessProfile | null;
 }
 
@@ -268,6 +274,31 @@ export class InfoTrackApiClient {
         }))
       : DEFAULT_RECORD_STATUSES;
 
+    const fiberColorStandards: FiberColorStandard[] =
+      Array.isArray(json.fiberColorStandards) && json.fiberColorStandards.length > 0
+        ? json.fiberColorStandards.map((s: any) => ({
+            id: Number(s.id ?? 1),
+            code: String(s.code || 'TIA_598_D'),
+            name: String(s.name || s.code || 'TIA-598-D'),
+            description: s.description ?? null,
+            isDefault: Boolean(s.isDefault ?? false),
+            sortOrder: Number(s.sortOrder ?? 0),
+            colors: Array.isArray(s.colors)
+              ? s.colors.map((c: any) => ({
+                  seqNo: Number(c.seqNo ?? 1),
+                  colorNameTr: String(c.colorNameTr ?? ''),
+                  colorNameEn: String(c.colorNameEn ?? ''),
+                  shortCode: String(c.shortCode ?? ''),
+                  hexColor: String(c.hexColor || '#2563EB'),
+                  textColor: String(c.textColor || '#FFFFFF'),
+                  borderColor: c.borderColor ?? null,
+                  hasStripe: Boolean(c.hasStripe ?? false),
+                  stripeColor: c.stripeColor ?? null,
+                }))
+              : [],
+          }))
+        : DEFAULT_FIBER_COLOR_STANDARDS;
+
     const userAccess: UserAccessProfile | null = json.userAccess
       ? {
           username: String(json.userAccess.username || 'TEST_USER'),
@@ -279,6 +310,7 @@ export class InfoTrackApiClient {
           canViewAllInScope: Boolean(json.userAccess.canViewAllInScope ?? true),
           canDeleteAnyInScope: Boolean(json.userAccess.canDeleteAnyInScope ?? false),
           canChangeRecordStatus: Boolean(json.userAccess.canChangeRecordStatus ?? false),
+          canAccessFiber: Boolean(json.userAccess.canAccessFiber ?? false),
           allowedOrgUnitIds: Array.isArray(json.userAccess.allowedOrgUnitIds)
             ? json.userAccess.allowedOrgUnitIds.map(Number)
             : [],
@@ -288,7 +320,7 @@ export class InfoTrackApiClient {
         }
       : null;
 
-    return { config, dropdownItems, taskTypes, tasks, recordStatuses, userAccess };
+    return { config, dropdownItems, taskTypes, tasks, recordStatuses, fiberColorStandards, userAccess };
   }
 
   async uploadRecordsBatch(
@@ -801,6 +833,79 @@ export class InfoTrackApiClient {
     }
 
     return result.uri;
+  }
+
+  // --- Fiber Splice & ODF Sync API ---
+  async syncFiberEnclosureBundle(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    bundle: FiberEnclosureBundle,
+    timeoutMs: number = 20000,
+  ): Promise<void> {
+    const payload = {
+      enclosureGuid: bundle.enclosureGuid,
+      code: bundle.code,
+      name: bundle.name,
+      enclosureType: bundle.enclosureType,
+      glandLayoutJson: bundle.glandLayoutJson ?? null,
+      latitude: bundle.latitude,
+      longitude: bundle.longitude,
+      geometryWkt: bundle.geometryWkt,
+      orgUnitId: bundle.orgUnitId,
+      username: bundle.username,
+      notes: bundle.notes ?? null,
+      capturedAt: new Date(bundle.capturedAtMillis).toISOString(),
+      updatedAt: new Date(bundle.updatedAtMillis).toISOString(),
+      cassettes: bundle.cassettes,
+      cables: bundle.cables,
+      midspanBreakouts: bundle.midspanBreakouts,
+      splitters: bundle.splitters,
+      odfBlocks: bundle.odfBlocks,
+      connections: bundle.connections.map((c) => ({
+        ...c,
+        createdAt: new Date(c.createdAtMillis).toISOString(),
+      })),
+      plannedConnections: bundle.plannedConnections,
+    };
+
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/fiber/enclosures/sync`,
+      {
+        method: 'POST',
+        headers: {
+          ...getClientHeaders(bearerToken, testUsername),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`Fiber senkronizasyon hatası (HTTP ${res.status}): ${text}`);
+    }
+  }
+
+  async deleteFiberEnclosure(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    enclosureGuid: string,
+    timeoutMs: number = 15000,
+  ): Promise<void> {
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/fiber/enclosures/${encodeURIComponent(enclosureGuid)}`,
+      {
+        method: 'DELETE',
+        headers: getClientHeaders(bearerToken, testUsername),
+      },
+      timeoutMs,
+    );
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Silme hatası (HTTP ${res.status}): ${text}`);
+    }
   }
 }
 

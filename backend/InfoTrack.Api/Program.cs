@@ -394,6 +394,7 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
     // Part 7: Single PL/SQL call returns only user-accessible tasks, fields, task types, org scope & debug override
     var (userAccess, taskTypes, tasks, userDebugOverride) = await repo.GetUserBootstrapAsync(effectiveUser, ct);
     var recordStatuses = await repo.GetRecordStatusesAsync(ct);
+    var fiberColorStandards = await repo.GetFiberColorStandardsAsync(ct);
     var typed = ConfigMapper.ToTypedConfig(rawConfigs, cfg, userDebugOverride);
 
     return Results.Ok(new BootstrapResponseDto
@@ -405,6 +406,7 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
         TaskTypes = taskTypes,
         Tasks = tasks,
         RecordStatuses = recordStatuses,
+        FiberColorStandards = fiberColorStandards,
         UserAccess = userAccess
     });
 });
@@ -768,6 +770,42 @@ api.MapPost("/fileupload/stub", (string? photoGuid, string? fileName) =>
     });
 });
 
+// --- Fiber Splice & ODF Tracking Endpoints (/api/v1/fiber/*) ---
+var fiberApi = api.MapGroup("/fiber");
+
+fiberApi.MapGet("/color-standards", async (IFieldRepository repo, CancellationToken ct) =>
+    Results.Ok(await repo.GetFiberColorStandardsAsync(ct)));
+
+fiberApi.MapGet("/enclosures", async (HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    var requestingUser = http.User.Identity?.Name ?? "TEST_USER";
+    return Results.Ok(await repo.GetFiberEnclosuresAsync(requestingUser, ct));
+});
+
+fiberApi.MapGet("/enclosures/{enclosureGuid}", async (string enclosureGuid, IFieldRepository repo, CancellationToken ct) =>
+{
+    var bundle = await repo.GetFiberEnclosureBundleAsync(enclosureGuid, ct);
+    return bundle is null ? Results.NotFound(new { error = "Ek kutusu / ODF bulunamadı." }) : Results.Ok(bundle);
+});
+
+fiberApi.MapPost("/enclosures/sync", async (FiberEnclosureBundleDto bundle, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(bundle.EnclosureGuid) || string.IsNullOrWhiteSpace(bundle.Name))
+        return Results.BadRequest(new { error = "EnclosureGuid ve Name gereklidir." });
+    var username = http.User.Identity?.Name ?? "TEST_USER";
+    var saved = await repo.UpsertFiberEnclosureBundleAsync(bundle, username, ct);
+    return Results.Ok(saved);
+}).RequireRateLimiting("sync");
+
+fiberApi.MapDelete("/enclosures/{enclosureGuid}", async (string enclosureGuid, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    var username = http.User.Identity?.Name ?? "TEST_USER";
+    var (deleted, forbidden) = await repo.DeleteFiberEnclosureAsync(enclosureGuid, username, ct);
+    if (forbidden)
+        return Results.Json(new { error = "Bu fiber kaydını yalnızca oluşturan kullanıcı veya yönetici silebilir." }, statusCode: StatusCodes.Status403Forbidden);
+    return Results.Ok(new { enclosureGuid, deleted });
+});
+
 // --- Admin Configuration Studio REST Endpoints (/api/v1/admin/*) ---
 var adminApi = api.MapGroup("/admin");
 
@@ -847,6 +885,12 @@ adminApi.MapPost("/dropdowns", async (DropdownItemDto item, IFieldRepository rep
 {
     await repo.UpsertDropdownItemAsync(item, ct);
     return Results.Ok(item);
+});
+
+adminApi.MapPost("/fiber-color-standards", async (FiberColorStandardDto standard, IFieldRepository repo, CancellationToken ct) =>
+{
+    await repo.UpsertFiberColorStandardAsync(standard, ct);
+    return Results.Ok(standard);
 });
 
 app.Run();

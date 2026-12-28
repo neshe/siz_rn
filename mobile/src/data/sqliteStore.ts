@@ -410,7 +410,11 @@ class SqliteFieldDataStore {
       const raw = await AsyncStorage.getItem(KEY_APP_CONFIG);
       if (!raw) return { ...DEFAULT_APP_CONFIG };
       const parsed = JSON.parse(raw);
-      return { ...DEFAULT_APP_CONFIG, ...parsed };
+      return {
+        ...DEFAULT_APP_CONFIG,
+        ...parsed,
+        ...(DEFAULT_APP_CONFIG.authEnabled ? { authEnabled: true } : {}),
+      };
     } catch {
       return { ...DEFAULT_APP_CONFIG };
     }
