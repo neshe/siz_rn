@@ -166,7 +166,7 @@ export class InfoTrackApiClient {
       appMinRequiredVersion: String(cfg.appMinRequiredVersion ?? '1.0.0'),
       appForceUpdate: Boolean(cfg.appForceUpdate ?? false),
       appUpdateMessage: String(
-        cfg.appUpdateMessage ?? 'Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
+        cfg.appUpdateMessage ?? 'Yeni ROTA sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
       ),
       appUpdateUrl: /^https?:\/\//i.test(String(cfg.appUpdateUrl ?? '').trim())
         ? String(cfg.appUpdateUrl).trim()
@@ -695,32 +695,32 @@ export class InfoTrackApiClient {
     photoGuid: string,
     localUri: string,
     fileName: string,
-    timeoutMs: number = 30000,
+    _timeoutMs: number = 30000,
   ): Promise<{ photoGuid: string; sha256: string; remoteUrl: string }> {
-    const formData = new FormData();
-    formData.append('photoGuid', photoGuid);
-    formData.append('file', {
-      uri: localUri,
-      name: fileName || `${photoGuid}.jpg`,
-      type: 'image/jpeg',
-    } as any);
+    // Use native FileSystem.uploadAsync (MULTIPART) instead of RN fetch+FormData
+    // to avoid Expo SDK 58 / RN 0.88 "Unsupported FormDataPart implementation" on Android.
+    const mimeType =
+      fileName && fileName.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
 
-    const res = await fetchWithTimeout(
+    const uploadRes = await FileSystem.uploadAsync(
       `${trimBaseUrl(baseUrl)}/api/v1/photos/upload`,
+      localUri,
       {
-        method: 'POST',
-        headers: {
-          ...getClientHeaders(bearerToken, testUsername),
+        httpMethod: 'POST',
+        uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+        fieldName: 'file',
+        mimeType,
+        parameters: {
+          photoGuid,
         },
-        body: formData,
+        headers: getClientHeaders(bearerToken, testUsername),
       },
-      timeoutMs,
     );
-    const text = await res.text();
-    if (!res.ok) {
-      throw new Error(`Fotoğraf yükleme hatası (HTTP ${res.status}): ${text}`);
+
+    if (uploadRes.status < 200 || uploadRes.status >= 300) {
+      throw new Error(`Fotoğraf yükleme hatası (HTTP ${uploadRes.status}): ${uploadRes.body}`);
     }
-    const resp = JSON.parse(text);
+    const resp = JSON.parse(uploadRes.body);
     return {
       photoGuid: String(resp.photoGuid ?? photoGuid),
       sha256: String(resp.sha256 ?? ''),
@@ -777,7 +777,7 @@ export class InfoTrackApiClient {
     photoGuid: string,
     fileName?: string,
   ): Promise<string> {
-    const cacheDir = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ''}siz_remote_photos/`;
+    const cacheDir = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ''}rota_remote_photos/`;
     const dirInfo = await FileSystem.getInfoAsync(cacheDir);
     if (!dirInfo.exists) {
       await FileSystem.makeDirectoryAsync(cacheDir, { intermediates: true });

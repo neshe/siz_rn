@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "SİZ",
-    "slug": "siz-saha-iz",
-    "scheme": "siz",
+    "name": "ROTA",
+    "slug": "rota-app",
+    "scheme": "rota",
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/siz-icon.jpeg",
@@ -18,7 +18,7 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Saha kayıtları için geo-etiketli fotoğraf çekmek amacıyla kamera izni gereklidir.",
         "NSLocationWhenInUseUsageDescription": "Fotoğraflara ve saha kayıtlarına hassas GPS konumu eklemek için konum izni gereklidir.",
-        "NSPhotoLibraryAddUsageDescription": "Çekilen saha fotoğraflarını cihaz galerisine (SIZ albümü) kaydetmek için izin gereklidir.",
+        "NSPhotoLibraryAddUsageDescription": "Çekilen saha fotoğraflarını cihaz galerisine (ROTA albümü) kaydetmek için izin gereklidir.",
         "NSPhotoLibraryUsageDescription": "Kaydedilen saha fotoğraflarını görüntülemek için fotoğraf arşivi izni gereklidir.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true

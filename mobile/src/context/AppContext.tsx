@@ -414,13 +414,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await localStore.updateRecordSyncStatus(guid, 'SYNCED', null);
       }
 
-      // If FileUpload is enabled, upload each synced record's photos through SİZ API's verified proxy
+      // If FileUpload is enabled, upload each synced record's photos through ROTA API's verified proxy
+      let uploadedPhotoCount = 0;
+      let failedPhotoCount = 0;
+      let lastPhotoError: string | null = null;
       if (cfg.fileUploadEnabled && resp.syncedGuids.length > 0) {
         for (const rec of pending) {
           if (!syncedSet.has(rec.recordGuid)) continue;
           for (const photo of rec.photos) {
             if (!photo.localUri) continue;
             try {
+              setActiveProgressText(`Fotoğraf yükleniyor (${uploadedPhotoCount + 1})...`);
               await apiClient.uploadVerifiedPhoto(
                 cfg.apiBaseUrl,
                 activeSession.accessToken,
@@ -430,18 +434,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 photo.fileName,
                 Math.max(30_000, cfg.httpReadTimeoutMs),
               );
-            } catch {
-              // Photo upload failure is logged server-side; record metadata stays synced
+              uploadedPhotoCount++;
+            } catch (photoErr: any) {
+              failedPhotoCount++;
+              lastPhotoError = photoErr?.message || 'Fotoğraf yüklenemedi.';
             }
           }
         }
       }
       const refreshed = await localStore.getAllFieldRecords();
       setSavedRecords(refreshed);
-      pushNotification(
-        `${resp.acceptedCount} kayıt sunucuya aktarıldı (fotoğraflar cihazda saklandı).`,
-        'success',
-      );
+      if (failedPhotoCount > 0) {
+        pushNotification(
+          `${resp.acceptedCount} kayıt aktarıldı; ${uploadedPhotoCount} fotoğraf yüklendi, ${failedPhotoCount} fotoğraf başarısız: ${lastPhotoError}`,
+          'warning',
+        );
+      } else if (cfg.fileUploadEnabled && uploadedPhotoCount > 0) {
+        pushNotification(
+          `${resp.acceptedCount} kayıt ve ${uploadedPhotoCount} fotoğraf sunucuya aktarıldı.`,
+          'success',
+        );
+      } else {
+        pushNotification(
+          `${resp.acceptedCount} kayıt sunucuya aktarıldı (fotoğraflar cihazda saklandı).`,
+          'success',
+        );
+      }
       void telemetryManager.logOperational({
         level: 'INFO',
         category: 'HTTP_SYNC',

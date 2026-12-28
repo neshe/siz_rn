@@ -345,7 +345,7 @@ export const SettingsScreen: React.FC = () => {
 
   const aboutCard = (
     <SectionCard title="Uygulama Bilgisi">
-      <PolicyRow label="Uygulama" value="SİZ — Sahanın İzi (React Native)" />
+      <PolicyRow label="Uygulama" value="ROTA (React Native)" />
       <PolicyRow label="Rol / Yetki" value={`${userAccess.roleName} (${userAccess.roleCode})`} />
       <PolicyRow
         label="Konum Kapsamı"

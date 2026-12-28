@@ -1,24 +1,24 @@
 -- =============================================================================
 -- Deploy-time target schema selector (SQL*Plus / SQLcl / SQL Developer / DBeaver)
--- Override before running:  DEFINE SIZ_SCHEMA = YOUR_SCHEMA
+-- Override before running:  DEFINE TARGET_SCHEMA = ROTA
 -- Or run master script:     @database/00_deploy_all.sql
 -- =============================================================================
-ALTER SESSION SET CURRENT_SCHEMA = &&SIZ_SCHEMA;
+ALTER SESSION SET CURRENT_SCHEMA = &&TARGET_SCHEMA;
 
 -- =============================================================================
 -- Migration Script 19:
---   1. Pure GeoJSON Geometry in SIZ_FIELD_RECORD.GEOMETRY_WKT (migrates existing WKT -> GeoJSON)
---   2. Lookup Table SIZ_RECORD_STATUS (CODE, NAME, COLOR_HEX, INCLUDE_IN_MOBILE_SYNC, SORT_ORDER)
---      + SIZ_FIELD_RECORD.RECORD_STATUS (default 'ACIK')
---      + SIZ_ROLE.CAN_CHANGE_RECORD_STATUS (1 for ADMIN, 0 for others)
---   3. SIZ_APP_CONFIG keys:
+--   1. Pure GeoJSON Geometry in FIELD_RECORD.GEOMETRY_WKT (migrates existing WKT -> GeoJSON)
+--   2. Lookup Table RECORD_STATUS (CODE, NAME, COLOR_HEX, INCLUDE_IN_MOBILE_SYNC, SORT_ORDER)
+--      + FIELD_RECORD.RECORD_STATUS (default 'ACIK')
+--      + ROLE.CAN_CHANGE_RECORD_STATUS (1 for ADMIN, 0 for others)
+--   3. APP_CONFIG keys:
 --      - MAP_NEARBY_DAYS_WINDOW (default '30', 0 = unlimited)
 --      - APP_MIN_REQUIRED_VERSION (default '1.0.0')
 --      - APP_FORCE_UPDATE (default 'false')
 --      - APP_UPDATE_MESSAGE
 --      - APP_UPDATE_URL
---   4. Updated PKG_SIZ:
---      - GET_NEARBY_RECORDS filters by SIZ_RECORD_STATUS.INCLUDE_IN_MOBILE_SYNC = 1
+--   4. Updated PKG_FIELD_TRACK:
+--      - GET_NEARBY_RECORDS filters by RECORD_STATUS.INCLUDE_IN_MOBILE_SYNC = 1
 --        AND MAP_NEARBY_DAYS_WINDOW (default 30 days)
 --      - GET_USER_BOOTSTRAP returns CanChangeRecordStatus
 --      - UPDATE_RECORD_STATUS enforces CAN_CHANGE_RECORD_STATUS = 1 + CONNECT BY org scope
@@ -26,28 +26,28 @@ ALTER SESSION SET CURRENT_SCHEMA = &&SIZ_SCHEMA;
 -- Safe/Idempotent: can be re-run safely on existing Oracle 19c+ databases.
 -- =============================================================================
 
--- 1. Create SIZ_RECORD_STATUS lookup table (replaces fragile comma-separated config)
+-- 1. Create RECORD_STATUS lookup table (replaces fragile comma-separated config)
 DECLARE
     v_cnt NUMBER;
 BEGIN
-    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_RECORD_STATUS';
+    SELECT COUNT(*) INTO v_cnt FROM all_tables WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'RECORD_STATUS';
     IF v_cnt = 0 THEN
         EXECUTE IMMEDIATE '
-            CREATE TABLE SIZ_RECORD_STATUS (
+            CREATE TABLE RECORD_STATUS (
                 CODE                   VARCHAR2(30)  PRIMARY KEY,
                 NAME                   VARCHAR2(80)  NOT NULL,
                 COLOR_HEX              VARCHAR2(16)  DEFAULT ''#0284C7'' NOT NULL,
                 INCLUDE_IN_MOBILE_SYNC NUMBER(1)     DEFAULT 1 NOT NULL,
                 SORT_ORDER             NUMBER(10)    DEFAULT 0 NOT NULL,
                 IS_ACTIVE              NUMBER(1)     DEFAULT 1 NOT NULL,
-                CONSTRAINT CK_SIZ_REC_STAT_SYNC CHECK (INCLUDE_IN_MOBILE_SYNC IN (0, 1)),
-                CONSTRAINT CK_SIZ_REC_STAT_ACT  CHECK (IS_ACTIVE IN (0, 1))
+                CONSTRAINT CK_REC_STAT_SYNC CHECK (INCLUDE_IN_MOBILE_SYNC IN (0, 1)),
+                CONSTRAINT CK_REC_STAT_ACT  CHECK (IS_ACTIVE IN (0, 1))
             )';
     END IF;
 END;
 /
 
-MERGE INTO SIZ_RECORD_STATUS t USING (
+MERGE INTO RECORD_STATUS t USING (
     SELECT 'ACIK'       AS CODE, 'Açık'       AS NAME, '#0284C7' AS COLOR_HEX, 1 AS INCLUDE_IN_MOBILE_SYNC, 10 AS SORT_ORDER FROM DUAL UNION ALL
     SELECT 'ISLEMDE',            'İşlemde',            '#F59E0B',              1,                           20               FROM DUAL UNION ALL
     SELECT 'TAMAMLANDI',         'Tamamlandı',         '#10B981',              1,                           30               FROM DUAL UNION ALL
@@ -57,36 +57,36 @@ WHEN NOT MATCHED THEN
     INSERT (CODE, NAME, COLOR_HEX, INCLUDE_IN_MOBILE_SYNC, SORT_ORDER, IS_ACTIVE)
     VALUES (s.CODE, s.NAME, s.COLOR_HEX, s.INCLUDE_IN_MOBILE_SYNC, s.SORT_ORDER, 1);
 
--- 2. Add RECORD_STATUS to SIZ_FIELD_RECORD & CAN_CHANGE_RECORD_STATUS to SIZ_ROLE
+-- 2. Add RECORD_STATUS to FIELD_RECORD & CAN_CHANGE_RECORD_STATUS to ROLE
 DECLARE
     v_cnt NUMBER;
 BEGIN
     SELECT COUNT(*) INTO v_cnt
-    FROM all_tab_columns WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_FIELD_RECORD' AND column_name = 'RECORD_STATUS';
+    FROM all_tab_columns WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'FIELD_RECORD' AND column_name = 'RECORD_STATUS';
     IF v_cnt = 0 THEN
-        EXECUTE IMMEDIATE 'ALTER TABLE SIZ_FIELD_RECORD ADD (RECORD_STATUS VARCHAR2(30) DEFAULT ''ACIK'' NOT NULL)';
+        EXECUTE IMMEDIATE 'ALTER TABLE FIELD_RECORD ADD (RECORD_STATUS VARCHAR2(30) DEFAULT ''ACIK'' NOT NULL)';
     END IF;
 
     SELECT COUNT(*) INTO v_cnt
-    FROM all_constraints WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_FIELD_RECORD' AND constraint_name = 'FK_SIZ_REC_REC_STATUS';
+    FROM all_constraints WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'FIELD_RECORD' AND constraint_name = 'FK_REC_REC_STATUS';
     IF v_cnt = 0 THEN
-        EXECUTE IMMEDIATE 'ALTER TABLE SIZ_FIELD_RECORD ADD CONSTRAINT FK_SIZ_REC_REC_STATUS FOREIGN KEY (RECORD_STATUS) REFERENCES SIZ_RECORD_STATUS (CODE)';
+        EXECUTE IMMEDIATE 'ALTER TABLE FIELD_RECORD ADD CONSTRAINT FK_REC_REC_STATUS FOREIGN KEY (RECORD_STATUS) REFERENCES RECORD_STATUS (CODE)';
     END IF;
 
     SELECT COUNT(*) INTO v_cnt
-    FROM all_tab_columns WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'SIZ_ROLE' AND column_name = 'CAN_CHANGE_RECORD_STATUS';
+    FROM all_tab_columns WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND table_name = 'ROLE' AND column_name = 'CAN_CHANGE_RECORD_STATUS';
     IF v_cnt = 0 THEN
-        EXECUTE IMMEDIATE 'ALTER TABLE SIZ_ROLE ADD (CAN_CHANGE_RECORD_STATUS NUMBER(1) DEFAULT 0 NOT NULL)';
+        EXECUTE IMMEDIATE 'ALTER TABLE ROLE ADD (CAN_CHANGE_RECORD_STATUS NUMBER(1) DEFAULT 0 NOT NULL)';
     END IF;
 END;
 /
 
 -- Grant CAN_CHANGE_RECORD_STATUS = 1 to ADMIN role by default
-UPDATE SIZ_ROLE SET CAN_CHANGE_RECORD_STATUS = 1 WHERE UPPER(CODE) = 'ADMIN';
+UPDATE ROLE SET CAN_CHANGE_RECORD_STATUS = 1 WHERE UPPER(CODE) = 'ADMIN';
 
--- 3. Migrate existing WKT / lat-lon values in SIZ_FIELD_RECORD.GEOMETRY_WKT to pure GeoJSON Geometry
+-- 3. Migrate existing WKT / lat-lon values in FIELD_RECORD.GEOMETRY_WKT to pure GeoJSON Geometry
 --    Format: {"type":"Point","coordinates":[lon,lat]}
-UPDATE SIZ_FIELD_RECORD
+UPDATE FIELD_RECORD
 SET GEOMETRY_TYPE = NVL(GEOMETRY_TYPE, 'POINT'),
     GEOMETRY_WKT  = '{"type":"Point","coordinates":[' ||
         TO_CHAR(LONGITUDE, 'FM9990.0999999', 'NLS_NUMERIC_CHARACTERS=''.,''') || ',' ||
@@ -95,8 +95,8 @@ WHERE LATITUDE IS NOT NULL
   AND LONGITUDE IS NOT NULL
   AND (GEOMETRY_WKT IS NULL OR SUBSTR(TRIM(DBMS_LOB.SUBSTR(GEOMETRY_WKT, 10, 1)), 1, 1) <> '{');
 
--- 4. Seed SIZ_APP_CONFIG keys for Time Window & App Version Control
-MERGE INTO SIZ_APP_CONFIG t USING (
+-- 4. Seed APP_CONFIG keys for Time Window & App Version Control
+MERGE INTO APP_CONFIG t USING (
     SELECT 'MAP_NEARBY_DAYS_WINDOW'   AS CONFIG_KEY, '30'    AS CONFIG_VALUE, 'INT'    AS VALUE_TYPE, 'MAP'     AS CATEGORY, 'Haritada listelenecek son kaç günlük kayıtlar (0 = sınırsız, varsayılan 30 gün).' AS DESCRIPTION FROM DUAL UNION ALL
     SELECT 'APP_MIN_REQUIRED_VERSION',               '1.0.0',                 'STRING',               'VERSION',             'Uygulamanın çalışması için gereken minimum sürüm (SemVer, ör. 1.0.20).'             FROM DUAL UNION ALL
     SELECT 'APP_FORCE_UPDATE',                       'false',                 'BOOL',                 'VERSION',             'true ise eski sürümlerde uygulama kullanımı engellenir; false ise uyarı gösterilir.' FROM DUAL UNION ALL
@@ -109,8 +109,8 @@ WHEN NOT MATCHED THEN
 
 COMMIT;
 
--- 5. Update PKG_SIZ Specification (adds UPDATE_RECORD_STATUS, status/days filtering, CanChangeRecordStatus)
-CREATE OR REPLACE PACKAGE PKG_SIZ AS
+-- 5. Update PKG_FIELD_TRACK Specification (adds UPDATE_RECORD_STATUS, status/days filtering, CanChangeRecordStatus)
+CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
 
     FUNCTION FORMAT_DROPDOWN_PATH_LABEL (
         p_dropdown_path_json IN CLOB,
@@ -140,7 +140,7 @@ CREATE OR REPLACE PACKAGE PKG_SIZ AS
         o_owner_username OUT VARCHAR2
     );
 
-    -- Update business RECORD_STATUS (requires SIZ_ROLE.CAN_CHANGE_RECORD_STATUS = 1 + org scope)
+    -- Update business RECORD_STATUS (requires ROLE.CAN_CHANGE_RECORD_STATUS = 1 + org scope)
     PROCEDURE UPDATE_RECORD_STATUS (
         p_record_guid   IN  VARCHAR2,
         p_username      IN  VARCHAR2,
@@ -188,11 +188,11 @@ CREATE OR REPLACE PACKAGE PKG_SIZ AS
         o_message             OUT VARCHAR2
     );
 
-END PKG_SIZ;
+END PKG_FIELD_TRACK;
 /
 
--- 6. Update PKG_SIZ Body
-CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
+-- 6. Update PKG_FIELD_TRACK Body
+CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
 
     FUNCTION FORMAT_DROPDOWN_PATH_LABEL (
         p_dropdown_path_json IN CLOB,
@@ -277,11 +277,11 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         v_limit          NUMBER := LEAST(500, GREATEST(1, NVL(p_limit, 200)));
         v_days_window    NUMBER := 30;
     BEGIN
-        -- Read MAP_NEARBY_DAYS_WINDOW from SIZ_APP_CONFIG (0 = unlimited, default 30 days)
+        -- Read MAP_NEARBY_DAYS_WINDOW from APP_CONFIG (0 = unlimited, default 30 days)
         BEGIN
             SELECT NVL(TO_NUMBER(TRIM(CONFIG_VALUE)), 30)
             INTO v_days_window
-            FROM SIZ_APP_CONFIG
+            FROM APP_CONFIG
             WHERE CONFIG_KEY = 'MAP_NEARBY_DAYS_WINDOW';
         EXCEPTION
             WHEN OTHERS THEN
@@ -291,9 +291,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT r.ID, o.ID, r.CAN_VIEW_ALL_IN_SCOPE
             INTO v_role_id, v_org_unit_id, v_can_view_all
-            FROM SIZ_USER_ROLE_SCOPE urs
-            INNER JOIN SIZ_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN SIZ_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
+            FROM USER_ROLE_SCOPE urs
+            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
+            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
             WHERE UPPER(urs.USERNAME) = UPPER(v_user)
               AND urs.IS_ACTIVE = 1
             FETCH FIRST 1 ROWS ONLY;
@@ -318,7 +318,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         OPEN o_records FOR
             WITH allowed_orgs AS (
                 SELECT ID
-                FROM SIZ_ORG_UNIT
+                FROM ORG_UNIT
                 WHERE IS_ACTIVE = 1
                   AND v_has_scope = 1
                 START WITH ID = v_org_unit_id
@@ -326,7 +326,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
             ),
             allowed_tasks AS (
                 SELECT DISTINCT TASK_ID
-                FROM SIZ_TASK_ROLE_ACCESS
+                FROM TASK_ROLE_ACCESS
                 WHERE v_has_scope = 1
                   AND ROLE_ID = v_role_id
                   AND CAN_VIEW = 1
@@ -344,7 +344,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                     r.LEVEL2_ITEM_ID                   AS Level2ItemId,
                     r.LEVEL3_ITEM_ID                   AS Level3ItemId,
                     r.SELECTED_ITEM_ID                 AS SelectedItemId,
-                    PKG_SIZ.FORMAT_DROPDOWN_PATH_LABEL(r.DROPDOWN_PATH_JSON, r.TASK_NAME) AS DropdownPathLabel,
+                    PKG_FIELD_TRACK.FORMAT_DROPDOWN_PATH_LABEL(r.DROPDOWN_PATH_JSON, r.TASK_NAME) AS DropdownPathLabel,
                     r.DROPDOWN_PATH_JSON               AS DropdownPathJson,
                     r.DYNAMIC_VALUES_JSON              AS DynamicValuesJson,
                     NVL(r.NOTES, '')                   AS Notes,
@@ -364,15 +364,15 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                     r.SYNCED_AT                        AS SyncedAtUtc,
                     NVL(r.STATUS, 'SUBMITTED')         AS Status,
                     NVL(r.RECORD_STATUS, 'ACIK')       AS RecordStatus,
-                    (SELECT COUNT(*) FROM SIZ_FIELD_PHOTO p
+                    (SELECT COUNT(*) FROM FIELD_PHOTO p
                       WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PhotoCount,
                     CASE
                         WHEN v_has_center = 1 THEN
-                            ROUND(PKG_SIZ.HAVERSINE_METERS(p_latitude, p_longitude, r.LATITUDE, r.LONGITUDE), 1)
+                            ROUND(PKG_FIELD_TRACK.HAVERSINE_METERS(p_latitude, p_longitude, r.LATITUDE, r.LONGITUDE), 1)
                         ELSE NULL
                     END AS DistanceMeters
-                FROM SIZ_FIELD_RECORD r
-                LEFT JOIN SIZ_RECORD_STATUS rs ON rs.CODE = NVL(r.RECORD_STATUS, 'ACIK')
+                FROM FIELD_RECORD r
+                LEFT JOIN RECORD_STATUS rs ON rs.CODE = NVL(r.RECORD_STATUS, 'ACIK')
                 WHERE r.IS_DELETED = 0
                   AND NVL(rs.INCLUDE_IN_MOBILE_SYNC, 1) = 1
                   AND (v_days_window <= 0 OR r.CAPTURED_AT >= SYSTIMESTAMP - NUMTODSINTERVAL(v_days_window, 'DAY'))
@@ -388,7 +388,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                                 v_has_scope = 0
                                 OR NVL(
                                     r.ORG_UNIT_ID,
-                                    (SELECT urs2.ORG_UNIT_ID FROM SIZ_USER_ROLE_SCOPE urs2
+                                    (SELECT urs2.ORG_UNIT_ID FROM USER_ROLE_SCOPE urs2
                                       WHERE UPPER(urs2.USERNAME) = UPPER(r.USERNAME)
                                         AND urs2.IS_ACTIVE = 1
                                       FETCH FIRST 1 ROWS ONLY)
@@ -423,7 +423,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT USERNAME, ORG_UNIT_ID
             INTO o_owner_username, v_rec_org_id
-            FROM SIZ_FIELD_RECORD
+            FROM FIELD_RECORD
             WHERE RECORD_GUID = p_record_guid
               AND IS_DELETED = 0
             FOR UPDATE;
@@ -440,9 +440,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
             BEGIN
                 SELECT r.CAN_DELETE_ANY_IN_SCOPE, o.ID
                 INTO v_can_del_any, v_user_org_id
-                FROM SIZ_USER_ROLE_SCOPE urs
-                INNER JOIN SIZ_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-                INNER JOIN SIZ_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
+                FROM USER_ROLE_SCOPE urs
+                INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
+                INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
                 WHERE UPPER(urs.USERNAME) = UPPER(NVL(p_username, ''))
                   AND urs.IS_ACTIVE = 1
                 FETCH FIRST 1 ROWS ONLY;
@@ -453,7 +453,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                     ELSE
                         SELECT COUNT(*)
                         INTO v_in_subtree
-                        FROM SIZ_ORG_UNIT
+                        FROM ORG_UNIT
                         WHERE IS_ACTIVE = 1
                           AND ID = v_rec_org_id
                         START WITH ID = v_user_org_id
@@ -476,11 +476,11 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
             RETURN;
         END IF;
 
-        UPDATE SIZ_FIELD_RECORD
+        UPDATE FIELD_RECORD
         SET IS_DELETED = 1, DELETED_AT = SYSTIMESTAMP
         WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0;
 
-        UPDATE SIZ_FIELD_PHOTO
+        UPDATE FIELD_PHOTO
         SET IS_DELETED = 1, DELETED_AT = SYSTIMESTAMP
         WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0;
 
@@ -502,7 +502,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         v_stat_code    VARCHAR2(30) := UPPER(TRIM(NVL(p_record_status, '')));
     BEGIN
         SELECT COUNT(*) INTO v_valid_stat
-        FROM SIZ_RECORD_STATUS
+        FROM RECORD_STATUS
         WHERE CODE = v_stat_code AND IS_ACTIVE = 1;
 
         IF v_valid_stat = 0 THEN
@@ -513,7 +513,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT ORG_UNIT_ID
             INTO v_rec_org_id
-            FROM SIZ_FIELD_RECORD
+            FROM FIELD_RECORD
             WHERE RECORD_GUID = p_record_guid
               AND IS_DELETED = 0
             FOR UPDATE;
@@ -526,9 +526,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT NVL(r.CAN_CHANGE_RECORD_STATUS, 0), o.ID
             INTO v_can_change, v_user_org_id
-            FROM SIZ_USER_ROLE_SCOPE urs
-            INNER JOIN SIZ_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN SIZ_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
+            FROM USER_ROLE_SCOPE urs
+            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
+            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
             WHERE UPPER(urs.USERNAME) = UPPER(NVL(p_username, ''))
               AND urs.IS_ACTIVE = 1
             FETCH FIRST 1 ROWS ONLY;
@@ -540,7 +540,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         IF v_can_change = 1 AND v_rec_org_id IS NOT NULL THEN
             SELECT COUNT(*)
             INTO v_in_subtree
-            FROM SIZ_ORG_UNIT
+            FROM ORG_UNIT
             WHERE IS_ACTIVE = 1
               AND ID = v_rec_org_id
             START WITH ID = v_user_org_id
@@ -557,7 +557,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
             RETURN;
         END IF;
 
-        UPDATE SIZ_FIELD_RECORD
+        UPDATE FIELD_RECORD
         SET RECORD_STATUS = v_stat_code
         WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0;
 
@@ -587,7 +587,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT OTP_HASH, EXPIRES_AT, VERIFIED_AT, ATTEMPT_COUNT, PHONE_NUMBER
             INTO v_db_hash, v_otp_exp, v_verified_at, v_attempts, o_phone_number
-            FROM SIZ_SMS_OTP
+            FROM SMS_OTP
             WHERE OTP_ID = p_otp_id
               AND UPPER(USERNAME) = UPPER(p_username)
             FOR UPDATE;
@@ -616,7 +616,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         END IF;
 
         IF v_db_hash <> p_otp_hash THEN
-            UPDATE SIZ_SMS_OTP
+            UPDATE SMS_OTP
             SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1
             WHERE OTP_ID = p_otp_id;
             COMMIT;
@@ -624,13 +624,13 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
             RETURN;
         END IF;
 
-        UPDATE SIZ_SMS_OTP
+        UPDATE SMS_OTP
         SET VERIFIED_AT = SYSTIMESTAMP
         WHERE OTP_ID = p_otp_id;
 
         o_expires_at := SYSTIMESTAMP + NUMTODSINTERVAL(v_val_hrs, 'HOUR');
 
-        INSERT INTO SIZ_AUTH_SESSION (
+        INSERT INTO AUTH_SESSION (
             SESSION_GUID, USERNAME, DISPLAY_NAME, PHONE_NUMBER, DEVICE_ID, EXPIRES_AT
         ) VALUES (
             p_session_guid, p_username, p_username, o_phone_number, p_device_id, o_expires_at
@@ -650,7 +650,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
             RETURN;
         END IF;
 
-        MERGE INTO SIZ_SYSTEM_LOG t
+        MERGE INTO SYSTEM_LOG t
         USING (
             SELECT
                 jt.log_guid,
@@ -759,9 +759,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                 v_role_id, v_role_code, v_role_name, v_can_view_all, v_can_del_any,
                 v_can_chg_stat, v_show_debug,
                 v_org_unit_id, v_org_scope_type, v_org_name
-            FROM SIZ_USER_ROLE_SCOPE urs
-            INNER JOIN SIZ_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN SIZ_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
+            FROM USER_ROLE_SCOPE urs
+            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
+            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
             WHERE UPPER(urs.USERNAME) = UPPER(v_user)
               AND urs.IS_ACTIVE = 1
             FETCH FIRST 1 ROWS ONLY;
@@ -774,7 +774,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT SHOW_DEBUG_TABS
             INTO v_show_debug
-            FROM SIZ_USER_CONFIG
+            FROM USER_CONFIG
             WHERE UPPER(USERNAME) = UPPER(v_user)
             FETCH FIRST 1 ROWS ONLY;
         EXCEPTION
@@ -798,7 +798,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
 
         OPEN o_allowed_orgs FOR
             SELECT ID AS OrgUnitId
-            FROM SIZ_ORG_UNIT
+            FROM ORG_UNIT
             WHERE IS_ACTIVE = 1
               AND v_has_scope = 1
             START WITH ID = v_org_unit_id
@@ -806,7 +806,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
 
         OPEN o_allowed_view_tasks FOR
             SELECT DISTINCT TASK_ID AS TaskId
-            FROM SIZ_TASK_ROLE_ACCESS
+            FROM TASK_ROLE_ACCESS
             WHERE v_has_scope = 1
               AND ROLE_ID = v_role_id
               AND CAN_VIEW = 1
@@ -820,14 +820,14 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                 tt.COLOR_HEX  AS ColorHex,
                 NVL(tt.ICON_CODE, CASE WHEN UPPER(tt.CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END) AS IconCode,
                 tt.SORT_ORDER AS SortOrder
-            FROM SIZ_TASK_TYPE tt
+            FROM TASK_TYPE tt
             WHERE tt.IS_ACTIVE = 1
               AND (
                   v_has_scope = 0
                   OR EXISTS (
                       SELECT 1
-                      FROM SIZ_TASK_DEFINITION t
-                      INNER JOIN SIZ_TASK_ROLE_ACCESS tra
+                      FROM TASK_DEFINITION t
+                      INNER JOIN TASK_ROLE_ACCESS tra
                           ON tra.TASK_ID = t.ID
                          AND tra.ROLE_ID = v_role_id
                          AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = v_org_unit_id)
@@ -854,9 +854,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                 t.SORT_ORDER       AS SortOrder,
                 CASE WHEN v_has_scope = 1 THEN NVL(tra.CAN_CREATE, 1) ELSE 1 END AS CanCreate,
                 CASE WHEN v_has_scope = 1 THEN NVL(tra.CAN_VIEW, 1)   ELSE 1 END AS CanView
-            FROM SIZ_TASK_DEFINITION t
-            INNER JOIN SIZ_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
-            LEFT JOIN SIZ_TASK_ROLE_ACCESS tra
+            FROM TASK_DEFINITION t
+            INNER JOIN TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
+            LEFT JOIN TASK_ROLE_ACCESS tra
                 ON v_has_scope = 1
                AND tra.TASK_ID = t.ID
                AND tra.ROLE_ID = v_role_id
@@ -883,13 +883,13 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
                 f.VISIBLE_WHEN_VALUE AS VisibleWhenValue,
                 f.MIN_VALUE          AS MinValue,
                 f.MAX_VALUE          AS MaxValue
-            FROM SIZ_TASK_FIELD f
+            FROM TASK_FIELD f
             WHERE f.IS_ACTIVE = 1
               AND f.TASK_ID IN (
                   SELECT t.ID
-                  FROM SIZ_TASK_DEFINITION t
-                  INNER JOIN SIZ_TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
-                  LEFT JOIN SIZ_TASK_ROLE_ACCESS tra
+                  FROM TASK_DEFINITION t
+                  INNER JOIN TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
+                  LEFT JOIN TASK_ROLE_ACCESS tra
                       ON v_has_scope = 1
                      AND tra.TASK_ID = t.ID
                      AND tra.ROLE_ID = v_role_id
@@ -963,7 +963,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT UPPER(TRIM(CONFIG_VALUE))
             INTO v_mode
-            FROM SIZ_APP_CONFIG
+            FROM APP_CONFIG
             WHERE CONFIG_KEY = 'SERVER_VALIDATION_MODE';
             IF v_mode NOT IN ('WARN', 'STRICT') THEN
                 v_mode := 'WARN';
@@ -984,7 +984,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT MIN_PHOTO_COUNT, IS_ACTIVE
             INTO v_min_photos, v_task_active
-            FROM SIZ_TASK_DEFINITION
+            FROM TASK_DEFINITION
             WHERE ID = p_task_id;
         EXCEPTION
             WHEN NO_DATA_FOUND THEN
@@ -999,9 +999,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         BEGIN
             SELECT r.ID, o.ID
             INTO v_role_id, v_org_unit_id
-            FROM SIZ_USER_ROLE_SCOPE urs
-            INNER JOIN SIZ_ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN SIZ_ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
+            FROM USER_ROLE_SCOPE urs
+            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
+            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
             WHERE UPPER(urs.USERNAME) = UPPER(NVL(p_username, ''))
               AND urs.IS_ACTIVE = 1
             FETCH FIRST 1 ROWS ONLY;
@@ -1014,7 +1014,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         IF v_has_scope = 1 THEN
             SELECT COUNT(*)
             INTO v_can_create
-            FROM SIZ_TASK_ROLE_ACCESS tra
+            FROM TASK_ROLE_ACCESS tra
             WHERE tra.TASK_ID = p_task_id
               AND tra.ROLE_ID = v_role_id
               AND tra.CAN_CREATE = 1
@@ -1031,14 +1031,14 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
 
         FOR fld IN (
             SELECT ID, CODE, LABEL, FIELD_TYPE, IS_REQUIRED, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE
-            FROM SIZ_TASK_FIELD
+            FROM TASK_FIELD
             WHERE TASK_ID = p_task_id AND IS_ACTIVE = 1
             ORDER BY SORT_ORDER ASC, ID ASC
         ) LOOP
             v_visible := TRUE;
             IF fld.PARENT_FIELD_ID IS NOT NULL AND fld.VISIBLE_WHEN_VALUE IS NOT NULL THEN
                 BEGIN
-                    SELECT CODE INTO v_parent_code FROM SIZ_TASK_FIELD WHERE ID = fld.PARENT_FIELD_ID;
+                    SELECT CODE INTO v_parent_code FROM TASK_FIELD WHERE ID = fld.PARENT_FIELD_ID;
                     v_parent_val := get_json_field_val(v_parent_code);
                     IF v_parent_val IS NULL OR INSTR(UPPER(v_parent_val), UPPER(TRIM(fld.VISIBLE_WHEN_VALUE))) = 0 THEN
                         v_visible := FALSE;
@@ -1093,7 +1093,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         ELSE
             o_is_valid := 1;
             BEGIN
-                INSERT INTO SIZ_SYSTEM_LOG (
+                INSERT INTO SYSTEM_LOG (
                     LOG_GUID, SOURCE, LAYER, LOG_LEVEL, CATEGORY, EVENT_NAME,
                     MESSAGE, USERNAME, OCCURRED_AT, RECEIVED_AT
                 ) VALUES (
@@ -1108,5 +1108,5 @@ CREATE OR REPLACE PACKAGE BODY PKG_SIZ AS
         END IF;
     END VALIDATE_FIELD_RECORD;
 
-END PKG_SIZ;
+END PKG_FIELD_TRACK;
 /

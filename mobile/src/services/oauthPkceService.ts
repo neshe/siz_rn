@@ -4,8 +4,8 @@ import { AuthSessionState } from '../types/field';
 
 WebBrowser.maybeCompleteAuthSession();
 
-const CLIENT_ID = 'siz-mobile';
-const SCOPES = ['openid', 'profile', 'offline_access', 'siz_api'];
+const CLIENT_ID = 'rota-mobile';
+const SCOPES = ['openid', 'profile', 'offline_access', 'rota_api'];
 
 function trimBaseUrl(apiBaseUrl: string): string {
   return apiBaseUrl.trim().replace(/\/+$/, '');
@@ -53,7 +53,7 @@ export const oauthPkceService = {
     };
 
     const redirectUri = AuthSession.makeRedirectUri({
-      scheme: 'siz',
+      scheme: 'rota',
       path: 'callback',
     });
 
@@ -90,11 +90,19 @@ export const oauthPkceService = {
       code_verifier: request.codeVerifier ?? '',
     });
 
-    const tokenResp = await fetch(`${base}/connect/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: form.toString(),
-    });
+    let tokenResp: Response;
+    try {
+      tokenResp = await fetch(`${base}/connect/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      });
+    } catch (fetchErr: any) {
+      return {
+        ok: false,
+        error: `Token isteği başarısız (${base}/connect/token): ${fetchErr?.message || 'Ağ/SSL hatası'}`,
+      };
+    }
 
     const tokenJson = await tokenResp.json().catch(() => ({}));
     if (!tokenResp.ok || !tokenJson?.access_token) {

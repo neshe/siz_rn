@@ -4,7 +4,7 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 namespace InfoTrack.Api.Auth;
 
 /// <summary>
-/// Ensures the public PKCE mobile client ('siz-mobile') and 'siz_api' scope exist in OpenIddict on startup.
+/// Ensures the public PKCE mobile client ('rota-mobile') and 'rota_api' scope exist in OpenIddict on startup.
 /// </summary>
 public sealed class OpenIddictSeeder(
     IServiceProvider serviceProvider,
@@ -19,17 +19,17 @@ public sealed class OpenIddictSeeder(
             var appManager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
             var scopeManager = scope.ServiceProvider.GetRequiredService<IOpenIddictScopeManager>();
 
-            if (await scopeManager.FindByNameAsync("siz_api", cancellationToken) is null)
+            if (await scopeManager.FindByNameAsync("rota_api", cancellationToken) is null)
             {
                 await scopeManager.CreateAsync(new OpenIddictScopeDescriptor
                 {
-                    Name = "siz_api",
-                    DisplayName = "SİZ (Sahanın İzi) Field API",
-                    Resources = { "siz_api" }
+                    Name = "rota_api",
+                    DisplayName = "ROTA Field API",
+                    Resources = { "rota_api" }
                 }, cancellationToken);
             }
 
-            const string clientId = "siz-mobile";
+            const string clientId = "rota-mobile";
             var existing = await appManager.FindByClientIdAsync(clientId, cancellationToken);
             if (existing is null)
             {
@@ -38,15 +38,15 @@ public sealed class OpenIddictSeeder(
                     ClientId = clientId,
                     ClientType = ClientTypes.Public,
                     ConsentType = ConsentTypes.Implicit,
-                    DisplayName = "SİZ Mobile (Android & iOS)",
+                    DisplayName = "ROTA Mobile (Android & iOS)",
                     RedirectUris =
                     {
-                        new Uri("siz://callback"),
+                        new Uri("rota://callback"),
                         new Uri("exp://localhost:8081/--/callback"),
                     },
                     PostLogoutRedirectUris =
                     {
-                        new Uri("siz://logout"),
+                        new Uri("rota://logout"),
                     },
                     Permissions =
                     {
@@ -60,7 +60,7 @@ public sealed class OpenIddictSeeder(
                         Permissions.Scopes.Profile,
                         Permissions.Scopes.Roles,
                         Permissions.Prefixes.Scope + Scopes.OfflineAccess,
-                        Permissions.Prefixes.Scope + "siz_api",
+                        Permissions.Prefixes.Scope + "rota_api",
                     },
                     Requirements =
                     {

@@ -5,8 +5,8 @@ namespace InfoTrack.Api.Auth;
 
 /// <summary>
 /// Dedicated EF Core DbContext ONLY for OpenIddict's 4 OAuth 2.0 tables
-/// (SIZ_OPENIDDICT_APPLICATIONS, SIZ_OPENIDDICT_AUTHORIZATIONS, SIZ_OPENIDDICT_SCOPES, SIZ_OPENIDDICT_TOKENS).
-/// All business tables remain 100% Dapper + Oracle PL/SQL (PKG_SIZ).
+/// (OPENIDDICT_APPLICATIONS, OPENIDDICT_AUTHORIZATIONS, OPENIDDICT_SCOPES, OPENIDDICT_TOKENS).
+/// All business tables remain 100% Dapper + Oracle PL/SQL (PKG_FIELD_TRACK).
 /// </summary>
 public sealed class OpenIddictDbContext(
     DbContextOptions<OpenIddictDbContext> options,
@@ -24,9 +24,9 @@ public sealed class OpenIddictDbContext(
 
         modelBuilder.UseOpenIddict();
 
-        modelBuilder.Entity<OpenIddictEntityFrameworkCoreApplication>().ToTable("SIZ_OPENIDDICT_APPLICATIONS");
-        modelBuilder.Entity<OpenIddictEntityFrameworkCoreAuthorization>().ToTable("SIZ_OPENIDDICT_AUTHORIZATIONS");
-        modelBuilder.Entity<OpenIddictEntityFrameworkCoreScope>().ToTable("SIZ_OPENIDDICT_SCOPES");
-        modelBuilder.Entity<OpenIddictEntityFrameworkCoreToken>().ToTable("SIZ_OPENIDDICT_TOKENS");
+        modelBuilder.Entity<OpenIddictEntityFrameworkCoreApplication>().ToTable("OPENIDDICT_APPLICATIONS");
+        modelBuilder.Entity<OpenIddictEntityFrameworkCoreAuthorization>().ToTable("OPENIDDICT_AUTHORIZATIONS");
+        modelBuilder.Entity<OpenIddictEntityFrameworkCoreScope>().ToTable("OPENIDDICT_SCOPES");
+        modelBuilder.Entity<OpenIddictEntityFrameworkCoreToken>().ToTable("OPENIDDICT_TOKENS");
     }
 }

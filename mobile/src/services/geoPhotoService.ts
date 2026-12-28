@@ -9,7 +9,7 @@ import {
   PhotoQualityLevelName,
 } from '../types/field';
 
-const PHOTOS_DIR = `${FileSystem.documentDirectory ?? ''}siz_photos/`;
+const PHOTOS_DIR = `${FileSystem.documentDirectory ?? ''}rota_photos/`;
 
 async function ensurePhotosDir(): Promise<void> {
   const info = await FileSystem.getInfoAsync(PHOTOS_DIR);
@@ -70,16 +70,16 @@ export async function saveGeoTaggedPhoto(params: SaveGeoPhotoParams): Promise<Ge
     await FileSystem.deleteAsync(processedUri, { idempotent: true }).catch(() => {});
   }
 
-  // Best-effort copy to device gallery ("SIZ" album) if permission granted
+  // Best-effort copy to device gallery ("ROTA" album) if permission granted
   try {
     const perm = await MediaLibrary.getPermissionsAsync();
     if (perm.granted) {
       const asset = await MediaLibrary.createAssetAsync(destUri);
-      const album = await MediaLibrary.getAlbumAsync('SIZ');
+      const album = await MediaLibrary.getAlbumAsync('ROTA');
       if (album) {
         await MediaLibrary.addAssetsToAlbumAsync([asset], album, false);
       } else {
-        await MediaLibrary.createAlbumAsync('SIZ', asset, false);
+        await MediaLibrary.createAlbumAsync('ROTA', asset, false);
       }
     }
   } catch {

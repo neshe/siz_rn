@@ -103,7 +103,7 @@ export const LoginScreen: React.FC = () => {
                   resizeMode="cover"
                 />
               </View>
-              <Text style={[styles.appName, { color: colors.onSurface }]}>SİZ — Sahanın İzi</Text>
+              <Text style={[styles.appName, { color: colors.onSurface }]}>ROTA</Text>
               <Text style={[styles.appSub, { color: colors.onSurfaceVariant }]}>
                 Saha Veri Toplama ve Konum Sistemi
               </Text>

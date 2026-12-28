@@ -1,13 +1,13 @@
-# SİZ (Sahanın İzi) — Full System Test Scenarios & Checkpoints
+# ROTA — Full System Test Scenarios & Checkpoints
 
-Bu doküman; **Oracle DB (`SIZ_*` / `PKG_SIZ`)**, **`.NET 10` Backend API**, **Active Directory (`ldapcheckservice` + OpenIddict OAuth 2.0 + PKCE)**, **Rol & Yetki Matrisi**, **Fotoğraf Yükleme/İndirme (`cbsUploadAPI`)**, **Admin Web Studio (`/admin/`)** ve **React Native Mobil Uygulama (Android & iOS, Telefon & Tablet)** için uçtan uca test senaryolarını ve doğrulama kontrol noktalarını içerir.
+Bu doküman; **Oracle DB (`SIZ_*` / `PKG_FIELD_TRACK`)**, **`.NET 10` Backend API**, **Active Directory (`ldapcheckservice` + OpenIddict OAuth 2.0 + PKCE)**, **Rol & Yetki Matrisi**, **Fotoğraf Yükleme/İndirme (`cbsUploadAPI`)**, **Admin Web Studio (`/admin/`)** ve **React Native Mobil Uygulama (Android & iOS, Telefon & Tablet)** için uçtan uca test senaryolarını ve doğrulama kontrol noktalarını içerir.
 
 ---
 
 ## 0. Ön Hazırlık ve Test Ortamı Kontrol Noktaları
 
 - [ ] **Oracle DB Kurulumu (Tek Seferde Final Kurulum veya Artımlı Yükseltme)**:
-  - Sıfırdan (tek dosya): `DEFINE SIZ_SCHEMA = APP_USER` → `@database/00_deploy_final_schema.sql` hatasız tamamlandı.
+  - Sıfırdan (tek dosya): `DEFINE TARGET_SCHEMA = ROTA` → `@database/00_deploy_final_schema.sql` hatasız tamamlandı.
   - Mevcut `IT_*` DB yükseltme: `21_migration_rename_it_to_siz_and_users.sql` → `03_views.sql` → `19_migration_geojson_status_version.sql` → `20_migration_openiddict_and_security.sql` hatasız tamamlandı.
 - [ ] **Backend API Derleme & Başlatma**:
   - `backend/InfoTrack.Api/.env` dosyası `.env.example` şablonundan oluşturuldu.
@@ -22,22 +22,22 @@ Bu doküman; **Oracle DB (`SIZ_*` / `PKG_SIZ`)**, **`.NET 10` Backend API**, **A
 
 ---
 
-## 1. Veritabanı (Oracle `SIZ_*` & `PKG_SIZ`) Test Senaryoları
+## 1. Veritabanı (Oracle `SIZ_*` & `PKG_FIELD_TRACK`) Test Senaryoları
 
 ### DB-01: Şema Parametresi & Tablo Adlandırma
 ```sql
 SELECT table_name FROM all_tables
-WHERE owner = UPPER('&SIZ_SCHEMA') AND table_name LIKE 'SIZ_%'
+WHERE owner = UPPER('&TARGET_SCHEMA') AND table_name LIKE 'SIZ_%'
 ORDER BY table_name;
 ```
-- [ ] Tüm 17 iş tablosu (`SIZ_APP_CONFIG`, `SIZ_AUTH_SESSION`, `SIZ_DROPDOWN_ITEM`, `SIZ_FIELD_PHOTO`, `SIZ_FIELD_RECORD`, `SIZ_FIELD_RECORD_VALUE`, `SIZ_ORG_UNIT`, `SIZ_RECORD_STATUS`, `SIZ_ROLE`, `SIZ_SMS_OTP`, `SIZ_SYSTEM_LOG`, `SIZ_TASK_DEFINITION`, `SIZ_TASK_FIELD`, `SIZ_TASK_ROLE_ACCESS`, `SIZ_TASK_TYPE`, `SIZ_USER_CONFIG`, `SIZ_USER_ROLE_SCOPE`) mevcut.
-- [ ] 4 OpenIddict tablosu (`SIZ_OPENIDDICT_APPLICATIONS`, `SIZ_OPENIDDICT_AUTHORIZATIONS`, `SIZ_OPENIDDICT_SCOPES`, `SIZ_OPENIDDICT_TOKENS`) mevcut.
-- [ ] `VW_SIZ_FIELD_RECORDS_DETAIL` görünümü ve `PKG_SIZ` paketi `VALID` durumda (`SELECT object_name, status FROM all_objects WHERE owner = UPPER('&SIZ_SCHEMA') AND object_name IN ('PKG_SIZ','VW_SIZ_FIELD_RECORDS_DETAIL')`).
+- [ ] Tüm 17 iş tablosu (`APP_CONFIG`, `AUTH_SESSION`, `DROPDOWN_ITEM`, `FIELD_PHOTO`, `FIELD_RECORD`, `FIELD_RECORD_VALUE`, `ORG_UNIT`, `RECORD_STATUS`, `ROLE`, `SMS_OTP`, `SYSTEM_LOG`, `TASK_DEFINITION`, `TASK_FIELD`, `TASK_ROLE_ACCESS`, `TASK_TYPE`, `USER_CONFIG`, `USER_ROLE_SCOPE`) mevcut.
+- [ ] 4 OpenIddict tablosu (`OPENIDDICT_APPLICATIONS`, `OPENIDDICT_AUTHORIZATIONS`, `OPENIDDICT_SCOPES`, `OPENIDDICT_TOKENS`) mevcut.
+- [ ] `VW_FIELD_RECORDS_DETAIL` görünümü ve `PKG_FIELD_TRACK` paketi `VALID` durumda (`SELECT object_name, status FROM all_objects WHERE owner = UPPER('&TARGET_SCHEMA') AND object_name IN ('PKG_FIELD_TRACK','VW_FIELD_RECORDS_DETAIL')`).
 
-### DB-02: `SIZ_APP_CONFIG` Kritik Anahtarlar
+### DB-02: `APP_CONFIG` Kritik Anahtarlar
 ```sql
 SELECT CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY
-FROM SIZ_APP_CONFIG
+FROM APP_CONFIG
 WHERE CONFIG_KEY IN (
   'AUTH_SINGLE_ACTIVE_DEVICE','AUTH_ACCESS_TOKEN_MINUTES','AUTH_REFRESH_TOKEN_HOURS',
   'MAP_NEARBY_RADIUS_METERS','MAP_NEARBY_DAYS_WINDOW','FILE_UPLOAD_ENABLED','PHOTO_MAX_UPLOAD_MB',
@@ -47,9 +47,9 @@ ORDER BY CONFIG_KEY;
 ```
 - [ ] Tüm anahtarlar mevcut, `VALUE_TYPE` yalnızca `INT`, `DECIMAL`, `BOOL`, `STRING` değerlerini içeriyor ve `CONFIG_VALUE` hiçbir satırda `NULL` değil (`APP_UPDATE_URL` boşken `'NONE'`).
 
-### DB-03: GeoJSON & Kayıt Durumları (`SIZ_RECORD_STATUS`)
-- [ ] `SIZ_RECORD_STATUS` içinde `ACIK` (`INCLUDE_IN_MOBILE_SYNC=1`), `ISLEMDE` (`1`), `TAMAMLANDI` (`1`), `IPTAL` (`0`) mevcut.
-- [ ] `SIZ_FIELD_RECORD.GEOMETRY_WKT` kolonu RFC 7946 GeoJSON formatında saklanıyor (`{"type":"Point","coordinates":[lon,lat]}` — önce boylam, sonra enlem).
+### DB-03: GeoJSON & Kayıt Durumları (`RECORD_STATUS`)
+- [ ] `RECORD_STATUS` içinde `ACIK` (`INCLUDE_IN_MOBILE_SYNC=1`), `ISLEMDE` (`1`), `TAMAMLANDI` (`1`), `IPTAL` (`0`) mevcut.
+- [ ] `FIELD_RECORD.GEOMETRY_WKT` kolonu RFC 7946 GeoJSON formatında saklanıyor (`{"type":"Point","coordinates":[lon,lat]}` — önce boylam, sonra enlem).
 
 ### DB-04: Backend Farklı Şema Desteği (`Database:SchemaName`)
 - [ ] `Database__SchemaName=HEDEF_SEMA` verildiğinde API bağlantıları `ALTER SESSION SET CURRENT_SCHEMA = HEDEF_SEMA` çalıştırıyor ve `OpenIddictDbContext` aynı şemaya yazıyor.
@@ -71,24 +71,24 @@ curl http://localhost:5000/api/v1/auth/ldap-status
 ### AUTH-03: Başarılı OAuth 2.0 + PKCE Girişi (`Auth:Enabled = true`)
 - [ ] `LoginScreen` şifre alanı ve sunucu URL kutusunu **göstermez**; **Active Directory ile Giriş Yap (OAuth 2.0 + PKCE)** butonunu gösterir.
 - [ ] Butona basıldığında işletim sistemi tarayıcısı (Chrome Custom Tabs / Safari `ASWebAuthenticationSession`) `GET /connect/authorize?...&code_challenge=...&code_challenge_method=S256&device_id=...` adresini açar.
-- [ ] Markalı **SİZ — Sahanın İzi** HTML giriş formu görünür.
+- [ ] Markalı **ROTA** HTML giriş formu görünür.
 - [ ] Geçerli sicil (`184575`) ve AD şifresi girildiğinde:
   - API `POST /api/CheckUser` ucuna Base64 şifre + Basic Auth ile istek atar.
-  - Tarayıcı `siz://callback?code=...&state=...` ile uygulamaya geri döner.
+  - Tarayıcı `rota://callback?code=...&state=...` ile uygulamaya geri döner.
   - Uygulama `POST /connect/token` (`code` + `code_verifier`) ile `access_token` + `refresh_token` alır ve `expo-secure-store`'a kaydeder.
 - [ ] **DB Doğrulama**:
-  - `SIZ_AUTH_SESSION` tablosunda `USERNAME = '184575'`, `DEVICE_ID`, `IS_REVOKED = 0` satırı oluştu.
-  - `SIZ_OPENIDDICT_TOKENS` tablosunda token kayıtları oluştu.
-  - `SIZ_SYSTEM_LOG` tablosunda `CATEGORY = 'AUTH_SUCCESS'`, `EVENT_NAME = 'LDAP_LOGIN_SUCCESS'` satırı oluştu (şifre loglanmadı).
+  - `AUTH_SESSION` tablosunda `USERNAME = '184575'`, `DEVICE_ID`, `IS_REVOKED = 0` satırı oluştu.
+  - `OPENIDDICT_TOKENS` tablosunda token kayıtları oluştu.
+  - `SYSTEM_LOG` tablosunda `CATEGORY = 'AUTH_SUCCESS'`, `EVENT_NAME = 'LDAP_LOGIN_SUCCESS'` satırı oluştu (şifre loglanmadı).
 
 ### AUTH-04: Hatalı Giriş & Audit Log
 - [ ] Yanlış sicil veya şifre girildiğinde tarayıcıda yalnızca genel Türkçe mesaj (`"Sicil veya şifre hatalı."`) görünür — ham AD `COMException` metni **sızdırılmaz**.
-- [ ] `SIZ_SYSTEM_LOG` tablosunda `LOG_LEVEL = 'WARN'`, `CATEGORY = 'AUTH_FAILED'`, `EVENT_NAME = 'LDAP_LOGIN_FAILED'`, `USERNAME`, `DEVICE_ID`, `remoteIp` kaydedildi (şifre yok).
+- [ ] `SYSTEM_LOG` tablosunda `LOG_LEVEL = 'WARN'`, `CATEGORY = 'AUTH_FAILED'`, `EVENT_NAME = 'LDAP_LOGIN_FAILED'`, `USERNAME`, `DEVICE_ID`, `remoteIp` kaydedildi (şifre yok).
 
 ### AUTH-05: Tek Aktif Cihaz Politikası (`AUTH_SINGLE_ACTIVE_DEVICE = 'true'`)
 - [ ] **Cihaz A**'da `184575` ile giriş yapın.
 - [ ] **Cihaz B**'de aynı sicil (`184575`) ile giriş yapın.
-- [ ] **DB Doğrulama**: Cihaz A'nın `SIZ_AUTH_SESSION` satırı `IS_REVOKED = 1`, `REVOKED_AT` dolu; eski `SIZ_OPENIDDICT_TOKENS` satırları `revoked`.
+- [ ] **DB Doğrulama**: Cihaz A'nın `AUTH_SESSION` satırı `IS_REVOKED = 1`, `REVOKED_AT` dolu; eski `OPENIDDICT_TOKENS` satırları `revoked`.
 - [ ] **Cihaz A**'da access token yenileme tetiklendiğinde `/connect/token` `invalid_grant` döner, Cihaz A'nın oturumu temizlenir ve tekrar giriş ekranına düşer.
 
 ### AUTH-06: Çevrimdışı (Offline) Token Süresi Dolumu & Yeniden Açma
@@ -99,20 +99,20 @@ curl http://localhost:5000/api/v1/auth/ldap-status
   - **İnternet açıldığında**: Senkronizasyon tetiklendiğinde `refresh_token` ile sessizce yeni `access_token` alınır ve bekleyen kayıtlar otomatik aktarılır.
 
 ### AUTH-07: Dinamik Oracle Token Süreleri (Restart Gerektirmez)
-- [ ] Oracle'da `UPDATE SIZ_APP_CONFIG SET CONFIG_VALUE = '10' WHERE CONFIG_KEY = 'AUTH_ACCESS_TOKEN_MINUTES'; COMMIT;` çalıştırın (API'yi yeniden başlatmayın).
+- [ ] Oracle'da `UPDATE APP_CONFIG SET CONFIG_VALUE = '10' WHERE CONFIG_KEY = 'AUTH_ACCESS_TOKEN_MINUTES'; COMMIT;` çalıştırın (API'yi yeniden başlatmayın).
 - [ ] Yeni giriş veya token yenileme yanıtındaki `expires_in` değerinin `600` (10 dk) olduğunu doğrulayın.
 
 ### AUTH-08: Rate Limiting & Çıkış (Logout)
 - [ ] `/connect/authorize` ucuna 1 dakika içinde 11 kez `POST` atıldığında 11. istek **`429 Too Many Requests`** döner.
-- [ ] Uygulamada SİZ logosuna dokunup **Çıkış Yap** seçildiğinde:
+- [ ] Uygulamada ROTA logosuna dokunup **Çıkış Yap** seçildiğinde:
   - Bekleyen (`PENDING`) kayıt varsa Türkçe uyarı gösterilir.
-  - Onaylandığında `POST /api/v1/auth/logout` çağrılır, sunucu token'ları + `SIZ_AUTH_SESSION` iptal edilir ve `expo-secure-store` temizlenir.
+  - Onaylandığında `POST /api/v1/auth/logout` çağrılır, sunucu token'ları + `AUTH_SESSION` iptal edilir ve `expo-secure-store` temizlenir.
 
 ### AUTH-09: Kullanıcı Aktif / Pasif & Allowlist (`AUTH_REQUIRE_REGISTERED_USER = 'true'`)
-- [ ] **Kayıtsız AD kullanıcısı engeli**: AD şifresi doğru olsa bile `SIZ_USER_ROLE_SCOPE` tablosunda aktif kaydı olmayan bir sicil giriş yapmaya çalıştığında `"Bu sicil için SİZ uygulama erişim yetkisi tanımlı değil..."` hatası döner ve `SIZ_SYSTEM_LOG` içine `USER_PASSIVE_OR_UNREGISTERED` (`WARN`) yazılır.
+- [ ] **Kayıtsız AD kullanıcısı engeli**: AD şifresi doğru olsa bile `USER_ROLE_SCOPE` tablosunda aktif kaydı olmayan bir sicil giriş yapmaya çalıştığında `"Bu sicil için ROTA uygulama erişim yetkisi tanımlı değil..."` hatası döner ve `SYSTEM_LOG` içine `USER_PASSIVE_OR_UNREGISTERED` (`WARN`) yazılır.
 - [ ] **Pasif kullanıcı anında iptal**: `184844` aktif oturumdayken Admin Studio (`/admin/` → Birimler & Kullanıcılar → **Pasif Yap**) üzerinden `IS_ACTIVE = 0` yapıldığında:
-  - Kullanıcının tüm `SIZ_OPENIDDICT_TOKENS` ve `SIZ_AUTH_SESSION` kayıtları anında iptal edilir.
-  - Yeni giriş denemesi `"SİZ hesabınız pasif durumdadır..."` ile reddedilir; mevcut cihazdaki sonraki refresh isteği `invalid_grant` alır.
+  - Kullanıcının tüm `OPENIDDICT_TOKENS` ve `AUTH_SESSION` kayıtları anında iptal edilir.
+  - Yeni giriş denemesi `"ROTA hesabınız pasif durumdadır..."` ile reddedilir; mevcut cihazdaki sonraki refresh isteği `invalid_grant` alır.
   - Tekrar **Aktif Yap** seçildiğinde giriş yeniden açılır.
 
 ---
@@ -136,7 +136,7 @@ Aşağıdaki her kullanıcıyla giriş yapıp (test modunda hızlı geçişle ve
 - [ ] `saha.gizli` kullanıcısına geçin.
 - [ ] `saha.gizli` haritada ve `Listele` ekranında `il.ankara`'nın yerel kaydını **görmez**; `Aktar` tuşuna bassa bile `il.ankara`'nın kaydı `saha.gizli` adına sunucuya **gönderilmez**.
 
-### ROLE-02: Görev Erişim Kısıtı (`SIZ_TASK_ROLE_ACCESS`)
+### ROLE-02: Görev Erişim Kısıtı (`TASK_ROLE_ACCESS`)
 - [ ] `062850` (`NORMAL_USER`) `Ekle` ekranında `1002` (Saha Dolabı Denetimi) ve `1004` (Kablo Hattı Güvenlik Denetimi) görevlerini **görmez**; `1001`, `1003`, `1005`, `1006` görevlerini görür.
 - [ ] `denetci.marmara` (`AUDITOR`) yalnızca denetim ve bilgi görevlerini (`1002`, `1003`, `1004`, `1006`) görür.
 
@@ -167,18 +167,18 @@ curl http://localhost:5000/api/v1/photos/service-status
 - [ ] **Boyut limiti reddi**: `MaxUploadMb` (varsayılan 10 MB) üzeri dosya gönderin → **`400 Bad Request`**.
 - [ ] **SHA-256 uyuşmazlığı**: Yanlış `sha256` parametresiyle geçerli JPEG gönderin → **`400 Bad Request`**.
 - [ ] **Geçerli JPEG (Local Staging, `FileUpload:Enabled = false`)**:
-  - `200 OK` döner, dosya `backend/InfoTrack.Api/App_Data/verified_photos/{photoGuid}.jpg` altına yazılır, `SIZ_FIELD_PHOTO.FILE_SHA256` ve `REMOTE_FILE_URL = 'local-staging://{photoGuid}.jpg'`, `UPLOAD_STATUS = 'UPLOADED'` güncellenir.
+  - `200 OK` döner, dosya `backend/InfoTrack.Api/App_Data/verified_photos/{photoGuid}.jpg` altına yazılır, `FIELD_PHOTO.FILE_SHA256` ve `REMOTE_FILE_URL = 'local-staging://{photoGuid}.jpg'`, `UPLOAD_STATUS = 'UPLOADED'` güncellenir.
 - [ ] **Geçerli JPEG (`cbsUploadAPI`, `FileUpload:Enabled = true`)**:
-  - `200 OK` döner, `forwardedToExternal: true`, `cbsUploadAPI` altında `siz/{photoGuid}.jpg` oluşur ve `SIZ_FIELD_PHOTO.REMOTE_FILE_URL` bu göreli yolu saklar.
-  - `cbsUploadAPI` `code == 100` (HTTP 200 içinde hata) dönerse SİZ API bunu **`502 Bad Gateway`** olarak yakalar ve `UPLOADED` işaretlemez.
+  - `200 OK` döner, `forwardedToExternal: true`, `cbsUploadAPI` altında `siz/{photoGuid}.jpg` oluşur ve `FIELD_PHOTO.REMOTE_FILE_URL` bu göreli yolu saklar.
+  - `cbsUploadAPI` `code == 100` (HTTP 200 içinde hata) dönerse ROTA API bunu **`502 Bad Gateway`** olarak yakalar ve `UPLOADED` işaretlemez.
 
 ### PHOTO-03: Talep Bazlı (Lazy) Fotoğraf İndirme & Disk Önbelleği
 - [ ] Yakındaki kayıtlar (`Bilgi Getir`) çekildiğinde ağ trafiğinde `/photos/.../content` isteği **hiç oluşmaz** (5000m yarıçapta toplu indirme yok).
 - [ ] Cihazda fotoğrafı olmayan uzak bir kaydı `Listele` içinde genişletin → **`Fotoğrafları İndir (N)`** butonu görünür.
 - [ ] Butona dokunun:
   - Önce `GET /api/v1/records/{recordGuid}/photos` (yalnızca o kayıt), sonra her fotoğraf için `GET /api/v1/photos/{photoGuid}/content` çağrılır.
-  - SİZ API `cbsUploadAPI/DownloadFileWithUrl?fileUrl=...` (Path A) üzerinden Base64'ü sunucuda çözüp `image/jpeg` akışı döner.
-  - Mobil uygulama dosyayı `${cacheDirectory}siz_remote_photos/{photoGuid}.jpg` yoluna indirir, küçük resimleri gösterir ve dokununca tam ekran önizleme açar.
+  - ROTA API `cbsUploadAPI/DownloadFileWithUrl?fileUrl=...` (Path A) üzerinden Base64'ü sunucuda çözüp `image/jpeg` akışı döner.
+  - Mobil uygulama dosyayı `${cacheDirectory}rota_remote_photos/{photoGuid}.jpg` yoluna indirir, küçük resimleri gösterir ve dokununca tam ekran önizleme açar.
 - [ ] Kartı kapatıp tekrar açtığınızda (veya aynı fotoğrafa tekrar baktığınızda) önbellekten anında yüklenir, **yeni ağ isteği atılmaz**.
 
 ---
@@ -224,7 +224,7 @@ curl http://localhost:5000/api/v1/photos/service-status
 
 ### SEC-01: Cihaz Güvenliği & SQLCipher
 - [ ] Release APK'da `android:allowBackup="false"` ve R8 + resource shrinking aktiftir.
-- [ ] `siz_field_track.db` dosyası düz metin SQLite okuyucu ile açılmaya çalışıldığında şifreli olduğu için okunamaz (`SQLCipher` AES-256 + `expo-secure-store` 256-bit anahtar).
+- [ ] `rota_field_track.db` dosyası düz metin SQLite okuyucu ile açılmaya çalışıldığında şifreli olduğu için okunamaz (`SQLCipher` AES-256 + `expo-secure-store` 256-bit anahtar).
 - [ ] `AsyncStorage` içinde hiçbir `accessToken` veya `refreshToken` tutulmaz (yalnızca `expo-secure-store`).
 
 ---
@@ -243,8 +243,8 @@ curl http://localhost:5000/api/v1/photos/service-status
 ## 7. Yayın Öncesi (Release) Son Onay Kontrol Listesi
 
 - [ ] `Auth:Enabled = true`, `Auth:OpenIddict:AllowHttpDev = false`, `Auth:Ldap:Provider = "HttpCheckService"`.
-- [ ] `FileUpload:Enabled = true` (API) ve `FILE_UPLOAD_ENABLED = 'true'` (Oracle `SIZ_APP_CONFIG`).
-- [ ] `SHOW_DEBUG_TABS = 'false'` (Oracle `SIZ_APP_CONFIG`).
+- [ ] `FileUpload:Enabled = true` (API) ve `FILE_UPLOAD_ENABLED = 'true'` (Oracle `APP_CONFIG`).
+- [ ] `SHOW_DEBUG_TABS = 'false'` (Oracle `APP_CONFIG`).
 - [ ] Gerçek şifreler yalnızca `.env` veya OS ortam değişkenlerinde; Git deposunda gerçek şifre yok.
 - [ ] Android `AndroidManifest.xml` içinden `usesCleartextTraffic="true"` ve iOS `app.json` içinden `NSAllowsArbitraryLoads: true` kaldırıldı, API HTTPS üzerinden sunuluyor.
 - [ ] Android release keystore ve iOS Apple Team imzalaması tamamlandı.

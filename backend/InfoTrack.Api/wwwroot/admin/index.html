@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SİZ (Sahanın İzi) — Yönetim & Konfigürasyon Stüdyosu</title>
+  <title>ROTA — Yönetim & Konfigürasyon Stüdyosu</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -258,10 +258,10 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-badge">SİZ</div>
+      <div class="brand-badge">ROTA</div>
       <div>
-        <h1>SİZ Yönetim &amp; Konfigürasyon Stüdyosu</h1>
-        <small>Görevler, Dinamik Alanlar, İkon &amp; Renk, Roller, Konum Kapsamı, Açılır Listeler ve SIZ_APP_CONFIG</small>
+        <h1>ROTA Yönetim &amp; Konfigürasyon Stüdyosu</h1>
+        <small>Görevler, Dinamik Alanlar, İkon &amp; Renk, Roller, Konum Kapsamı, Açılır Listeler ve APP_CONFIG</small>
       </div>
     </div>
     <div class="topbar-right">
@@ -333,8 +333,8 @@ const TABS = [
   { id:'taskTypes', label:'2. Görev Türleri (Renk & 16 İkon)' },
   { id:'roles', label:'3. Roller & Görev Yetkileri (Select-Move)' },
   { id:'usersOrgs', label:'4. Kullanıcılar & Konum Birimleri' },
-  { id:'dropdowns', label:'5. Kademeli Liste (SIZ_DROPDOWN_ITEM)' },
-  { id:'configs', label:'6. Sistem Ayarları (SIZ_APP_CONFIG)' },
+  { id:'dropdowns', label:'5. Kademeli Liste (DROPDOWN_ITEM)' },
+  { id:'configs', label:'6. Sistem Ayarları (APP_CONFIG)' },
 ];
 
 // ==================== State ====================
@@ -841,7 +841,7 @@ function renderTaskTypesTab() {
 
   return `<div class="info-banner">
     <strong>Görev Türleri (Renk &amp; 16 Vektör Harita İkonu):</strong>
-    Burada tanımlanan her görev türü (<code>SIZ_TASK_TYPE</code>) kendi <code>COLOR_HEX</code> rengini ve <code>ICON_CODE</code> harita ikonunu taşır.
+    Burada tanımlanan her görev türü (<code>TASK_TYPE</code>) kendi <code>COLOR_HEX</code> rengini ve <code>ICON_CODE</code> harita ikonunu taşır.
     Mobil haritada pinin <strong>içindeki vektör ikon</strong> görev türünü (ör. <code>BILGI</code> → <code>i</code>, <code>IS_EMRI</code> → anahtar/arıza), pinin <strong>dış rengi</strong> ise kayıt durumunu/sahipliğini (Benim = Turkuaz, Diğer DB = Mor, Bekleyen = Sarı, Seçili = Kırmızı) gösterir.
     Sol listedeki satırları sürükleyip bırakarak görev türü sırasını değiştirebilirsiniz.
   </div>
@@ -1052,7 +1052,7 @@ function renderUsersOrgsTab() {
   }
 
   return `<div class="info-banner">
-    <strong>Konum Birimleri (<code>SIZ_ORG_UNIT</code>) ve Kullanıcı Atamaları (<code>SIZ_USER_ROLE_SCOPE</code>):</strong>
+    <strong>Konum Birimleri (<code>ORG_UNIT</code>) ve Kullanıcı Atamaları (<code>USER_ROLE_SCOPE</code>):</strong>
     Konum hiyerarşisi yukarıdan aşağıya <code>GENEL → BOLGE → IL → MUDURLUK</code> şeklinde çalışır ve Oracle <code>CONNECT BY</code> sorgusu ile her kullanıcının kendi birimi + tüm alt birimleri hesaplanır.
     Sol ağaçta herhangi bir birimi başka bir birimin üzerine <strong>sürükleyip bırakarak</strong> üst birimini (<code>PARENT_ID</code>) anında değiştirebilirsiniz.
     Sağ bölümde bir kullanıcıya rol ve konum atandığında, o kullanıcının eklediği tüm yeni saha kayıtları otomatik olarak atandığı <code>ORG_UNIT_ID</code> ile damgalanır.
@@ -1084,7 +1084,7 @@ function renderUsersOrgsTab() {
     </div>
 
     <div class="panel">
-      <div class="panel-title"><span>Kullanıcı ↔ Rol &amp; Konum Atamaları (SIZ_USER_ROLE_SCOPE)</span></div>
+      <div class="panel-title"><span>Kullanıcı ↔ Rol &amp; Konum Atamaları (USER_ROLE_SCOPE)</span></div>
       <div class="row" style="margin-bottom:10px;">
         <input id="newScopeUser" class="input" placeholder="Kullanıcı adı (ör. ahmet.yilmaz)" />
         <select id="newScopeRole">${state.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
@@ -1103,9 +1103,9 @@ function renderUsersOrgsTab() {
         </div>`;
       }).join('')}
 
-      <div class="panel-title" style="margin-top:20px;"><span>Kullanıcı Aktif / Pasif &amp; Debug Durumu (SIZ_USER_CONFIG)</span></div>
+      <div class="panel-title" style="margin-top:20px;"><span>Kullanıcı Aktif / Pasif &amp; Debug Durumu (USER_CONFIG)</span></div>
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">
-        Pasif yapılan kullanıcı AD şifresi doğru olsa dahi SİZ'e giriş yapamaz ve mevcut tüm oturumları anında iptal edilir.
+        Pasif yapılan kullanıcı AD şifresi doğru olsa dahi ROTA'ya giriş yapamaz ve mevcut tüm oturumları anında iptal edilir.
       </div>
       <div class="row" style="margin-bottom:10px;align-items:center;">
         <input id="ucUser" class="input" placeholder="Sicil / Kullanıcı (ör. 184844)" />
@@ -1205,7 +1205,7 @@ function renderDropdownsTab() {
   }
 
   return `<div class="info-banner">
-    <strong>Kademeli Açılır Liste Kataloğu (<code>SIZ_DROPDOWN_ITEM</code>):</strong>
+    <strong>Kademeli Açılır Liste Kataloğu (<code>DROPDOWN_ITEM</code>):</strong>
     Görevlerde <code>CASCADING_DROPDOWN</code> alan türü kullanıldığında mobil uygulama bu 3 seviyeli ağacı (Seviye 1 → Seviye 2 → Seviye 3) gösterir.
     Bir görevde <code>DROPDOWN_ROOT_ID</code> belirleyerek kullanıcının yalnızca belirli bir Seviye 1 dalını görmesini sağlayabilirsiniz (ör. yalnızca Kablo arızaları).
     Seviye 2 veya Seviye 3 öğelerine tanımlanan <strong>Varsayılan Birim Maliyet</strong> (<code>DEFAULT_UNIT_COST</code>), mobilde <em>Miktar × Birim Maliyet</em> olarak tahmini maliyeti otomatik doldurur.
@@ -1246,7 +1246,7 @@ function promptEditDropdown(id) {
   saveToApi('/api/v1/admin/dropdowns', d, `"${d.name}" güncellendi.`);
 }
 
-// ==================== TAB 6: SIZ_APP_CONFIG ====================
+// ==================== TAB 6: APP_CONFIG ====================
 function renderConfigsTab() {
   const q = cfgSearch.trim().toLowerCase();
   const filtered = state.configs.filter(c =>
@@ -1277,13 +1277,13 @@ function renderConfigsTab() {
   }
 
   return `<div class="info-banner">
-    <strong>Sistem Ayarları (<code>SIZ_APP_CONFIG</code>):</strong>
+    <strong>Sistem Ayarları (<code>APP_CONFIG</code>):</strong>
     Harita yarıçapı (<code>MAP_NEARBY_RADIUS_METERS</code>), fotoğraf sıkıştırma kalitesi (<code>PHOTO_QUALITY_LEVEL</code>), GPS doğruluk/önbellek kuralları, otomatik senkronizasyon ağ eşikleri, kimlik doğrulama zorunluluğu (<code>AUTH_ENABLED</code>) ve sunucu tarafı doğrulama modu (<code>SERVER_VALIDATION_MODE = WARN | STRICT</code>) buradan merkezi olarak yönetilir.
     Kaydedilen değişiklikler mobil cihazlara bir sonraki <strong>Ayarlar → Ayarları Çek</strong> işleminde otomatik aktarılır.
   </div>
   <div class="panel">
     <div class="panel-title">
-      <span>Sistem Politikaları — SIZ_APP_CONFIG (${filtered.length})</span>
+      <span>Sistem Politikaları — APP_CONFIG (${filtered.length})</span>
       <div style="display:flex;gap:8px;">
         <input class="input" style="width:240px;" placeholder="Anahtar veya kategori ara..." value="${esc(cfgSearch)}" oninput="cfgSearch=this.value;render()" />
         <button class="btn primary" onclick="promptNewConfig()">+ Yeni Ayar</button>
@@ -1314,31 +1314,31 @@ function promptNewConfig() {
   render();
 }
 function saveAllConfigs() {
-  saveToApi('/api/v1/admin/configs', state.configs, `${state.configs.length} SIZ_APP_CONFIG ayarı Oracle'a kaydedildi.`);
+  saveToApi('/api/v1/admin/configs', state.configs, `${state.configs.length} APP_CONFIG ayarı Oracle'a kaydedildi.`);
 }
 
 // ==================== Oracle SQL Export ====================
 function q(s) { return s == null ? 'NULL' : "'" + String(s).replace(/'/g,"''") + "'"; }
 function buildOracleSql() {
-  const lines = ['-- SİZ Admin Stüdyosu — Üretilen Oracle İdempotent SQL Scripti', ''];
-  lines.push('-- 1. SIZ_APP_CONFIG');
+  const lines = ['-- ROTA Admin Stüdyosu — Üretilen Oracle İdempotent SQL Scripti', ''];
+  lines.push('-- 1. APP_CONFIG');
   state.configs.forEach(c => {
-    lines.push(`MERGE INTO SIZ_APP_CONFIG t USING (SELECT ${q(c.configKey)} AS K FROM DUAL) s ON (t.CONFIG_KEY = s.K) WHEN MATCHED THEN UPDATE SET CONFIG_VALUE = ${q(c.configValue)} WHEN NOT MATCHED THEN INSERT (CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY, DESCRIPTION) VALUES (${q(c.configKey)}, ${q(c.configValue)}, ${q(c.valueType||'STRING')}, ${q(c.category||'GENERAL')}, ${q(c.description)});`);
+    lines.push(`MERGE INTO APP_CONFIG t USING (SELECT ${q(c.configKey)} AS K FROM DUAL) s ON (t.CONFIG_KEY = s.K) WHEN MATCHED THEN UPDATE SET CONFIG_VALUE = ${q(c.configValue)} WHEN NOT MATCHED THEN INSERT (CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY, DESCRIPTION) VALUES (${q(c.configKey)}, ${q(c.configValue)}, ${q(c.valueType||'STRING')}, ${q(c.category||'GENERAL')}, ${q(c.description)});`);
   });
-  lines.push('', '-- 2. SIZ_TASK_TYPE');
+  lines.push('', '-- 2. TASK_TYPE');
   state.taskTypes.forEach(tt => {
-    lines.push(`MERGE INTO SIZ_TASK_TYPE t USING (SELECT ${tt.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(tt.code)}, NAME=${q(tt.name)}, COLOR_HEX=${q(tt.colorHex)}, ICON_CODE=${q(tt.iconCode||'INFO_CIRCLE')}, SORT_ORDER=${tt.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, COLOR_HEX, ICON_CODE, SORT_ORDER) VALUES (${tt.id}, ${q(tt.code)}, ${q(tt.name)}, ${q(tt.colorHex)}, ${q(tt.iconCode||'INFO_CIRCLE')}, ${tt.sortOrder});`);
+    lines.push(`MERGE INTO TASK_TYPE t USING (SELECT ${tt.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(tt.code)}, NAME=${q(tt.name)}, COLOR_HEX=${q(tt.colorHex)}, ICON_CODE=${q(tt.iconCode||'INFO_CIRCLE')}, SORT_ORDER=${tt.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, COLOR_HEX, ICON_CODE, SORT_ORDER) VALUES (${tt.id}, ${q(tt.code)}, ${q(tt.name)}, ${q(tt.colorHex)}, ${q(tt.iconCode||'INFO_CIRCLE')}, ${tt.sortOrder});`);
   });
-  lines.push('', '-- 3. SIZ_ROLE');
+  lines.push('', '-- 3. ROLE');
   state.roles.forEach(r => {
-    lines.push(`MERGE INTO SIZ_ROLE t USING (SELECT ${r.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(r.code)}, NAME=${q(r.name)}, CAN_VIEW_ALL_IN_SCOPE=${r.canViewAllInScope?1:0}, CAN_DELETE_ANY_IN_SCOPE=${r.canDeleteAnyInScope?1:0}, SHOW_DEBUG_TABS=${r.showDebugTabs?1:0} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS) VALUES (${r.id}, ${q(r.code)}, ${q(r.name)}, ${q(r.description)}, ${r.canViewAllInScope?1:0}, ${r.canDeleteAnyInScope?1:0}, ${r.showDebugTabs?1:0});`);
+    lines.push(`MERGE INTO ROLE t USING (SELECT ${r.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(r.code)}, NAME=${q(r.name)}, CAN_VIEW_ALL_IN_SCOPE=${r.canViewAllInScope?1:0}, CAN_DELETE_ANY_IN_SCOPE=${r.canDeleteAnyInScope?1:0}, SHOW_DEBUG_TABS=${r.showDebugTabs?1:0} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS) VALUES (${r.id}, ${q(r.code)}, ${q(r.name)}, ${q(r.description)}, ${r.canViewAllInScope?1:0}, ${r.canDeleteAnyInScope?1:0}, ${r.showDebugTabs?1:0});`);
   });
-  lines.push('', '-- 4. SIZ_TASK_DEFINITION & SIZ_TASK_FIELD');
+  lines.push('', '-- 4. TASK_DEFINITION & TASK_FIELD');
   state.tasks.forEach(t => {
-    lines.push(`MERGE INTO SIZ_TASK_DEFINITION t USING (SELECT ${t.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET TASK_TYPE_ID=${t.taskTypeId}, CODE=${q(t.code)}, NAME=${q(t.name)}, MIN_PHOTO_COUNT=${t.minPhotoCount}, SHOW_AMOUNT_COST=${t.showAmountCost?1:0}, SORT_ORDER=${t.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER) VALUES (${t.id}, ${t.taskTypeId}, ${q(t.code)}, ${q(t.name)}, ${q(t.description)}, ${t.minPhotoCount}, ${t.showAmountCost?1:0}, ${t.sortOrder});`);
+    lines.push(`MERGE INTO TASK_DEFINITION t USING (SELECT ${t.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET TASK_TYPE_ID=${t.taskTypeId}, CODE=${q(t.code)}, NAME=${q(t.name)}, MIN_PHOTO_COUNT=${t.minPhotoCount}, SHOW_AMOUNT_COST=${t.showAmountCost?1:0}, SORT_ORDER=${t.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER) VALUES (${t.id}, ${t.taskTypeId}, ${q(t.code)}, ${q(t.name)}, ${q(t.description)}, ${t.minPhotoCount}, ${t.showAmountCost?1:0}, ${t.sortOrder});`);
     const ordered = [...(t.fields||[])].sort((a,b)=>(a.parentFieldId?1:0)-(b.parentFieldId?1:0) || a.sortOrder-b.sortOrder);
     ordered.forEach(f => {
-      lines.push(`MERGE INTO SIZ_TASK_FIELD t USING (SELECT ${f.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET LABEL=${q(f.label)}, FIELD_TYPE=${q(f.fieldType)}, SORT_ORDER=${f.sortOrder}, IS_REQUIRED=${f.isRequired?1:0}, OPTIONS_JSON=${q(f.optionsJson)}, PARENT_FIELD_ID=${f.parentFieldId??'NULL'}, VISIBLE_WHEN_VALUE=${q(f.visibleWhenValue)} WHEN NOT MATCHED THEN INSERT (ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE) VALUES (${f.id}, ${t.id}, ${q(f.code)}, ${q(f.label)}, ${q(f.fieldType)}, ${f.sortOrder}, ${f.isRequired?1:0}, ${q(f.placeholder)}, ${q(f.defaultValue)}, ${q(f.unitLabel)}, ${f.dropdownRootId??'NULL'}, ${q(f.optionsJson)}, ${f.parentFieldId??'NULL'}, ${q(f.visibleWhenValue)}, ${f.minValue??'NULL'}, ${f.maxValue??'NULL'});`);
+      lines.push(`MERGE INTO TASK_FIELD t USING (SELECT ${f.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET LABEL=${q(f.label)}, FIELD_TYPE=${q(f.fieldType)}, SORT_ORDER=${f.sortOrder}, IS_REQUIRED=${f.isRequired?1:0}, OPTIONS_JSON=${q(f.optionsJson)}, PARENT_FIELD_ID=${f.parentFieldId??'NULL'}, VISIBLE_WHEN_VALUE=${q(f.visibleWhenValue)} WHEN NOT MATCHED THEN INSERT (ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE) VALUES (${f.id}, ${t.id}, ${q(f.code)}, ${q(f.label)}, ${q(f.fieldType)}, ${f.sortOrder}, ${f.isRequired?1:0}, ${q(f.placeholder)}, ${q(f.defaultValue)}, ${q(f.unitLabel)}, ${f.dropdownRootId??'NULL'}, ${q(f.optionsJson)}, ${f.parentFieldId??'NULL'}, ${q(f.visibleWhenValue)}, ${f.minValue??'NULL'}, ${f.maxValue??'NULL'});`);
     });
   });
   lines.push('', 'COMMIT;');

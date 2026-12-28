@@ -29,7 +29,7 @@ public static class OpenIddictEndpoints
 
             var deviceId = http.Request.Query["device_id"].FirstOrDefault() ?? string.Empty;
             var html = RenderBrandedLoginHtml(
-                queryString: http.Request.QueryString.Value ?? string.Empty,
+                oidRequest: oidRequest,
                 username: string.Empty,
                 deviceId: deviceId,
                 errorMessage: null);
@@ -61,7 +61,7 @@ public static class OpenIddictEndpoints
             if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             {
                 return Results.Content(
-                    RenderBrandedLoginHtml(http.Request.QueryString.Value ?? string.Empty, username, deviceId,
+                    RenderBrandedLoginHtml(oidRequest, username, deviceId,
                         "Lütfen sicil numaranızı ve şifrenizi girin."),
                     "text/html; charset=utf-8");
             }
@@ -72,7 +72,7 @@ public static class OpenIddictEndpoints
             {
                 logger.LogWarning("[AUTH] LDAP login FAILED | user={User} | device={Device} | ip={Ip} | reason={Reason}",
                     username, deviceId, http.Connection.RemoteIpAddress?.ToString(), ldapResult.ErrorMessage);
-                // Persist failed login audit entry into SIZ_SYSTEM_LOG (never logs password)
+                // Persist failed login audit entry into SYSTEM_LOG (never logs password)
                 logQueue.Enqueue(new SystemLogItemDto
                 {
                     LogGuid = Guid.NewGuid().ToString("D"),
@@ -98,12 +98,12 @@ public static class OpenIddictEndpoints
                 });
 
                 return Results.Content(
-                    RenderBrandedLoginHtml(http.Request.QueryString.Value ?? string.Empty, username, deviceId,
+                    RenderBrandedLoginHtml(oidRequest, username, deviceId,
                         ldapResult.ErrorMessage ?? "Sicil veya şifre hatalı."),
                     "text/html; charset=utf-8");
             }
 
-            // 1b. Enforce SİZ Active/Passive & Allowlist policy (SIZ_USER_CONFIG.IS_ACTIVE + SIZ_USER_ROLE_SCOPE)
+            // 1b. Enforce SİZ Active/Passive & Allowlist policy (USER_CONFIG.IS_ACTIVE + USER_ROLE_SCOPE)
             var (accessTokenMins, refreshTokenHours, requireRegisteredUser) = await ResolveAuthPolicyAsync(repo, cfg, ct);
             var (userAllowed, denyReason) = await repo.IsUserAllowedToLoginAsync(ldapResult.Username, requireRegisteredUser, ct);
             if (!userAllowed)
@@ -118,7 +118,7 @@ public static class OpenIddictEndpoints
                     LogLevel = "WARN",
                     Category = "AUTH_FAILED",
                     EventName = "USER_PASSIVE_OR_UNREGISTERED",
-                    Message = denyReason ?? "SİZ erişimi pasif veya yetkisiz.",
+                    Message = denyReason ?? "ROTA erişimi pasif veya yetkisiz.",
                     PayloadJson = JsonSerializer.Serialize(new
                     {
                         requireRegisteredUser,
@@ -134,12 +134,12 @@ public static class OpenIddictEndpoints
                 });
 
                 return Results.Content(
-                    RenderBrandedLoginHtml(http.Request.QueryString.Value ?? string.Empty, username, deviceId,
-                        denyReason ?? "SİZ hesabınız pasif durumdadır."),
+                    RenderBrandedLoginHtml(oidRequest, username, deviceId,
+                        denyReason ?? "ROTA hesabınız pasif durumdadır."),
                     "text/html; charset=utf-8");
             }
 
-            // Persist successful login audit entry into SIZ_SYSTEM_LOG
+            // Persist successful login audit entry into SYSTEM_LOG
             logQueue.Enqueue(new SystemLogItemDto
             {
                 LogGuid = Guid.NewGuid().ToString("D"),
@@ -163,7 +163,7 @@ public static class OpenIddictEndpoints
                 OccurredAt = DateTimeOffset.UtcNow
             });
 
-            // 2. Enforce 1 Active Device at a Time: revoke previous OpenIddict tokens & SIZ_AUTH_SESSION rows
+            // 2. Enforce 1 Active Device at a Time: revoke previous OpenIddict tokens & AUTH_SESSION rows
             var singleDevice = cfg.GetValue("Auth:SingleActiveDevice", true);
             if (singleDevice)
             {
@@ -203,7 +203,7 @@ public static class OpenIddictEndpoints
             identity.SetClaim("sid", sessionGuid);
 
             identity.SetScopes(oidRequest.GetScopes());
-            identity.SetResources("siz_api");
+            identity.SetResources("rota_api");
             identity.SetDestinations(claim => claim.Type switch
             {
                 Claims.Name or Claims.Subject or Claims.Role or "org_unit_id" or "device_id" or "sid"
@@ -272,7 +272,7 @@ public static class OpenIddictEndpoints
                         properties: new AuthenticationProperties(new Dictionary<string, string?>
                         {
                             [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.InvalidGrant,
-                            [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = denyReason ?? "SİZ hesabınız pasif duruma alınmıştır."
+                            [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = denyReason ?? "ROTA hesabınız pasif duruma alınmıştır."
                         }));
                 }
 
@@ -356,13 +356,34 @@ public static class OpenIddictEndpoints
         }
     }
 
-    private static string RenderBrandedLoginHtml(string queryString, string username, string deviceId, string? errorMessage)
+    private static string RenderBrandedLoginHtml(OpenIddictRequest oidRequest, string username, string deviceId, string? errorMessage)
     {
         var safeUser = WebUtility.HtmlEncode(username);
-        var safeDevice = WebUtility.HtmlEncode(deviceId);
         var safeErr = string.IsNullOrWhiteSpace(errorMessage)
             ? string.Empty
             : $"<div class=\"err\">{WebUtility.HtmlEncode(errorMessage)}</div>";
+
+        // OpenIddict extracts POST /connect/authorize parameters exclusively from the form body,
+        // so every OAuth/PKCE parameter must be preserved as a hidden input field.
+        var hiddenInputs = new System.Text.StringBuilder();
+        var hasDeviceId = false;
+        foreach (var param in oidRequest.GetParameters())
+        {
+            if (param.Key.Equals("username", StringComparison.OrdinalIgnoreCase) ||
+                param.Key.Equals("password", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (param.Key.Equals("device_id", StringComparison.OrdinalIgnoreCase))
+                hasDeviceId = true;
+
+            var val = param.Value.ToString() ?? string.Empty;
+            hiddenInputs.Append($"<input type=\"hidden\" name=\"{WebUtility.HtmlEncode(param.Key)}\" value=\"{WebUtility.HtmlEncode(val)}\" />\n");
+        }
+        if (!hasDeviceId && !string.IsNullOrWhiteSpace(deviceId))
+        {
+            hiddenInputs.Append($"<input type=\"hidden\" name=\"device_id\" value=\"{WebUtility.HtmlEncode(deviceId)}\" />\n");
+        }
+        var hiddenFieldsHtml = hiddenInputs.ToString();
 
         return $$"""
             <!DOCTYPE html>
@@ -370,7 +391,7 @@ public static class OpenIddictEndpoints
             <head>
               <meta charset="UTF-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-              <title>SİZ (Sahanın İzi) — Kurumsal Giriş</title>
+              <title>ROTA — Kurumsal Giriş</title>
               <style>
                 * { box-sizing: border-box; }
                 body {
@@ -429,14 +450,14 @@ public static class OpenIddictEndpoints
             <body>
               <div class="card">
                 <div class="brand">
-                  <div class="logo">SİZ</div>
-                  <h1>SİZ — Sahanın İzi</h1>
+                  <div class="logo">ROTA</div>
+                  <h1>ROTA</h1>
                   <p class="sub">Kurumsal Active Directory Girişi</p>
                   <span class="badge">OAuth 2.0 + PKCE Güvenli Oturum</span>
                 </div>
                 {{safeErr}}
-                <form method="post" action="/connect/authorize{{queryString}}">
-                  <input type="hidden" name="device_id" value="{{safeDevice}}" />
+                <form method="post" action="/connect/authorize">
+                  {{hiddenFieldsHtml}}
                   <div class="field">
                     <label for="username">Sicil No / Kullanıcı Adı</label>
                     <input id="username" name="username" type="text" value="{{safeUser}}" placeholder="Örn: 1234567" autocomplete="username" autocapitalize="none" required autofocus />

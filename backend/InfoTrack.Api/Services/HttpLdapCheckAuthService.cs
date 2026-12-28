@@ -7,20 +7,29 @@ namespace InfoTrack.Api.Services;
 
 internal sealed class LdapCheckUserRequest
 {
-    [JsonPropertyName("identity")]
+    [JsonPropertyName("Identity")]
     public string Identity { get; set; } = string.Empty;
 
-    [JsonPropertyName("password")]
+    [JsonPropertyName("Username")]
+    public string Username { get; set; } = string.Empty;
+
+    [JsonPropertyName("Password")]
     public string Password { get; set; } = string.Empty;
 }
 
 internal sealed class LdapCheckUserResponse
 {
-    [JsonPropertyName("code")]
+    [JsonPropertyName("Code")]
     public int Code { get; set; }
 
-    [JsonPropertyName("message")]
+    [JsonPropertyName("Message")]
     public string? Message { get; set; }
+
+    [JsonPropertyName("Token")]
+    public string? Token { get; set; }
+
+    [JsonPropertyName("UserId")]
+    public long? UserId { get; set; }
 }
 
 /// <summary>
@@ -62,10 +71,11 @@ public sealed class HttpLdapCheckAuthService(
 
         try
         {
-            // DTOUser.EncodedPassword calls Convert.FromBase64String(Password) — must always be Base64
+            // Send Identity + Username (same sicil) + Base64-encoded Password
             var payload = new LdapCheckUserRequest
             {
                 Identity = cleanIdentity,
+                Username = cleanIdentity,
                 Password = Convert.ToBase64String(Encoding.UTF8.GetBytes(password))
             };
 

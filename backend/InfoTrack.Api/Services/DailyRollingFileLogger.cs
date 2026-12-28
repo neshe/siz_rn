@@ -5,7 +5,7 @@ namespace InfoTrack.Api.Services;
 /// <summary>
 /// Zero-dependency thread-safe daily rolling local file logger (`logs/siz-api-YYYY-MM-DD.log`).
 /// Guarantees full diagnostic visibility (auth, LDAP, Oracle DB errors, FileUpload, unhandled exceptions)
-/// even when Oracle DB / SIZ_SYSTEM_LOG is unreachable.
+/// even when Oracle DB / SYSTEM_LOG is unreachable.
 /// </summary>
 public sealed class DailyRollingFileLoggerProvider : ILoggerProvider
 {
@@ -41,7 +41,7 @@ public sealed class DailyRollingFileLoggerProvider : ILoggerProvider
     {
         var now = DateTimeOffset.Now;
         var dateStamp = now.ToString("yyyy-MM-dd");
-        var filePath = Path.Combine(_directory, $"siz-api-{dateStamp}.log");
+        var filePath = Path.Combine(_directory, $"rota-api-{dateStamp}.log");
 
         var sb = new StringBuilder(256);
         sb.Append(now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz"));
@@ -80,7 +80,7 @@ public sealed class DailyRollingFileLoggerProvider : ILoggerProvider
     {
         try
         {
-            foreach (var file in Directory.EnumerateFiles(_directory, "siz-api-*.log"))
+            foreach (var file in Directory.EnumerateFiles(_directory, "rota-api-*.log"))
             {
                 var info = new FileInfo(file);
                 if (info.LastWriteTime < cutoffDate)

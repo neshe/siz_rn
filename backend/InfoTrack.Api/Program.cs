@@ -96,7 +96,7 @@ builder.Services.AddOpenIddict()
             .RequireProofKeyForCodeExchange()
             .AllowRefreshTokenFlow();
 
-        options.RegisterScopes("openid", "profile", "offline_access", "siz_api");
+        options.RegisterScopes("openid", "profile", "offline_access", "rota_api");
         options.SetAccessTokenLifetime(TimeSpan.FromMinutes(Math.Clamp(accessTokenMinutes, 5, 240)));
         options.SetRefreshTokenLifetime(TimeSpan.FromHours(Math.Clamp(refreshTokenHours, 1, 168)));
 
@@ -174,7 +174,7 @@ var app = builder.Build();
 
 var startupLogger = app.Logger;
 startupLogger.LogInformation(
-    "[STARTUP] SİZ API initialized | Mode={Mode} | Schema={Schema} | AuthEnabled={AuthEnabled} | LdapProvider={LdapProvider} | FileUploadEnabled={FileUploadEnabled}",
+    "[STARTUP] ROTA API initialized | Mode={Mode} | Schema={Schema} | AuthEnabled={AuthEnabled} | LdapProvider={LdapProvider} | FileUploadEnabled={FileUploadEnabled}",
     useInMemory ? "InMemory" : "Oracle",
     string.IsNullOrWhiteSpace(builder.Configuration["Database:SchemaName"]) ? "(default)" : builder.Configuration["Database:SchemaName"],
     builder.Configuration.GetValue("Auth:Enabled", false),
@@ -191,7 +191,7 @@ app.UseRateLimiter();
 app.UseRequestDecompression();
 app.UseAuthentication();
 
-// Asynchronous Backend API Request & Unhandled Exception Logging into SIZ_SYSTEM_LOG
+// Asynchronous Backend API Request & Unhandled Exception Logging into SYSTEM_LOG
 app.Use(async (context, next) =>
 {
     var sw = Stopwatch.StartNew();
@@ -251,7 +251,7 @@ app.Use(async (context, next) =>
                     query = context.Request.QueryString.Value,
                     userAgent = context.Request.Headers.UserAgent.ToString()
                 }),
-                Username = context.User.Identity?.Name ?? "TEST_USER",
+                Username = context.User.Identity?.Name ?? "ANONYMOUS",
                 DeviceId = reqDeviceId,
                 AppVersion = string.IsNullOrWhiteSpace(reqAppVersion) ? "API-1.0.0" : reqAppVersion,
                 OsVersion = reqOsVersion,
@@ -536,7 +536,7 @@ api.MapPatch("/records/{recordGuid}/status", async (string recordGuid, UpdateRec
     };
 });
 
-// --- Unified Three-Layer Telemetry Ingestion & Query Endpoints (SIZ_SYSTEM_LOG) ---
+// --- Unified Three-Layer Telemetry Ingestion & Query Endpoints (SYSTEM_LOG) ---
 api.MapPost("/telemetry/batch", async (TelemetryBatchRequestDto batch, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     if (batch.Logs.Count > 200)
@@ -578,9 +578,11 @@ api.MapPost("/photos/upload", async (
     HttpContext http,
     PhotoVerificationService verifier,
     IFieldRepository repo,
+    ILoggerFactory loggerFactory,
     IConfiguration cfg,
     CancellationToken ct) =>
 {
+    var photoLogger = loggerFactory.CreateLogger("PhotoUpload");
     if (!http.Request.HasFormContentType)
         return Results.BadRequest(new { error = "multipart/form-data bekleniyor." });
 
@@ -599,6 +601,7 @@ api.MapPost("/photos/upload", async (
     var (verification, verifiedBytes) = await verifier.ReadAndVerifyAsync(stream, expectedSha256, maxMb, ct);
     if (!verification.IsValid || verifiedBytes is null || verification.DetectedExtension is null || verification.DetectedMimeType is null || verification.ComputedSha256 is null)
     {
+        photoLogger.LogWarning("[PHOTO] Verification failed | photoGuid={PhotoGuid} | reason={Reason}", photoGuid, verification.ErrorMessage);
         return Results.BadRequest(new { error = verification.ErrorMessage ?? "Dosya doğrulaması başarısız." });
     }
 
@@ -614,7 +617,7 @@ api.MapPost("/photos/upload", async (
             UploadPath: cfg["FileUpload:UploadPath"] ?? "/cbsUploadAPI/UploadFile",
             DownloadWithUrlPath: cfg["FileUpload:DownloadWithUrlPath"] ?? "/cbsUploadAPI/DownloadFileWithUrl",
             ServiceIsUpPath: cfg["FileUpload:ServiceIsUpPath"] ?? "/cbsUploadAPI/ServiceIsUp",
-            AppName: cfg["FileUpload:AppName"] ?? "siz",
+            AppName: cfg["FileUpload:AppName"] ?? "rota",
             Username: cfg["FileUpload:Username"] ?? string.Empty,
             Password: cfg["FileUpload:Password"] ?? string.Empty);
 
@@ -626,7 +629,10 @@ api.MapPost("/photos/upload", async (
             ct);
 
         if (!ok || string.IsNullOrWhiteSpace(extRemoteUrl))
+        {
+            photoLogger.LogWarning("[PHOTO] Forward to cbsUploadAPI FAILED | photoGuid={PhotoGuid} | error={Error}", photoGuid, err);
             return Results.Json(new { error = err ?? "Harici dosya yükleme servisine aktarım başarısız." }, statusCode: StatusCodes.Status502BadGateway);
+        }
 
         remoteUrl = extRemoteUrl;
         forwardedToExternal = true;
@@ -643,6 +649,8 @@ api.MapPost("/photos/upload", async (
     }
 
     await repo.MarkPhotoUploadedAsync(photoGuid, verification.ComputedSha256, remoteUrl, ct);
+    photoLogger.LogInformation("[PHOTO] Uploaded OK | photoGuid={PhotoGuid} | bytes={Bytes} | external={External} | remoteUrl={RemoteUrl}",
+        photoGuid, verification.SizeBytes, forwardedToExternal, remoteUrl);
 
     return Results.Ok(new
     {

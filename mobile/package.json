@@ -39,6 +39,7 @@
     "web": "expo start --web",
     "apk:debug": "../scripts/build_rn_android.sh debug",
     "apk:release": "../scripts/build_rn_android.sh release",
+    "apk:prod-test": "EXPO_PUBLIC_API_URL=https://cbstest.turktelekom.com.tr:30500 EXPO_PUBLIC_AUTH_ENABLED=true ../scripts/build_rn_android.sh release",
     "apk:both": "../scripts/build_rn_android.sh both"
   },
   "private": true

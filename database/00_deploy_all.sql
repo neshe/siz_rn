@@ -5,17 +5,17 @@
 --
 -- Usage (SQL*Plus / SQLcl / SQL Developer):
 --   Interactive:  @database/00_deploy_all.sql
---   Non-inter.:   DEFINE SIZ_SCHEMA = SIZ_PROD
+--   Non-inter.:   DEFINE TARGET_SCHEMA = ROTA
 --                 @database/00_deploy_all.sql
 -- =============================================================================
 SET DEFINE ON
 SET VERIFY OFF
 SET SERVEROUTPUT ON
 
-ACCEPT SIZ_SCHEMA CHAR DEFAULT 'APP_USER' PROMPT 'Hedef Oracle Schema Adı [APP_USER]: '
+ACCEPT TARGET_SCHEMA CHAR DEFAULT 'ROTA' PROMPT 'Hedef Oracle Schema Adı [ROTA]: '
 
-PROMPT === Deploying SİZ (Sahanın İzi) into schema: &SIZ_SCHEMA ===
-ALTER SESSION SET CURRENT_SCHEMA = &SIZ_SCHEMA;
+PROMPT === Deploying SİZ (Sahanın İzi) into schema: &TARGET_SCHEMA ===
+ALTER SESSION SET CURRENT_SCHEMA = &TARGET_SCHEMA;
 
 @@01_ddl_schema.sql
 @@02_dml_seed_data.sql
@@ -39,4 +39,4 @@ ALTER SESSION SET CURRENT_SCHEMA = &SIZ_SCHEMA;
 @@20_migration_openiddict_and_security.sql
 @@22_migration_user_active_status.sql
 
-PROMPT === SİZ Deployment Completed Successfully on schema &SIZ_SCHEMA ===
+PROMPT === SİZ Deployment Completed Successfully on schema &TARGET_SCHEMA ===

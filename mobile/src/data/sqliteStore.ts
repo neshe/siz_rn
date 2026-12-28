@@ -24,7 +24,7 @@ import { DEFAULT_DROPDOWN_ITEMS } from './seedDropdowns';
 import { DEFAULT_TASK_TYPES, DEFAULT_TASKS, DEFAULT_USER_ACCESS } from './seedTasks';
 import { secureAuthStorage } from '../services/secureAuthStorage';
 
-const DB_NAME = 'siz_field_track.db';
+const DB_NAME = 'rota_field_track.db';
 const KEY_APP_CONFIG = 'siz_app_config_v1';
 const KEY_TASKS_CACHE = 'siz_tasks_cache_v1';
 const KEY_TASK_TYPES_CACHE = 'siz_task_types_cache_v1';

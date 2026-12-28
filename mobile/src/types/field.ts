@@ -147,7 +147,7 @@ export interface AppConfig {
 }
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
-  apiBaseUrl: (process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:5000').trim(),
+  apiBaseUrl: (process.env.EXPO_PUBLIC_API_URL || 'https://cbstest.turktelekom.com.tr:30500').trim(),
   authEnabled: process.env.EXPO_PUBLIC_AUTH_ENABLED === 'true',
   authSessionValidityHours: 16,
   authSmsOtpExpiryMinutes: 5,
@@ -181,7 +181,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   mapNearbyDaysWindow: 30,
   appMinRequiredVersion: '1.0.0',
   appForceUpdate: false,
-  appUpdateMessage: 'Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
+  appUpdateMessage: 'Yeni ROTA sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
   appUpdateUrl: '',
   fileUploadEnabled: false,
   fileUploadApiUrl: 'https://files.example.local/api/v1/fileupload',

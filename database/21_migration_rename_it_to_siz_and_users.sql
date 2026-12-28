@@ -7,10 +7,10 @@
 --     4. Seeds corporate sicil users: 184575 (ADMIN), 184844 (GENERAL_USER), 062850 (NORMAL_USER)
 --
 -- Deploy-time schema selector:
---   DEFINE SIZ_SCHEMA = YOUR_SCHEMA
+--   DEFINE TARGET_SCHEMA = ROTA
 --   @database/21_migration_rename_it_to_siz_and_users.sql
 -- =============================================================================
-ALTER SESSION SET CURRENT_SCHEMA = &&SIZ_SCHEMA;
+ALTER SESSION SET CURRENT_SCHEMA = &&TARGET_SCHEMA;
 
 DECLARE
     v_owner VARCHAR2(128) := SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA');
@@ -30,28 +30,28 @@ DECLARE
         END IF;
     END;
 BEGIN
-    rename_if_needed('IT_APP_CONFIG',         'SIZ_APP_CONFIG');
-    rename_if_needed('IT_AUTH_SESSION',       'SIZ_AUTH_SESSION');
-    rename_if_needed('IT_DROPDOWN_ITEM',      'SIZ_DROPDOWN_ITEM');
-    rename_if_needed('IT_FIELD_PHOTO',        'SIZ_FIELD_PHOTO');
-    rename_if_needed('IT_FIELD_RECORD',       'SIZ_FIELD_RECORD');
-    rename_if_needed('IT_FIELD_RECORD_VALUE', 'SIZ_FIELD_RECORD_VALUE');
-    rename_if_needed('IT_ORG_UNIT',           'SIZ_ORG_UNIT');
-    rename_if_needed('IT_RECORD_STATUS',      'SIZ_RECORD_STATUS');
-    rename_if_needed('IT_ROLE',               'SIZ_ROLE');
-    rename_if_needed('IT_SMS_OTP',            'SIZ_SMS_OTP');
-    rename_if_needed('IT_SYSTEM_LOG',         'SIZ_SYSTEM_LOG');
-    rename_if_needed('IT_TASK_DEFINITION',    'SIZ_TASK_DEFINITION');
-    rename_if_needed('IT_TASK_FIELD',         'SIZ_TASK_FIELD');
-    rename_if_needed('IT_TASK_ROLE_ACCESS',   'SIZ_TASK_ROLE_ACCESS');
-    rename_if_needed('IT_TASK_TYPE',          'SIZ_TASK_TYPE');
-    rename_if_needed('IT_USER_CONFIG',        'SIZ_USER_CONFIG');
-    rename_if_needed('IT_USER_ROLE_SCOPE',    'SIZ_USER_ROLE_SCOPE');
+    rename_if_needed('IT_APP_CONFIG',         'APP_CONFIG');
+    rename_if_needed('IT_AUTH_SESSION',       'AUTH_SESSION');
+    rename_if_needed('IT_DROPDOWN_ITEM',      'DROPDOWN_ITEM');
+    rename_if_needed('IT_FIELD_PHOTO',        'FIELD_PHOTO');
+    rename_if_needed('IT_FIELD_RECORD',       'FIELD_RECORD');
+    rename_if_needed('IT_FIELD_RECORD_VALUE', 'FIELD_RECORD_VALUE');
+    rename_if_needed('IT_ORG_UNIT',           'ORG_UNIT');
+    rename_if_needed('IT_RECORD_STATUS',      'RECORD_STATUS');
+    rename_if_needed('IT_ROLE',               'ROLE');
+    rename_if_needed('IT_SMS_OTP',            'SMS_OTP');
+    rename_if_needed('IT_SYSTEM_LOG',         'SYSTEM_LOG');
+    rename_if_needed('IT_TASK_DEFINITION',    'TASK_DEFINITION');
+    rename_if_needed('IT_TASK_FIELD',         'TASK_FIELD');
+    rename_if_needed('IT_TASK_ROLE_ACCESS',   'TASK_ROLE_ACCESS');
+    rename_if_needed('IT_TASK_TYPE',          'TASK_TYPE');
+    rename_if_needed('IT_USER_CONFIG',        'USER_CONFIG');
+    rename_if_needed('IT_USER_ROLE_SCOPE',    'USER_ROLE_SCOPE');
 
-    rename_if_needed('OpenIddictApplications',   'SIZ_OPENIDDICT_APPLICATIONS',   TRUE);
-    rename_if_needed('OpenIddictScopes',         'SIZ_OPENIDDICT_SCOPES',         TRUE);
-    rename_if_needed('OpenIddictAuthorizations', 'SIZ_OPENIDDICT_AUTHORIZATIONS', TRUE);
-    rename_if_needed('OpenIddictTokens',         'SIZ_OPENIDDICT_TOKENS',         TRUE);
+    rename_if_needed('OpenIddictApplications',   'OPENIDDICT_APPLICATIONS',   TRUE);
+    rename_if_needed('OpenIddictScopes',         'OPENIDDICT_SCOPES',         TRUE);
+    rename_if_needed('OpenIddictAuthorizations', 'OPENIDDICT_AUTHORIZATIONS', TRUE);
+    rename_if_needed('OpenIddictTokens',         'OPENIDDICT_TOKENS',         TRUE);
 
     BEGIN EXECUTE IMMEDIATE 'DROP VIEW VW_IT_FIELD_RECORDS_DETAIL'; EXCEPTION WHEN OTHERS THEN NULL; END;
     BEGIN EXECUTE IMMEDIATE 'DROP PACKAGE PKG_INFOTRACK'; EXCEPTION WHEN OTHERS THEN NULL; END;
@@ -59,7 +59,7 @@ END;
 /
 
 -- Seed corporate sicil users: 184575 (ADMIN), 184844 (GENERAL_USER), 062850 (NORMAL_USER)
-MERGE INTO SIZ_USER_ROLE_SCOPE t USING (
+MERGE INTO USER_ROLE_SCOPE t USING (
     SELECT '184575' AS USERNAME, 1 AS ROLE_ID, 1   AS ORG_UNIT_ID FROM DUAL UNION ALL
     SELECT '184844',             2,            1                  FROM DUAL UNION ALL
     SELECT '062850',             3,            101                FROM DUAL
@@ -67,13 +67,13 @@ MERGE INTO SIZ_USER_ROLE_SCOPE t USING (
 WHEN NOT MATCHED THEN
     INSERT (USERNAME, ROLE_ID, ORG_UNIT_ID) VALUES (s.USERNAME, s.ROLE_ID, s.ORG_UNIT_ID);
 
-MERGE INTO SIZ_USER_CONFIG t USING (
+MERGE INTO USER_CONFIG t USING (
     SELECT '184575' AS USERNAME, 1 AS SHOW_DEBUG_TABS, 'Kurumsal Admin (184575) — tüm yetkiler ve debug açık' AS NOTES FROM DUAL
 ) s ON (UPPER(t.USERNAME) = UPPER(s.USERNAME))
 WHEN NOT MATCHED THEN
     INSERT (USERNAME, SHOW_DEBUG_TABS, NOTES) VALUES (s.USERNAME, s.SHOW_DEBUG_TABS, s.NOTES);
 
-MERGE INTO SIZ_APP_CONFIG t USING (
+MERGE INTO APP_CONFIG t USING (
     SELECT 'AUTH_ACCESS_TOKEN_MINUTES' AS CONFIG_KEY, '30' AS CONFIG_VALUE, 'INT' AS VALUE_TYPE, 'AUTH' AS CATEGORY, 'OAuth 2.0 Access Token geçerlilik süresi (dakika, varsayılan 30 dk).'                       AS DESCRIPTION FROM DUAL UNION ALL
     SELECT 'AUTH_REFRESH_TOKEN_HOURS',                '16',                 'INT',               'AUTH',             'OAuth 2.0 Refresh Token ve çevrimdışı oturum geçerlilik süresi (saat, varsayılan 16 saat).'                 FROM DUAL
 ) s ON (t.CONFIG_KEY = s.CONFIG_KEY)

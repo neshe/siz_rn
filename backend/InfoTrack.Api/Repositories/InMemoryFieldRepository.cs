@@ -551,10 +551,10 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     {
         var cfg = _userConfigs.FirstOrDefault(x => x.Username.Equals(username, StringComparison.OrdinalIgnoreCase));
         if (cfg is not null && !cfg.IsActive)
-            return Task.FromResult<(bool, string?)>((false, "SİZ hesabınız pasif durumdadır. Yönetici ile iletişime geçin."));
+            return Task.FromResult<(bool, string?)>((false, "ROTA hesabınız pasif durumdadır. Yönetici ile iletişime geçin."));
 
         if (requireRegisteredUser && !_userScopes.Any(s => s.Username.Equals(username, StringComparison.OrdinalIgnoreCase) && s.IsActive))
-            return Task.FromResult<(bool, string?)>((false, "Bu sicil için SİZ uygulama erişim yetkisi tanımlı değil. Yönetici ile iletişime geçin."));
+            return Task.FromResult<(bool, string?)>((false, "Bu sicil için ROTA uygulama erişim yetkisi tanımlı değil. Yönetici ile iletişime geçin."));
 
         return Task.FromResult<(bool, string?)>((true, null));
     }

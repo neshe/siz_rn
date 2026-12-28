@@ -194,7 +194,7 @@ const SizShell: React.FC = () => {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.headerTitle, { color: colors.onSurface }]} numberOfLines={1}>
-              SİZ • {currentTabDef.titleTr}
+              ROTA • {currentTabDef.titleTr}
             </Text>
             <Text style={[styles.headerSub, { color: colors.onSurfaceVariant }]} numberOfLines={1}>
               {currentUsername} • {userAccess.orgUnitName}
