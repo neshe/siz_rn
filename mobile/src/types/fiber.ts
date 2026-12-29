@@ -1,3 +1,5 @@
+import { FieldPhotoEntity } from './field';
+
 export interface FiberColorCode {
   seqNo: number;
   colorNameTr: string;
@@ -24,14 +26,76 @@ export type FiberEnclosureType = 'CLOSURE' | 'ODF';
 export type FiberCableDirection = 'IN' | 'OUT' | 'MIDSPAN';
 export type FiberSplitterTech = 'PLC' | 'FBT';
 export type FiberEndpointKind = 'CABLE_FIBER' | 'ODF_PORT' | 'SPLITTER_IN' | 'SPLITTER_OUT';
-export type FiberMidspanSide = 'SIDE_1' | 'SIDE_2';
-export type FiberConnType = 'SPLICE' | 'PARKED';
+export type FiberMidspanSide = 'SIDE_1' | 'SIDE_2' | 'REAR' | 'FRONT';
+export type FiberConnType = 'SPLICE' | 'PARKED' | 'PATCH';
 export type FiberParkStatus = 'SPARE' | 'DARK' | 'DAMAGED';
 export type FiberWorkOrderStatus = 'AS_BUILT' | 'CONFIRMED' | 'DEVIATED';
+export type OfdcShelfTypeCode = 'OFEB' | 'OFBB' | 'OFSB' | 'OTHER';
+
+export interface OfdcShelfType {
+  code: OfdcShelfTypeCode;
+  name: string;
+  description?: string | null;
+  hasCassettes: boolean;
+  hasPorts: boolean;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface OfdcCapacityOption {
+  id: number;
+  optionGroup: 'PORT_COUNT' | 'CASSETTE_CAP';
+  capacityVal: number;
+  label: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export const DEFAULT_OFDC_SHELF_TYPES: OfdcShelfType[] = [
+  { code: 'OFEB', name: 'OFEB (Ek Bloğu)', description: 'Sadece ek kaseti içerir.', hasCassettes: true, hasPorts: false, sortOrder: 10, isActive: true },
+  { code: 'OFBB', name: 'OFBB (Bağlantı / Patch)', description: 'Sadece patch port içerir.', hasCassettes: false, hasPorts: true, sortOrder: 20, isActive: true },
+  { code: 'OFSB', name: 'OFSB (Sonlandırma)', description: 'Ek kaseti + patch port.', hasCassettes: true, hasPorts: true, sortOrder: 30, isActive: true },
+  { code: 'OTHER', name: 'Diğer (Other)', description: 'Özel raf tipi.', hasCassettes: true, hasPorts: true, sortOrder: 40, isActive: true },
+];
+
+export const DEFAULT_OFDC_CAPACITY_OPTIONS: OfdcCapacityOption[] = [
+  ...[12, 24, 48, 72, 96, 144].map((v, idx) => ({
+    id: idx + 1,
+    optionGroup: 'PORT_COUNT' as const,
+    capacityVal: v,
+    label: `${v} Port`,
+    sortOrder: v,
+    isActive: true,
+  })),
+  ...[12, 24, 48, 72, 96, 144].map((v, idx) => ({
+    id: idx + 7,
+    optionGroup: 'CASSETTE_CAP' as const,
+    capacityVal: v,
+    label: `${v} Fiber`,
+    sortOrder: v,
+    isActive: true,
+  })),
+];
+
+export interface OfdcHeightOption {
+  id: number;
+  heightU: number;
+  label: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export const DEFAULT_OFDC_HEIGHT_OPTIONS: OfdcHeightOption[] = [
+  { id: 1, heightU: 12, label: '12U', sortOrder: 10, isActive: true },
+  { id: 2, heightU: 20, label: '20U', sortOrder: 20, isActive: true },
+  { id: 3, heightU: 24, label: '24U', sortOrder: 30, isActive: true },
+  { id: 4, heightU: 42, label: '42U', sortOrder: 40, isActive: true },
+];
 
 export interface FiberCassette {
   cassetteGuid: string;
   enclosureGuid: string;
+  odfBlockGuid?: string | null;
   label: string;
   sequenceNo: number;
   capacity: number; // 12 or 24
@@ -48,6 +112,7 @@ export interface FiberCable {
   fibersPerTube: number;
   colorStandardCode: string;
   entryPortId?: string | null; // Optional gland/port (e.g. OVAL_1, PORT_1..PORT_6)
+  targetOdfBlockGuid?: string | null; // Optional ODF shelf attachment for visual rack display
   notes?: string | null;
 }
 
@@ -78,11 +143,15 @@ export interface FiberOdfBlock {
   blockGuid: string;
   enclosureGuid: string;
   label: string;
+  shelfType?: OfdcShelfTypeCode;
   frameNo: string;
   shelfNo: string;
+  startU?: number | null;
+  endU?: number | null;
   portStart: number;
   portEnd: number;
-  connectorType: string; // SC/APC | LC/UPC | FC/APC
+  cassetteCapacityTotal?: number | null;
+  connectorType: string; // SC/UPC | SC/APC | LC/UPC | LC/APC | FC/UPC | FC/APC
 }
 
 export interface FiberEndpointRef {
@@ -95,7 +164,7 @@ export interface FiberEndpointRef {
 export interface FiberConnection {
   connectionGuid: string;
   enclosureGuid: string;
-  cassetteGuid: string;
+  cassetteGuid: string | null;
   slotNumber?: number | null;
   connType: FiberConnType;
   parkStatus?: FiberParkStatus | null;
@@ -108,6 +177,7 @@ export interface FiberConnection {
   bSubIdx?: number | null;
   bSide?: FiberMidspanSide | null;
   workOrderStatus: FiberWorkOrderStatus;
+  estimatedLossDb?: number | null;
   notes?: string | null;
   createdAtMillis: number;
 }
@@ -132,6 +202,9 @@ export interface FiberEnclosureBundle {
   code: string;
   name: string;
   enclosureType: FiberEnclosureType;
+  rackHeightU?: number | null;
+  floorName?: string | null;
+  roomName?: string | null;
   glandLayoutJson?: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -149,6 +222,7 @@ export interface FiberEnclosureBundle {
   odfBlocks: FiberOdfBlock[];
   connections: FiberConnection[];
   plannedConnections: FiberPlannedConnection[];
+  photos?: FieldPhotoEntity[];
 }
 
 export function endpointKey(ref: FiberEndpointRef): string {

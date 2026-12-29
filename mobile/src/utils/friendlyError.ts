@@ -21,8 +21,8 @@ export function formatFriendlyError(err: unknown, fallback = 'İşlem sırasınd
   ) {
     return 'Sunucuya bağlanılamadı. Wi-Fi/mobil bağlantınızı ve Ayarlar ekranındaki sunucu adresini kontrol edin.';
   }
-  if (lower.includes('http 401')) {
-    return 'Oturum süresi doldu. Lütfen Ayarlar ekranından tekrar giriş yapın.';
+  if (lower.includes('http 401') || lower.includes('kimlik doğrulama gerekli')) {
+    return 'Oturum süreniz doldu veya başka bir cihazdan giriş yapıldı. Lütfen çıkış yapıp tekrar giriş yapın.';
   }
   if (lower.includes('http 403')) {
     return 'Bu işlem için yetkiniz bulunmuyor.';

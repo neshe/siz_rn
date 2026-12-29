@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { GeoPhotoRecord, TaskType, UnifiedMapRecord } from '../types/field';
 import { LEAFLET_SVG_ICON_MAP, resolveTaskIconCode } from '../constants/mapTaskIcons';
@@ -29,6 +29,9 @@ interface CaptureLocationMapProps {
   rightOcclusionPx?: number;
   /** Bottom offset for zoom/recenter buttons */
   zoomButtonsBottomOffset?: number;
+  /** Optional renew / "Konumundakileri Getir" button rendered right under GPS recenter */
+  onFetchNearby?: () => void;
+  isFetchingNearby?: boolean;
   onManualLocationPicked: (lat: number, lon: number) => void;
   onSelectRecord: (recordGuid: string) => void;
 }
@@ -254,6 +257,8 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
   bottomOcclusionFraction = 0,
   rightOcclusionPx = 0,
   zoomButtonsBottomOffset = 20,
+  onFetchNearby,
+  isFetchingNearby = false,
   onManualLocationPicked,
   onSelectRecord,
 }) => {
@@ -398,10 +403,25 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.squareBtn}
+          accessibilityLabel="Mevcut Konuma Dön"
           onPress={() => webRef.current?.injectJavaScript('window.recenterMap && window.recenterMap(); true;')}
         >
           <MaterialIcons name="gps-fixed" size={18} color="#fff" />
         </TouchableOpacity>
+        {onFetchNearby ? (
+          <TouchableOpacity
+            style={[styles.squareBtn, { backgroundColor: 'rgba(2,132,199,0.92)' }]}
+            accessibilityLabel="Konumundakileri Getir"
+            disabled={isFetchingNearby}
+            onPress={onFetchNearby}
+          >
+            {isFetchingNearby ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <MaterialIcons name="refresh" size={20} color="#fff" />
+            )}
+          </TouchableOpacity>
+        ) : null}
       </View>
     </View>
   );

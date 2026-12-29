@@ -562,6 +562,7 @@ const SizShell: React.FC = () => {
         locationState={locationState}
         fallbackBreadcrumb={appConfig.gpsCacheFallbackEnabled ? lastGoodBreadcrumb : null}
         cacheMaxAgeMinutes={appConfig.gpsCacheMaxAgeMinutes}
+        cacheMaxDistanceMeters={appConfig.gpsCacheMaxDistanceMeters}
         liveFreshnessSeconds={appConfig.gpsLiveFreshnessSeconds}
         recordGuid={draft.recordGuid}
         sequenceNo={draft.nextPhotoSequence}

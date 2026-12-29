@@ -50,6 +50,7 @@ public sealed class TypedAppConfigDto
     public int GpsBreadcrumbRetentionMinutes { get; set; } = 60;
     public bool GpsCacheFallbackEnabled { get; set; } = true;
     public int GpsCacheMaxAgeMinutes { get; set; } = 15;
+    public int GpsCacheMaxDistanceMeters { get; set; } = 150;
     public bool GpsRecoveryEnabled { get; set; } = true;
     public int GpsRecoveryWindowMinutes { get; set; } = 10;
     public string SyncMinNetworkType { get; set; } = "CELLULAR_4G";
@@ -59,6 +60,7 @@ public sealed class TypedAppConfigDto
     public int SyncMinUpstreamKbps { get; set; } = 250;
     public int SyncIntervalMinutes { get; set; } = 15;
     public int SyncMinPeriodicIntervalMinutes { get; set; } = 15;
+    public int SyncRetryCooldownMinutes { get; set; } = 5;
     public int HttpConnectTimeoutMs { get; set; } = 8000;
     public int HttpReadTimeoutMs { get; set; } = 15000;
     public string MapTileUrlTemplate { get; set; } = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -67,6 +69,7 @@ public sealed class TypedAppConfigDto
     public int MapNearbyRadiusMeters { get; set; } = 5000;
     public int MapNearbyMaxRecords { get; set; } = 200;
     public int MapNearbyDaysWindow { get; set; } = 30;
+    public int FiberMinPhotoCount { get; set; } = 0;
     public string AppMinRequiredVersion { get; set; } = "1.0.0";
     public bool AppForceUpdate { get; set; } = false;
     public string AppUpdateMessage { get; set; } = "Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.";
@@ -92,6 +95,9 @@ public sealed class BootstrapResponseDto
     public List<TaskDefinitionDto> Tasks { get; set; } = [];
     public List<RecordStatusDto> RecordStatuses { get; set; } = [];
     public List<FiberColorStandardDto> FiberColorStandards { get; set; } = [];
+    public List<OfdcHeightOptionDto> OfdcHeightOptions { get; set; } = [];
+    public List<OfdcShelfTypeDto> OfdcShelfTypes { get; set; } = [];
+    public List<OfdcCapacityOptionDto> OfdcCapacityOptions { get; set; } = [];
     public UserAccessProfileDto? UserAccess { get; set; }
 }
 

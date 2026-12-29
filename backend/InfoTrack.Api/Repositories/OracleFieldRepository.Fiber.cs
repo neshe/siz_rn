@@ -82,6 +82,97 @@ public sealed partial class OracleFieldRepository
         }
     }
 
+    public async Task<List<OfdcHeightOptionDto>> GetOfdcHeightOptionsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var conn = CreateConnection();
+            var rows = (await conn.QueryAsync<OfdcHeightOptionDto>(new CommandDefinition("""
+                SELECT ID         AS Id,
+                       HEIGHT_U   AS HeightU,
+                       LABEL      AS Label,
+                       SORT_ORDER AS SortOrder,
+                       IS_ACTIVE  AS IsActive
+                FROM OFDC_HEIGHT_OPTIONS
+                WHERE IS_ACTIVE = 1
+                ORDER BY SORT_ORDER ASC, HEIGHT_U ASC
+                """, cancellationToken: ct))).ToList();
+            if (rows.Count > 0) return rows;
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904)
+        {
+            // Fallback before migration 26 is executed
+        }
+
+        return
+        [
+            new() { Id = 1, HeightU = 12, Label = "12U", SortOrder = 10, IsActive = true },
+            new() { Id = 2, HeightU = 20, Label = "20U", SortOrder = 20, IsActive = true },
+            new() { Id = 3, HeightU = 24, Label = "24U", SortOrder = 30, IsActive = true },
+            new() { Id = 4, HeightU = 42, Label = "42U", SortOrder = 40, IsActive = true },
+        ];
+    }
+
+    public async Task<List<OfdcShelfTypeDto>> GetOfdcShelfTypesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var conn = CreateConnection();
+            var rows = (await conn.QueryAsync<OfdcShelfTypeDto>(new CommandDefinition("""
+                SELECT CODE          AS Code,
+                       NAME          AS Name,
+                       DESCRIPTION   AS Description,
+                       HAS_CASSETTES AS HasCassettes,
+                       HAS_PORTS     AS HasPorts,
+                       SORT_ORDER    AS SortOrder,
+                       IS_ACTIVE     AS IsActive
+                FROM OFDC_SHELF_TYPES
+                WHERE IS_ACTIVE = 1
+                ORDER BY SORT_ORDER ASC, CODE ASC
+                """, cancellationToken: ct))).ToList();
+            if (rows.Count > 0) return rows;
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904) { }
+
+        return
+        [
+            new() { Code = "OFEB",  Name = "OFEB (Ek Bloğu)",         Description = "Sadece ek kaseti içerir.", HasCassettes = true,  HasPorts = false, SortOrder = 10, IsActive = true },
+            new() { Code = "OFBB",  Name = "OFBB (Bağlantı / Patch)", Description = "Sadece patch port içerir.", HasCassettes = false, HasPorts = true,  SortOrder = 20, IsActive = true },
+            new() { Code = "OFSB",  Name = "OFSB (Sonlandırma)",      Description = "Ek kaseti + patch port.",  HasCassettes = true,  HasPorts = true,  SortOrder = 30, IsActive = true },
+            new() { Code = "OTHER", Name = "Diğer (Other)",           Description = "Özel raf tipi.",           HasCassettes = true,  HasPorts = true,  SortOrder = 40, IsActive = true },
+        ];
+    }
+
+    public async Task<List<OfdcCapacityOptionDto>> GetOfdcCapacityOptionsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var conn = CreateConnection();
+            var rows = (await conn.QueryAsync<OfdcCapacityOptionDto>(new CommandDefinition("""
+                SELECT ID           AS Id,
+                       OPTION_GROUP AS OptionGroup,
+                       CAPACITY_VAL AS CapacityVal,
+                       LABEL        AS Label,
+                       SORT_ORDER   AS SortOrder,
+                       IS_ACTIVE    AS IsActive
+                FROM OFDC_CAPACITY_OPTIONS
+                WHERE IS_ACTIVE = 1
+                ORDER BY OPTION_GROUP ASC, SORT_ORDER ASC, CAPACITY_VAL ASC
+                """, cancellationToken: ct))).ToList();
+            if (rows.Count > 0) return rows;
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904) { }
+
+        int[] vals = [12, 24, 48, 72, 96, 144];
+        var list = new List<OfdcCapacityOptionDto>();
+        long id = 1;
+        foreach (var v in vals)
+            list.Add(new() { Id = id++, OptionGroup = "PORT_COUNT", CapacityVal = v, Label = $"{v} Port", SortOrder = v, IsActive = true });
+        foreach (var v in vals)
+            list.Add(new() { Id = id++, OptionGroup = "CASSETTE_CAP", CapacityVal = v, Label = $"{v} Fiber", SortOrder = v, IsActive = true });
+        return list;
+    }
+
     public async Task UpsertFiberColorStandardAsync(FiberColorStandardDto standard, CancellationToken ct = default)
     {
         await using var conn = CreateConnection();
@@ -150,7 +241,12 @@ public sealed partial class OracleFieldRepository
         await tx.CommitAsync(ct);
     }
 
-    public async Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(string requestingUsername, CancellationToken ct = default)
+    public async Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(
+        string requestingUsername,
+        double? latitude = null,
+        double? longitude = null,
+        double? radiusMeters = null,
+        CancellationToken ct = default)
     {
         try
         {
@@ -161,6 +257,9 @@ public sealed partial class OracleFieldRepository
                        e.CODE           AS Code,
                        e.NAME           AS Name,
                        e.ENCLOSURE_TYPE AS EnclosureType,
+                       e.RACK_HEIGHT_U  AS RackHeightU,
+                       e.FLOOR_NAME     AS FloorName,
+                       e.ROOM_NAME      AS RoomName,
                        e.LATITUDE       AS Latitude,
                        e.LONGITUDE      AS Longitude,
                        e.ORG_UNIT_ID    AS OrgUnitId,
@@ -169,6 +268,7 @@ public sealed partial class OracleFieldRepository
                        (SELECT COUNT(*) FROM FIBER_CABLE      k WHERE k.ENCLOSURE_GUID = e.ENCLOSURE_GUID) AS CableCount,
                        (SELECT COUNT(*) FROM FIBER_CONNECTION x WHERE x.ENCLOSURE_GUID = e.ENCLOSURE_GUID AND x.CONN_TYPE = 'SPLICE') AS SpliceCount,
                        (SELECT COUNT(*) FROM FIBER_CONNECTION x WHERE x.ENCLOSURE_GUID = e.ENCLOSURE_GUID AND x.CONN_TYPE = 'PARKED') AS ParkedCount,
+                       (SELECT COUNT(*) FROM FIELD_PHOTO      p WHERE p.RECORD_GUID = e.ENCLOSURE_GUID AND p.IS_DELETED = 0) AS PhotoCount,
                        e.UPDATED_AT     AS UpdatedAt
                 FROM FIBER_ENCLOSURE e
                 WHERE e.IS_DELETED = 0
@@ -176,10 +276,20 @@ public sealed partial class OracleFieldRepository
                 """, cancellationToken: ct))).ToList();
 
             var isGenel = string.Equals(access.OrgUnitScopeType, "GENEL", StringComparison.OrdinalIgnoreCase);
-            return all.Where(e =>
+            var scoped = all.Where(e =>
                 e.Username.Equals(requestingUsername, StringComparison.OrdinalIgnoreCase) ||
                 (access.CanViewAllInScope && (isGenel || (e.OrgUnitId.HasValue && access.AllowedOrgUnitIds.Contains(e.OrgUnitId.Value))))
-            ).ToList();
+            );
+
+            if (latitude.HasValue && longitude.HasValue && radiusMeters.HasValue && radiusMeters.Value > 0)
+            {
+                var maxDist = radiusMeters.Value;
+                scoped = scoped.Where(e =>
+                    !e.Latitude.HasValue || !e.Longitude.HasValue ||
+                    HaversineMeters(latitude.Value, longitude.Value, e.Latitude.Value, e.Longitude.Value) <= maxDist);
+            }
+
+            return scoped.ToList();
         }
         catch (OracleException ex) when (ex.Number is 942 or 904)
         {
@@ -197,6 +307,9 @@ public sealed partial class OracleFieldRepository
                        CODE              AS Code,
                        NAME              AS Name,
                        ENCLOSURE_TYPE    AS EnclosureType,
+                       RACK_HEIGHT_U     AS RackHeightU,
+                       FLOOR_NAME        AS FloorName,
+                       ROOM_NAME         AS RoomName,
                        GLAND_LAYOUT_JSON AS GlandLayoutJson,
                        LATITUDE          AS Latitude,
                        LONGITUDE         AS Longitude,
@@ -214,6 +327,7 @@ public sealed partial class OracleFieldRepository
 
             enc.Cassettes = (await conn.QueryAsync<FiberCassetteDto>(new CommandDefinition("""
                 SELECT CASSETTE_GUID AS CassetteGuid, ENCLOSURE_GUID AS EnclosureGuid,
+                       ODF_BLOCK_GUID AS OdfBlockGuid,
                        LABEL AS Label, SEQUENCE_NO AS SequenceNo, CAPACITY AS Capacity, NOTES AS Notes
                 FROM FIBER_CASSETTE WHERE ENCLOSURE_GUID = :EnclosureGuid ORDER BY SEQUENCE_NO ASC
                 """, new { EnclosureGuid = enclosureGuid }, cancellationToken: ct))).ToList();
@@ -222,7 +336,8 @@ public sealed partial class OracleFieldRepository
                 SELECT CABLE_GUID AS CableGuid, ENCLOSURE_GUID AS EnclosureGuid,
                        LABEL AS Label, DIRECTION AS Direction, FIBER_COUNT AS FiberCount,
                        TUBES_COUNT AS TubesCount, FIBERS_PER_TUBE AS FibersPerTube,
-                       COLOR_STANDARD_CODE AS ColorStandardCode, ENTRY_PORT_ID AS EntryPortId, NOTES AS Notes
+                       COLOR_STANDARD_CODE AS ColorStandardCode, ENTRY_PORT_ID AS EntryPortId,
+                       TARGET_ODF_BLOCK_GUID AS TargetOdfBlockGuid, NOTES AS Notes
                 FROM FIBER_CABLE WHERE ENCLOSURE_GUID = :EnclosureGuid ORDER BY DIRECTION ASC, LABEL ASC
                 """, new { EnclosureGuid = enclosureGuid }, cancellationToken: ct))).ToList();
 
@@ -243,9 +358,13 @@ public sealed partial class OracleFieldRepository
 
             enc.OdfBlocks = (await conn.QueryAsync<FiberOdfBlockDto>(new CommandDefinition("""
                 SELECT BLOCK_GUID AS BlockGuid, ENCLOSURE_GUID AS EnclosureGuid,
-                       LABEL AS Label, FRAME_NO AS FrameNo, SHELF_NO AS ShelfNo,
-                       PORT_START AS PortStart, PORT_END AS PortEnd, CONNECTOR_TYPE AS ConnectorType
-                FROM FIBER_ODF_BLOCK WHERE ENCLOSURE_GUID = :EnclosureGuid ORDER BY FRAME_NO, SHELF_NO, PORT_START
+                       LABEL AS Label, NVL(SHELF_TYPE, 'OFSB') AS ShelfType,
+                       FRAME_NO AS FrameNo, SHELF_NO AS ShelfNo,
+                       START_U AS StartU, END_U AS EndU,
+                       PORT_START AS PortStart, PORT_END AS PortEnd,
+                       CASSETTE_CAPACITY_TOTAL AS CassetteCapacityTotal,
+                       CONNECTOR_TYPE AS ConnectorType
+                FROM FIBER_ODF_BLOCK WHERE ENCLOSURE_GUID = :EnclosureGuid ORDER BY NVL(START_U, 9999), FRAME_NO, SHELF_NO, PORT_START
                 """, new { EnclosureGuid = enclosureGuid }, cancellationToken: ct))).ToList();
 
             enc.Connections = (await conn.QueryAsync<FiberConnectionDto>(new CommandDefinition("""
@@ -264,6 +383,30 @@ public sealed partial class OracleFieldRepository
                        B_KIND AS BKind, B_REF_ID AS BRefId, B_SUB_IDX AS BSubIdx, B_SIDE AS BSide,
                        PLANNED_CASSETTE_LABEL AS PlannedCassetteLabel
                 FROM FIBER_PLANNED_CONNECTION WHERE ENCLOSURE_GUID = :EnclosureGuid
+                """, new { EnclosureGuid = enclosureGuid }, cancellationToken: ct))).ToList();
+
+            enc.Photos = (await conn.QueryAsync<FieldPhotoDto>(new CommandDefinition("""
+                SELECT PHOTO_GUID               AS PhotoGuid,
+                       SEQUENCE_NO              AS SequenceNo,
+                       FILE_NAME                AS FileName,
+                       LOCAL_DEVICE_PATH        AS LocalDevicePath,
+                       FILE_SIZE_BYTES          AS FileSizeBytes,
+                       MIME_TYPE                AS MimeType,
+                       LATITUDE                 AS Latitude,
+                       LONGITUDE                AS Longitude,
+                       ALTITUDE_METERS          AS AltitudeMeters,
+                       ACCURACY_METERS          AS AccuracyMeters,
+                       LOCATION_PROVIDER        AS LocationProvider,
+                       LOCATION_SOURCE          AS LocationSource,
+                       LOCATION_FIX_AGE_SECONDS AS LocationFixAgeSeconds,
+                       IS_PRIMARY_LOCATION      AS IsPrimaryLocation,
+                       UPLOAD_STATUS            AS UploadStatus,
+                       REMOTE_FILE_URL          AS RemoteFileUrl,
+                       CAPTURED_AT              AS CapturedAt
+                FROM FIELD_PHOTO
+                WHERE RECORD_GUID = :EnclosureGuid
+                  AND IS_DELETED = 0
+                ORDER BY SEQUENCE_NO ASC
                 """, new { EnclosureGuid = enclosureGuid }, cancellationToken: ct))).ToList();
 
             return enc;
@@ -293,13 +436,14 @@ public sealed partial class OracleFieldRepository
             ON (t.ENCLOSURE_GUID = s.ENCLOSURE_GUID)
             WHEN MATCHED THEN
                 UPDATE SET CODE = :Code, NAME = :Name, ENCLOSURE_TYPE = :EnclosureType,
+                           RACK_HEIGHT_U = :RackHeightU, FLOOR_NAME = :FloorName, ROOM_NAME = :RoomName,
                            GLAND_LAYOUT_JSON = :GlandLayoutJson, LATITUDE = :Latitude, LONGITUDE = :Longitude,
                            GEOMETRY_WKT = :GeometryWkt, ORG_UNIT_ID = :OrgUnitId, NOTES = :Notes,
                            IS_DELETED = 0, UPDATED_AT = SYSTIMESTAMP
             WHEN NOT MATCHED THEN
-                INSERT (ENCLOSURE_GUID, CODE, NAME, ENCLOSURE_TYPE, GLAND_LAYOUT_JSON,
+                INSERT (ENCLOSURE_GUID, CODE, NAME, ENCLOSURE_TYPE, RACK_HEIGHT_U, FLOOR_NAME, ROOM_NAME, GLAND_LAYOUT_JSON,
                         LATITUDE, LONGITUDE, GEOMETRY_WKT, ORG_UNIT_ID, USERNAME, NOTES, CAPTURED_AT, UPDATED_AT)
-                VALUES (:EnclosureGuid, :Code, :Name, :EnclosureType, :GlandLayoutJson,
+                VALUES (:EnclosureGuid, :Code, :Name, :EnclosureType, :RackHeightU, :FloorName, :RoomName, :GlandLayoutJson,
                         :Latitude, :Longitude, :GeometryWkt, :OrgUnitId, :Username, :Notes, :CapturedAt, SYSTIMESTAMP)
             """;
 
@@ -309,6 +453,9 @@ public sealed partial class OracleFieldRepository
             bundle.Code,
             bundle.Name,
             EnclosureType = string.IsNullOrWhiteSpace(bundle.EnclosureType) ? "CLOSURE" : bundle.EnclosureType.ToUpperInvariant(),
+            bundle.RackHeightU,
+            bundle.FloorName,
+            bundle.RoomName,
             bundle.GlandLayoutJson,
             bundle.Latitude,
             bundle.Longitude,
@@ -319,26 +466,49 @@ public sealed partial class OracleFieldRepository
             CapturedAt = bundle.CapturedAt.UtcDateTime
         }, transaction: tx, cancellationToken: ct));
 
-        // Replace child rows atomically in FK-safe order
+        // Replace child rows atomically in FK-safe order (cassettes reference ODF blocks)
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_CONNECTION WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_SPLITTER   WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_CASSETTE   WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_ODF_BLOCK  WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_CABLE      WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
-        await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_CASSETTE   WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
+
+        // Insert ODF blocks BEFORE cassettes so FK_FIBER_CAS_ODF is satisfied
+        foreach (var blk in bundle.OdfBlocks)
+        {
+            await conn.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO FIBER_ODF_BLOCK (BLOCK_GUID, ENCLOSURE_GUID, LABEL, SHELF_TYPE, FRAME_NO, SHELF_NO, START_U, END_U, PORT_START, PORT_END, CASSETTE_CAPACITY_TOTAL, CONNECTOR_TYPE)
+                VALUES (:BlockGuid, :EnclosureGuid, :Label, :ShelfType, :FrameNo, :ShelfNo, :StartU, :EndU, :PortStart, :PortEnd, :CassetteCapacityTotal, :ConnectorType)
+                """, new
+            {
+                blk.BlockGuid,
+                bundle.EnclosureGuid,
+                blk.Label,
+                ShelfType = string.IsNullOrWhiteSpace(blk.ShelfType) ? "OFSB" : blk.ShelfType.ToUpperInvariant(),
+                blk.FrameNo,
+                blk.ShelfNo,
+                blk.StartU,
+                blk.EndU,
+                blk.PortStart,
+                blk.PortEnd,
+                blk.CassetteCapacityTotal,
+                blk.ConnectorType
+            }, transaction: tx, cancellationToken: ct));
+        }
 
         foreach (var cas in bundle.Cassettes)
         {
             await conn.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO FIBER_CASSETTE (CASSETTE_GUID, ENCLOSURE_GUID, LABEL, SEQUENCE_NO, CAPACITY, NOTES)
-                VALUES (:CassetteGuid, :EnclosureGuid, :Label, :SequenceNo, :Capacity, :Notes)
-                """, new { cas.CassetteGuid, bundle.EnclosureGuid, cas.Label, cas.SequenceNo, cas.Capacity, cas.Notes }, transaction: tx, cancellationToken: ct));
+                INSERT INTO FIBER_CASSETTE (CASSETTE_GUID, ENCLOSURE_GUID, ODF_BLOCK_GUID, LABEL, SEQUENCE_NO, CAPACITY, NOTES)
+                VALUES (:CassetteGuid, :EnclosureGuid, :OdfBlockGuid, :Label, :SequenceNo, :Capacity, :Notes)
+                """, new { cas.CassetteGuid, bundle.EnclosureGuid, cas.OdfBlockGuid, cas.Label, cas.SequenceNo, cas.Capacity, cas.Notes }, transaction: tx, cancellationToken: ct));
         }
 
         foreach (var cbl in bundle.Cables)
         {
             await conn.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO FIBER_CABLE (CABLE_GUID, ENCLOSURE_GUID, LABEL, DIRECTION, FIBER_COUNT, TUBES_COUNT, FIBERS_PER_TUBE, COLOR_STANDARD_CODE, ENTRY_PORT_ID, NOTES)
-                VALUES (:CableGuid, :EnclosureGuid, :Label, :Direction, :FiberCount, :TubesCount, :FibersPerTube, :ColorStandardCode, :EntryPortId, :Notes)
+                INSERT INTO FIBER_CABLE (CABLE_GUID, ENCLOSURE_GUID, LABEL, DIRECTION, FIBER_COUNT, TUBES_COUNT, FIBERS_PER_TUBE, COLOR_STANDARD_CODE, ENTRY_PORT_ID, TARGET_ODF_BLOCK_GUID, NOTES)
+                VALUES (:CableGuid, :EnclosureGuid, :Label, :Direction, :FiberCount, :TubesCount, :FibersPerTube, :ColorStandardCode, :EntryPortId, :TargetOdfBlockGuid, :Notes)
                 """, new
             {
                 cbl.CableGuid,
@@ -350,6 +520,7 @@ public sealed partial class OracleFieldRepository
                 cbl.FibersPerTube,
                 ColorStandardCode = string.IsNullOrWhiteSpace(cbl.ColorStandardCode) ? "TIA_598_D" : cbl.ColorStandardCode,
                 cbl.EntryPortId,
+                cbl.TargetOdfBlockGuid,
                 cbl.Notes
             }, transaction: tx, cancellationToken: ct));
         }
@@ -368,14 +539,6 @@ public sealed partial class OracleFieldRepository
                 INSERT INTO FIBER_SPLITTER (SPLITTER_GUID, ENCLOSURE_GUID, CASSETTE_GUID, LABEL, TECH, RATIO, LEG_SPEC_JSON)
                 VALUES (:SplitterGuid, :EnclosureGuid, :CassetteGuid, :Label, :Tech, :Ratio, :LegSpecJson)
                 """, new { spl.SplitterGuid, bundle.EnclosureGuid, spl.CassetteGuid, spl.Label, Tech = spl.Tech.ToUpperInvariant(), spl.Ratio, spl.LegSpecJson }, transaction: tx, cancellationToken: ct));
-        }
-
-        foreach (var blk in bundle.OdfBlocks)
-        {
-            await conn.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO FIBER_ODF_BLOCK (BLOCK_GUID, ENCLOSURE_GUID, LABEL, FRAME_NO, SHELF_NO, PORT_START, PORT_END, CONNECTOR_TYPE)
-                VALUES (:BlockGuid, :EnclosureGuid, :Label, :FrameNo, :ShelfNo, :PortStart, :PortEnd, :ConnectorType)
-                """, new { blk.BlockGuid, bundle.EnclosureGuid, blk.Label, blk.FrameNo, blk.ShelfNo, blk.PortStart, blk.PortEnd, blk.ConnectorType }, transaction: tx, cancellationToken: ct));
         }
 
         foreach (var con in bundle.Connections)
@@ -412,6 +575,61 @@ public sealed partial class OracleFieldRepository
             }, transaction: tx, cancellationToken: ct));
         }
 
+        foreach (var photo in bundle.Photos)
+        {
+            const string mergePhoto = """
+                MERGE INTO FIELD_PHOTO t
+                USING (SELECT :PhotoGuid AS PHOTO_GUID FROM DUAL) s
+                ON (t.PHOTO_GUID = s.PHOTO_GUID)
+                WHEN MATCHED THEN
+                    UPDATE SET SEQUENCE_NO = :SequenceNo,
+                               FILE_NAME = :FileName,
+                               LOCAL_DEVICE_PATH = :LocalDevicePath,
+                               FILE_SIZE_BYTES = :FileSizeBytes,
+                               LATITUDE = :Latitude,
+                               LONGITUDE = :Longitude,
+                               IS_PRIMARY_LOCATION = :IsPrimaryLocation,
+                               IS_DELETED = 0
+                WHEN NOT MATCHED THEN
+                    INSERT (
+                        PHOTO_GUID, RECORD_GUID, SEQUENCE_NO, FILE_NAME, LOCAL_DEVICE_PATH,
+                        FILE_SIZE_BYTES, MIME_TYPE, LATITUDE, LONGITUDE, ALTITUDE_METERS,
+                        ACCURACY_METERS, LOCATION_PROVIDER, LOCATION_SOURCE, LOCATION_FIX_AGE_SECONDS,
+                        IS_PRIMARY_LOCATION, UPLOAD_STATUS, REMOTE_FILE_URL, CAPTURED_AT, ENTITY_TYPE
+                    ) VALUES (
+                        :PhotoGuid, :EnclosureGuid, :SequenceNo, :FileName, :LocalDevicePath,
+                        :FileSizeBytes, :MimeType, :Latitude, :Longitude, :AltitudeMeters,
+                        :AccuracyMeters, :LocationProvider, :LocationSource, :LocationFixAgeSeconds,
+                        :IsPrimaryLocation, :UploadStatus, :RemoteFileUrl, :CapturedAt, 'FIBER_ENCLOSURE'
+                    )
+                """;
+            var locSrc = string.IsNullOrWhiteSpace(photo.LocationSource) ||
+                         (photo.LocationSource != "LIVE_GPS" && photo.LocationSource != "CACHED_LAST_GOOD" && photo.LocationSource != "NONE")
+                ? "LIVE_GPS"
+                : photo.LocationSource;
+            await conn.ExecuteAsync(new CommandDefinition(mergePhoto, new
+            {
+                photo.PhotoGuid,
+                bundle.EnclosureGuid,
+                photo.SequenceNo,
+                photo.FileName,
+                photo.LocalDevicePath,
+                photo.FileSizeBytes,
+                MimeType = string.IsNullOrWhiteSpace(photo.MimeType) ? "image/jpeg" : photo.MimeType,
+                photo.Latitude,
+                photo.Longitude,
+                photo.AltitudeMeters,
+                photo.AccuracyMeters,
+                photo.LocationProvider,
+                LocationSource = locSrc,
+                photo.LocationFixAgeSeconds,
+                IsPrimaryLocation = photo.IsPrimaryLocation ? 1 : 0,
+                UploadStatus = string.IsNullOrWhiteSpace(photo.UploadStatus) ? "LOCAL_ONLY" : photo.UploadStatus,
+                photo.RemoteFileUrl,
+                CapturedAt = photo.CapturedAt == default ? DateTimeOffset.UtcNow.UtcDateTime : photo.CapturedAt.UtcDateTime
+            }, transaction: tx, cancellationToken: ct));
+        }
+
         await tx.CommitAsync(ct);
         bundle.Username = effectiveUser;
         bundle.OrgUnitId = effectiveOrgId;
@@ -441,6 +659,9 @@ public sealed partial class OracleFieldRepository
 
         await conn.ExecuteAsync(new CommandDefinition(
             "UPDATE FIBER_ENCLOSURE SET IS_DELETED = 1, UPDATED_AT = SYSTIMESTAMP WHERE ENCLOSURE_GUID = :EnclosureGuid",
+            new { EnclosureGuid = enclosureGuid }, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE FIELD_PHOTO SET IS_DELETED = 1 WHERE RECORD_GUID = :EnclosureGuid AND IS_DELETED = 0",
             new { EnclosureGuid = enclosureGuid }, cancellationToken: ct));
         return (true, false);
     }

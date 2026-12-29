@@ -665,6 +665,36 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     public Task<List<FiberColorStandardDto>> GetFiberColorStandardsAsync(CancellationToken ct = default)
         => Task.FromResult(_fiberStandards.OrderBy(s => s.SortOrder).ToList());
 
+    public Task<List<OfdcHeightOptionDto>> GetOfdcHeightOptionsAsync(CancellationToken ct = default)
+        => Task.FromResult(new List<OfdcHeightOptionDto>
+        {
+            new() { Id = 1, HeightU = 12, Label = "12U", SortOrder = 10, IsActive = true },
+            new() { Id = 2, HeightU = 20, Label = "20U", SortOrder = 20, IsActive = true },
+            new() { Id = 3, HeightU = 24, Label = "24U", SortOrder = 30, IsActive = true },
+            new() { Id = 4, HeightU = 42, Label = "42U", SortOrder = 40, IsActive = true },
+        });
+
+    public Task<List<OfdcShelfTypeDto>> GetOfdcShelfTypesAsync(CancellationToken ct = default)
+        => Task.FromResult(new List<OfdcShelfTypeDto>
+        {
+            new() { Code = "OFEB",  Name = "OFEB (Ek Bloğu)",         Description = "Sadece ek kaseti içerir.", HasCassettes = true,  HasPorts = false, SortOrder = 10, IsActive = true },
+            new() { Code = "OFBB",  Name = "OFBB (Bağlantı / Patch)", Description = "Sadece patch port içerir.", HasCassettes = false, HasPorts = true,  SortOrder = 20, IsActive = true },
+            new() { Code = "OFSB",  Name = "OFSB (Sonlandırma)",      Description = "Ek kaseti + patch port.",  HasCassettes = true,  HasPorts = true,  SortOrder = 30, IsActive = true },
+            new() { Code = "OTHER", Name = "Diğer (Other)",           Description = "Özel raf tipi.",           HasCassettes = true,  HasPorts = true,  SortOrder = 40, IsActive = true },
+        });
+
+    public Task<List<OfdcCapacityOptionDto>> GetOfdcCapacityOptionsAsync(CancellationToken ct = default)
+    {
+        int[] vals = [12, 24, 48, 72, 96, 144];
+        var list = new List<OfdcCapacityOptionDto>();
+        long id = 1;
+        foreach (var v in vals)
+            list.Add(new() { Id = id++, OptionGroup = "PORT_COUNT", CapacityVal = v, Label = $"{v} Port", SortOrder = v, IsActive = true });
+        foreach (var v in vals)
+            list.Add(new() { Id = id++, OptionGroup = "CASSETTE_CAP", CapacityVal = v, Label = $"{v} Fiber", SortOrder = v, IsActive = true });
+        return Task.FromResult(list);
+    }
+
     public Task UpsertFiberColorStandardAsync(FiberColorStandardDto standard, CancellationToken ct = default)
     {
         var idx = _fiberStandards.FindIndex(s => s.Id == standard.Id);
@@ -672,7 +702,12 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         return Task.CompletedTask;
     }
 
-    public Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(string requestingUsername, CancellationToken ct = default)
+    public Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(
+        string requestingUsername,
+        double? latitude = null,
+        double? longitude = null,
+        double? radiusMeters = null,
+        CancellationToken ct = default)
     {
         var list = _fiberEnclosures.Values.Select(e => new FiberEnclosureSummaryDto
         {
@@ -688,6 +723,7 @@ public sealed class InMemoryFieldRepository : IFieldRepository
             CableCount = e.Cables.Count,
             SpliceCount = e.Connections.Count(c => c.ConnType == "SPLICE"),
             ParkedCount = e.Connections.Count(c => c.ConnType == "PARKED"),
+            PhotoCount = e.Photos.Count,
             UpdatedAt = e.UpdatedAt
         }).OrderByDescending(x => x.UpdatedAt).ToList();
         return Task.FromResult(list);

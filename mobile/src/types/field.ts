@@ -109,6 +109,7 @@ export interface AppConfig {
   gpsBreadcrumbRetentionMinutes: number;
   gpsCacheFallbackEnabled: boolean;
   gpsCacheMaxAgeMinutes: number;
+  gpsCacheMaxDistanceMeters: number;
   gpsRecoveryEnabled: boolean;
   gpsRecoveryWindowMinutes: number;
   syncMinNetworkType: string; // ANY, CELLULAR_3G, CELLULAR_4G, WIFI_ONLY
@@ -118,6 +119,7 @@ export interface AppConfig {
   syncMinUpstreamKbps: number;
   syncIntervalMinutes: number;
   syncMinPeriodicIntervalMinutes: number;
+  syncRetryCooldownMinutes: number;
   httpConnectTimeoutMs: number;
   httpReadTimeoutMs: number;
   mapTileUrlTemplate: string;
@@ -126,6 +128,7 @@ export interface AppConfig {
   mapNearbyRadiusMeters: number;
   mapNearbyMaxRecords: number;
   mapNearbyDaysWindow: number;
+  fiberMinPhotoCount: number;
   appMinRequiredVersion: string;
   appForceUpdate: boolean;
   appUpdateMessage: string;
@@ -164,6 +167,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   gpsBreadcrumbRetentionMinutes: 60,
   gpsCacheFallbackEnabled: true,
   gpsCacheMaxAgeMinutes: 15,
+  gpsCacheMaxDistanceMeters: 150,
   gpsRecoveryEnabled: true,
   gpsRecoveryWindowMinutes: 10,
   syncMinNetworkType: 'CELLULAR_4G',
@@ -173,6 +177,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   syncMinUpstreamKbps: 250,
   syncIntervalMinutes: 15,
   syncMinPeriodicIntervalMinutes: 15,
+  syncRetryCooldownMinutes: 5,
   httpConnectTimeoutMs: 8000,
   httpReadTimeoutMs: 15000,
   mapTileUrlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -181,6 +186,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   mapNearbyRadiusMeters: 5000,
   mapNearbyMaxRecords: 200,
   mapNearbyDaysWindow: 30,
+  fiberMinPhotoCount: 0,
   appMinRequiredVersion: '1.0.0',
   appForceUpdate: false,
   appUpdateMessage: 'Yeni ROTA sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',

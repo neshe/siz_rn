@@ -384,10 +384,11 @@ BEGIN
                 CAPTURED_AT              TIMESTAMP WITH TIME ZONE NOT NULL,
                 CREATED_AT               TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
                 IS_DELETED               NUMBER(1) DEFAULT 0 NOT NULL,
-                CONSTRAINT FK_PHOTO_REC     FOREIGN KEY (RECORD_GUID) REFERENCES FIELD_RECORD (RECORD_GUID) ON DELETE CASCADE,
+                ENTITY_TYPE              VARCHAR2(20) DEFAULT 'FIELD_RECORD' NOT NULL,
                 CONSTRAINT UK_PHOTO_REC_SEQ UNIQUE (RECORD_GUID, SEQUENCE_NO),
                 CONSTRAINT CK_PHOTO_PRIMARY CHECK (IS_PRIMARY_LOCATION IN (0, 1)),
                 CONSTRAINT CK_PHOTO_LOC_SRC CHECK (LOCATION_SOURCE IN ('LIVE_GPS', 'CACHED_LAST_GOOD', 'NONE')),
+                CONSTRAINT CK_PHOTO_ENTITY_TYPE CHECK (ENTITY_TYPE IN ('FIELD_RECORD', 'FIBER_ENCLOSURE'))
                 CONSTRAINT CK_PHOTO_UPLOAD  CHECK (UPLOAD_STATUS IN ('LOCAL_ONLY', 'PENDING_UPLOAD', 'UPLOADED', 'FAILED')),
                 CONSTRAINT CK_PHOTO_DELETED CHECK (IS_DELETED IN (0, 1))
             )
@@ -639,6 +640,8 @@ MERGE INTO APP_CONFIG t USING (
     SELECT 'GPS_BREADCRUMB_RETENTION_MINUTES',                '60',                     'INT',                   'GPS',                    'Retention duration in minutes for local SQLite GPS breadcrumb history.' FROM DUAL UNION ALL
     SELECT 'GPS_CACHE_FALLBACK_ENABLED',                      'true',                   'BOOL',                  'GPS',                    'Enable falling back to latest cached good GPS fix when live GPS is unavailable or poor.' FROM DUAL UNION ALL
     SELECT 'GPS_CACHE_MAX_AGE_MINUTES',                       '15',                     'INT',                   'GPS',                    'Maximum age in minutes of a cached last-good GPS fix eligible for no-GPS fallback.' FROM DUAL UNION ALL
+    SELECT 'GPS_CACHE_MAX_DISTANCE_METERS',                   '150',                    'INT',                   'GPS',                    'Canlı GPS ile önbellek (breadcrumb) konumu arasındaki maksimum mesafe (metre). Bu mesafe aşılırsa eski önbellek kullanılmaz.' FROM DUAL UNION ALL
+    SELECT 'SYNC_RETRY_COOLDOWN_MINUTES',                     '5',                      'INT',                   'SYNC',                   'Gerçek yükleme hızı yetersiz veya aktarım hatalı olduğunda arka plan senkronizasyonunun bekleyip devam edeceği süre (dakika).' FROM DUAL UNION ALL
     SELECT 'GPS_RECOVERY_ENABLED',                            'true',                   'BOOL',                  'GPS',                    'Enable automatically attaching RECOVERY_* exit coordinates when GPS returns.' FROM DUAL UNION ALL
     SELECT 'GPS_RECOVERY_WINDOW_MINUTES',                     '10',                     'INT',                   'GPS',                    'Window in minutes after a no-GPS/cached capture during which a recovered GPS fix is attached.' FROM DUAL UNION ALL
     SELECT 'SYNC_MIN_NETWORK_TYPE',                           'CELLULAR_4G',            'STRING',                'SYNC',                   'Minimum network quality for background sync: ANY, CELLULAR_3G, CELLULAR_4G, WIFI_ONLY.' FROM DUAL UNION ALL
@@ -656,6 +659,7 @@ MERGE INTO APP_CONFIG t USING (
     SELECT 'MAP_NEARBY_RADIUS_METERS',                        '5000',                   'INT',                   'MAP',                    'Radius in meters around device location to display non-deleted DB records.' FROM DUAL UNION ALL
     SELECT 'MAP_NEARBY_MAX_RECORDS',                          '200',                    'INT',                   'MAP',                    'Maximum number of nearby non-deleted DB records returned for the unified map view.' FROM DUAL UNION ALL
     SELECT 'MAP_NEARBY_DAYS_WINDOW',                          '30',                     'INT',                   'MAP',                    'Haritada listelenecek son kaç günlük kayıtlar (0 = sınırsız, varsayılan 30 gün).' FROM DUAL UNION ALL
+    SELECT 'FIBER_MIN_PHOTO_COUNT',                           '0',                      'INT',                   'FIBER',                  'Fiber ek kutusu / ODF kaydı için zorunlu minimum fotoğraf sayısı (0 = opsiyonel, 1+ = zorunlu).' FROM DUAL UNION ALL
     SELECT 'APP_MIN_REQUIRED_VERSION',                        '1.0.0',                  'STRING',                'VERSION',                'Uygulamanın çalışması için gereken minimum sürüm (SemVer, ör. 1.0.20).' FROM DUAL UNION ALL
     SELECT 'APP_FORCE_UPDATE',                                'false',                  'BOOL',                  'VERSION',                'true ise eski sürümlerde uygulama kullanımı engellenir; false ise uyarı gösterilir.' FROM DUAL UNION ALL
     SELECT 'APP_UPDATE_MESSAGE',                              'Yeni ROTA sürümü yayınlandı. En iyi deneyim için lütfen uygulamayı güncelleyin.', 'STRING', 'VERSION', 'Eski sürüm tespit edildiğinde gösterilecek uyarı mesajı.' FROM DUAL UNION ALL
@@ -962,6 +966,55 @@ BEGIN
         EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_CC_STD ON FIBER_COLOR_CODE (STANDARD_ID, SEQ_NO)';
     END IF;
 
+    IF NOT table_exists('OFDC_HEIGHT_OPTIONS') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE OFDC_HEIGHT_OPTIONS (
+                ID          NUMBER(19)   PRIMARY KEY,
+                HEIGHT_U    NUMBER(4)    NOT NULL,
+                LABEL       VARCHAR2(40) NOT NULL,
+                SORT_ORDER  NUMBER(5)    DEFAULT 0 NOT NULL,
+                IS_ACTIVE   NUMBER(1)    DEFAULT 1 NOT NULL,
+                CONSTRAINT UK_OFDC_HEIGHT_U   UNIQUE (HEIGHT_U),
+                CONSTRAINT CK_OFDC_HEIGHT_POS CHECK (HEIGHT_U > 0),
+                CONSTRAINT CK_OFDC_HEIGHT_ACT CHECK (IS_ACTIVE IN (0, 1))
+            )
+        ]';
+    END IF;
+
+    IF NOT table_exists('OFDC_SHELF_TYPES') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE OFDC_SHELF_TYPES (
+                CODE          VARCHAR2(20)  PRIMARY KEY,
+                NAME          VARCHAR2(100) NOT NULL,
+                DESCRIPTION   VARCHAR2(300) NULL,
+                HAS_CASSETTES NUMBER(1)     DEFAULT 1 NOT NULL,
+                HAS_PORTS     NUMBER(1)     DEFAULT 1 NOT NULL,
+                SORT_ORDER    NUMBER(5)     DEFAULT 0 NOT NULL,
+                IS_ACTIVE     NUMBER(1)     DEFAULT 1 NOT NULL,
+                CONSTRAINT CK_OFDC_ST_CAS CHECK (HAS_CASSETTES IN (0, 1)),
+                CONSTRAINT CK_OFDC_ST_PRT CHECK (HAS_PORTS     IN (0, 1)),
+                CONSTRAINT CK_OFDC_ST_ACT CHECK (IS_ACTIVE     IN (0, 1))
+            )
+        ]';
+    END IF;
+
+    IF NOT table_exists('OFDC_CAPACITY_OPTIONS') THEN
+        EXECUTE IMMEDIATE q'[
+            CREATE TABLE OFDC_CAPACITY_OPTIONS (
+                ID           NUMBER(19)   PRIMARY KEY,
+                OPTION_GROUP VARCHAR2(30) NOT NULL,
+                CAPACITY_VAL NUMBER(5)    NOT NULL,
+                LABEL        VARCHAR2(40) NOT NULL,
+                SORT_ORDER   NUMBER(5)    DEFAULT 0 NOT NULL,
+                IS_ACTIVE    NUMBER(1)    DEFAULT 1 NOT NULL,
+                CONSTRAINT UK_OFDC_CAP_GRP_VAL UNIQUE (OPTION_GROUP, CAPACITY_VAL),
+                CONSTRAINT CK_OFDC_CAP_GRP     CHECK (OPTION_GROUP IN ('PORT_COUNT', 'CASSETTE_CAP')),
+                CONSTRAINT CK_OFDC_CAP_VAL     CHECK (CAPACITY_VAL > 0),
+                CONSTRAINT CK_OFDC_CAP_ACT     CHECK (IS_ACTIVE IN (0, 1))
+            )
+        ]';
+    END IF;
+
     IF NOT table_exists('FIBER_ENCLOSURE') THEN
         EXECUTE IMMEDIATE q'[
             CREATE TABLE FIBER_ENCLOSURE (
@@ -969,6 +1022,9 @@ BEGIN
                 CODE              VARCHAR2(80)  NOT NULL,
                 NAME              VARCHAR2(200) NOT NULL,
                 ENCLOSURE_TYPE    VARCHAR2(20)  DEFAULT 'CLOSURE' NOT NULL,
+                RACK_HEIGHT_U     NUMBER(4)     NULL,
+                FLOOR_NAME        VARCHAR2(80)  NULL,
+                ROOM_NAME         VARCHAR2(120) NULL,
                 GLAND_LAYOUT_JSON CLOB          NULL,
                 LATITUDE          NUMBER(10, 7) NULL,
                 LONGITUDE         NUMBER(10, 7) NULL,
@@ -992,6 +1048,7 @@ BEGIN
             CREATE TABLE FIBER_CASSETTE (
                 CASSETTE_GUID  VARCHAR2(36)  PRIMARY KEY,
                 ENCLOSURE_GUID VARCHAR2(36)  NOT NULL,
+                ODF_BLOCK_GUID VARCHAR2(36)  NULL,
                 LABEL          VARCHAR2(100) NOT NULL,
                 SEQUENCE_NO    NUMBER(5)     DEFAULT 1 NOT NULL,
                 CAPACITY       NUMBER(5)     DEFAULT 12 NOT NULL,
@@ -1000,6 +1057,7 @@ BEGIN
             )
         ]';
         EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_CAS_ENC ON FIBER_CASSETTE (ENCLOSURE_GUID, SEQUENCE_NO)';
+        EXECUTE IMMEDIATE 'CREATE INDEX IDX_FIBER_CAS_ODF ON FIBER_CASSETTE (ODF_BLOCK_GUID)';
     END IF;
 
     IF NOT table_exists('FIBER_CABLE') THEN
@@ -1014,6 +1072,7 @@ BEGIN
                 FIBERS_PER_TUBE     NUMBER(4)     DEFAULT 12 NOT NULL,
                 COLOR_STANDARD_CODE VARCHAR2(50)  DEFAULT 'TIA_598_D' NOT NULL,
                 ENTRY_PORT_ID       VARCHAR2(40)  NULL,
+                TARGET_ODF_BLOCK_GUID VARCHAR2(36) NULL,
                 NOTES               VARCHAR2(400) NULL,
                 CONSTRAINT FK_FIBER_CBL_ENC FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE,
                 CONSTRAINT CK_FIBER_CBL_DIR CHECK (DIRECTION IN ('IN', 'OUT', 'MIDSPAN'))
@@ -1058,11 +1117,15 @@ BEGIN
                 BLOCK_GUID     VARCHAR2(36)  PRIMARY KEY,
                 ENCLOSURE_GUID VARCHAR2(36)  NOT NULL,
                 LABEL          VARCHAR2(100) NOT NULL,
+                SHELF_TYPE     VARCHAR2(20)  DEFAULT 'OFSB' NOT NULL,
                 FRAME_NO       VARCHAR2(30)  DEFAULT '1' NOT NULL,
                 SHELF_NO       VARCHAR2(30)  DEFAULT '1' NOT NULL,
-                PORT_START     NUMBER(5)     DEFAULT 1 NOT NULL,
-                PORT_END       NUMBER(5)     DEFAULT 24 NOT NULL,
-                CONNECTOR_TYPE VARCHAR2(30)  DEFAULT 'SC/APC' NOT NULL,
+                START_U        NUMBER(4)     NULL,
+                END_U          NUMBER(4)     NULL,
+                PORT_START     NUMBER(5)     DEFAULT 0 NOT NULL,
+                PORT_END       NUMBER(5)     DEFAULT 0 NOT NULL,
+                CASSETTE_CAPACITY_TOTAL NUMBER(5) NULL,
+                CONNECTOR_TYPE VARCHAR2(30)  DEFAULT 'SC/UPC' NOT NULL,
                 CONSTRAINT FK_FIBER_ODF_ENC FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE
             )
         ]';
@@ -1074,7 +1137,7 @@ BEGIN
             CREATE TABLE FIBER_CONNECTION (
                 CONNECTION_GUID   VARCHAR2(36)  PRIMARY KEY,
                 ENCLOSURE_GUID    VARCHAR2(36)  NOT NULL,
-                CASSETTE_GUID     VARCHAR2(36)  NOT NULL,
+                CASSETTE_GUID     VARCHAR2(36)  NULL,
                 SLOT_NUMBER       NUMBER(5)     NULL,
                 CONN_TYPE         VARCHAR2(20)  DEFAULT 'SPLICE' NOT NULL,
                 PARK_STATUS       VARCHAR2(20)  NULL,
@@ -1091,7 +1154,7 @@ BEGIN
                 CREATED_AT        TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
                 CONSTRAINT FK_FIBER_CON_ENC  FOREIGN KEY (ENCLOSURE_GUID) REFERENCES FIBER_ENCLOSURE(ENCLOSURE_GUID) ON DELETE CASCADE,
                 CONSTRAINT FK_FIBER_CON_CAS  FOREIGN KEY (CASSETTE_GUID)  REFERENCES FIBER_CASSETTE(CASSETTE_GUID),
-                CONSTRAINT CK_FIBER_CON_TYPE CHECK (CONN_TYPE IN ('SPLICE', 'PARKED')),
+                CONSTRAINT CK_FIBER_CON_TYPE CHECK (CONN_TYPE IN ('SPLICE', 'PARKED', 'PATCH')),
                 CONSTRAINT CK_FIBER_CON_PARK CHECK (PARK_STATUS IS NULL OR PARK_STATUS IN ('SPARE', 'DARK', 'DAMAGED')),
                 CONSTRAINT CK_FIBER_CON_AK   CHECK (A_KIND IN ('CABLE_FIBER', 'ODF_PORT', 'SPLITTER_IN', 'SPLITTER_OUT')),
                 CONSTRAINT CK_FIBER_CON_BK   CHECK (B_KIND IS NULL OR B_KIND IN ('CABLE_FIBER', 'ODF_PORT', 'SPLITTER_IN', 'SPLITTER_OUT')),
@@ -1125,6 +1188,44 @@ END;
 /
 
 -- 3. Seed Fiber Color Standards (TIA-598-D default, IEC 60304, DIN VDE 0888)
+MERGE INTO OFDC_HEIGHT_OPTIONS t USING (
+    SELECT 1 AS ID, 12 AS HEIGHT_U, '12U' AS LABEL, 10 AS SORT_ORDER, 1 AS IS_ACTIVE FROM DUAL UNION ALL
+    SELECT 2,       20,             '20U',          20,               1              FROM DUAL UNION ALL
+    SELECT 3,       24,             '24U',          30,               1              FROM DUAL UNION ALL
+    SELECT 4,       42,             '42U',          40,               1              FROM DUAL
+) s ON (t.HEIGHT_U = s.HEIGHT_U)
+WHEN NOT MATCHED THEN
+    INSERT (ID, HEIGHT_U, LABEL, SORT_ORDER, IS_ACTIVE)
+    VALUES (s.ID, s.HEIGHT_U, s.LABEL, s.SORT_ORDER, s.IS_ACTIVE);
+
+MERGE INTO OFDC_SHELF_TYPES t USING (
+    SELECT 'OFEB'  AS CODE, 'OFEB (Ek Bloğu)'          AS NAME, 'Sadece ek kaseti (splice) içerir.'              AS DESCRIPTION, 1 AS HAS_CASSETTES, 0 AS HAS_PORTS, 10 AS SORT_ORDER, 1 AS IS_ACTIVE FROM DUAL UNION ALL
+    SELECT 'OFBB',          'OFBB (Bağlantı / Patch)',          'Sadece patch port (U-Link) içerir.',                            0,                  1,              20,               1              FROM DUAL UNION ALL
+    SELECT 'OFSB',          'OFSB (Sonlandırma)',               'Hem ek kaseti hem patch port (U-Link) içerir.',                 1,                  1,              30,               1              FROM DUAL UNION ALL
+    SELECT 'OTHER',         'Diğer (Other)',                    'Özel raf tipi (ek kaseti ve/veya patch port).',                 1,                  1,              40,               1              FROM DUAL
+) s ON (t.CODE = s.CODE)
+WHEN NOT MATCHED THEN
+    INSERT (CODE, NAME, DESCRIPTION, HAS_CASSETTES, HAS_PORTS, SORT_ORDER, IS_ACTIVE)
+    VALUES (s.CODE, s.NAME, s.DESCRIPTION, s.HAS_CASSETTES, s.HAS_PORTS, s.SORT_ORDER, s.IS_ACTIVE);
+
+MERGE INTO OFDC_CAPACITY_OPTIONS t USING (
+    SELECT 1  AS ID, 'PORT_COUNT'   AS OPTION_GROUP, 12  AS CAPACITY_VAL, '12 Port'  AS LABEL, 10 AS SORT_ORDER, 1 AS IS_ACTIVE FROM DUAL UNION ALL
+    SELECT 2,        'PORT_COUNT',                   24,                  '24 Port',           20,               1              FROM DUAL UNION ALL
+    SELECT 3,        'PORT_COUNT',                   48,                  '48 Port',           30,               1              FROM DUAL UNION ALL
+    SELECT 4,        'PORT_COUNT',                   72,                  '72 Port',           40,               1              FROM DUAL UNION ALL
+    SELECT 5,        'PORT_COUNT',                   96,                  '96 Port',           50,               1              FROM DUAL UNION ALL
+    SELECT 6,        'PORT_COUNT',                   144,                 '144 Port',          60,               1              FROM DUAL UNION ALL
+    SELECT 7,        'CASSETTE_CAP',                 12,                  '12 Fiber',          10,               1              FROM DUAL UNION ALL
+    SELECT 8,        'CASSETTE_CAP',                 24,                  '24 Fiber',          20,               1              FROM DUAL UNION ALL
+    SELECT 9,        'CASSETTE_CAP',                 48,                  '48 Fiber',          30,               1              FROM DUAL UNION ALL
+    SELECT 10,       'CASSETTE_CAP',                 72,                  '72 Fiber',          40,               1              FROM DUAL UNION ALL
+    SELECT 11,       'CASSETTE_CAP',                 96,                  '96 Fiber',          50,               1              FROM DUAL UNION ALL
+    SELECT 12,       'CASSETTE_CAP',                 144,                 '144 Fiber',         60,               1              FROM DUAL
+) s ON (t.OPTION_GROUP = s.OPTION_GROUP AND t.CAPACITY_VAL = s.CAPACITY_VAL)
+WHEN NOT MATCHED THEN
+    INSERT (ID, OPTION_GROUP, CAPACITY_VAL, LABEL, SORT_ORDER, IS_ACTIVE)
+    VALUES (s.ID, s.OPTION_GROUP, s.CAPACITY_VAL, s.LABEL, s.SORT_ORDER, s.IS_ACTIVE);
+
 MERGE INTO FIBER_COLOR_STANDARD t USING (
     SELECT 1 AS ID, 'TIA_598_D'    AS CODE, 'TIA-598-D (EIA/TIA)' AS NAME, 'Standart 12/24 renk kodu (13-24 siyah çizgili).' AS DESCRIPTION, 1 AS IS_DEFAULT, 10 AS SORT_ORDER FROM DUAL UNION ALL
     SELECT 2,       'IEC_60304',            'IEC 60304',                   'Uluslararası IEC 60304 fiber renk standardı.',                     0,               20               FROM DUAL UNION ALL

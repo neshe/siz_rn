@@ -4,8 +4,14 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import {
   DEFAULT_FIBER_COLOR_STANDARDS,
+  DEFAULT_OFDC_CAPACITY_OPTIONS,
+  DEFAULT_OFDC_HEIGHT_OPTIONS,
+  DEFAULT_OFDC_SHELF_TYPES,
   FiberColorStandard,
   FiberEnclosureBundle,
+  OfdcCapacityOption,
+  OfdcHeightOption,
+  OfdcShelfType,
 } from '../types/fiber';
 import {
   AppConfig,
@@ -47,6 +53,9 @@ export interface BootstrapPayload {
   tasks: TaskDefinition[];
   recordStatuses: RecordStatusDef[];
   fiberColorStandards: FiberColorStandard[];
+  ofdcHeightOptions: OfdcHeightOption[];
+  ofdcShelfTypes: OfdcShelfType[];
+  ofdcCapacityOptions: OfdcCapacityOption[];
   userAccess: UserAccessProfile | null;
 }
 
@@ -150,6 +159,7 @@ export class InfoTrackApiClient {
       gpsBreadcrumbRetentionMinutes: Number(cfg.gpsBreadcrumbRetentionMinutes ?? 60),
       gpsCacheFallbackEnabled: Boolean(cfg.gpsCacheFallbackEnabled ?? true),
       gpsCacheMaxAgeMinutes: Number(cfg.gpsCacheMaxAgeMinutes ?? 15),
+      gpsCacheMaxDistanceMeters: Number(cfg.gpsCacheMaxDistanceMeters ?? 150),
       gpsRecoveryEnabled: Boolean(cfg.gpsRecoveryEnabled ?? true),
       gpsRecoveryWindowMinutes: Number(cfg.gpsRecoveryWindowMinutes ?? 10),
       syncMinNetworkType: String(cfg.syncMinNetworkType ?? 'CELLULAR_4G'),
@@ -159,6 +169,7 @@ export class InfoTrackApiClient {
       syncMinUpstreamKbps: Number(cfg.syncMinUpstreamKbps ?? 250),
       syncIntervalMinutes: Number(cfg.syncIntervalMinutes ?? 15),
       syncMinPeriodicIntervalMinutes: Number(cfg.syncMinPeriodicIntervalMinutes ?? 15),
+      syncRetryCooldownMinutes: Number(cfg.syncRetryCooldownMinutes ?? 5),
       httpConnectTimeoutMs: Number(cfg.httpConnectTimeoutMs ?? 8000),
       httpReadTimeoutMs: Number(cfg.httpReadTimeoutMs ?? 15000),
       mapTileUrlTemplate: String(
@@ -169,6 +180,7 @@ export class InfoTrackApiClient {
       mapNearbyRadiusMeters: Number(cfg.mapNearbyRadiusMeters ?? 5000),
       mapNearbyMaxRecords: Number(cfg.mapNearbyMaxRecords ?? 200),
       mapNearbyDaysWindow: Number(cfg.mapNearbyDaysWindow ?? 30),
+      fiberMinPhotoCount: Number(cfg.fiberMinPhotoCount ?? 0),
       appMinRequiredVersion: String(cfg.appMinRequiredVersion ?? '1.0.0'),
       appForceUpdate: Boolean(cfg.appForceUpdate ?? false),
       appUpdateMessage: String(
@@ -299,6 +311,44 @@ export class InfoTrackApiClient {
           }))
         : DEFAULT_FIBER_COLOR_STANDARDS;
 
+    const ofdcHeightOptions: OfdcHeightOption[] =
+      Array.isArray(json.ofdcHeightOptions) && json.ofdcHeightOptions.length > 0
+        ? json.ofdcHeightOptions.map((h: any) => ({
+            id: Number(h.id ?? 0),
+            heightU: Number(h.heightU ?? 42),
+            label: String(h.label || `${h.heightU}U`),
+            sortOrder: Number(h.sortOrder ?? 0),
+            isActive: Boolean(h.isActive ?? true),
+          }))
+        : DEFAULT_OFDC_HEIGHT_OPTIONS;
+
+    const ofdcShelfTypes: OfdcShelfType[] =
+      Array.isArray(json.ofdcShelfTypes) && json.ofdcShelfTypes.length > 0
+        ? json.ofdcShelfTypes.map((t: any) => ({
+            code: String(t.code || 'OFSB').toUpperCase() as any,
+            name: String(t.name || t.code || 'OFSB'),
+            description: t.description ?? null,
+            hasCassettes: Boolean(t.hasCassettes ?? true),
+            hasPorts: Boolean(t.hasPorts ?? true),
+            sortOrder: Number(t.sortOrder ?? 0),
+            isActive: Boolean(t.isActive ?? true),
+          }))
+        : DEFAULT_OFDC_SHELF_TYPES;
+
+    const ofdcCapacityOptions: OfdcCapacityOption[] =
+      Array.isArray(json.ofdcCapacityOptions) && json.ofdcCapacityOptions.length > 0
+        ? json.ofdcCapacityOptions.map((c: any) => ({
+            id: Number(c.id ?? 0),
+            optionGroup: String(c.optionGroup || 'PORT_COUNT').toUpperCase() === 'CASSETTE_CAP'
+              ? 'CASSETTE_CAP'
+              : 'PORT_COUNT',
+            capacityVal: Number(c.capacityVal ?? 24),
+            label: String(c.label || `${c.capacityVal}`),
+            sortOrder: Number(c.sortOrder ?? 0),
+            isActive: Boolean(c.isActive ?? true),
+          }))
+        : DEFAULT_OFDC_CAPACITY_OPTIONS;
+
     const userAccess: UserAccessProfile | null = json.userAccess
       ? {
           username: String(json.userAccess.username || 'TEST_USER'),
@@ -320,7 +370,18 @@ export class InfoTrackApiClient {
         }
       : null;
 
-    return { config, dropdownItems, taskTypes, tasks, recordStatuses, fiberColorStandards, userAccess };
+    return {
+      config,
+      dropdownItems,
+      taskTypes,
+      tasks,
+      recordStatuses,
+      fiberColorStandards,
+      ofdcHeightOptions,
+      ofdcShelfTypes,
+      ofdcCapacityOptions,
+      userAccess,
+    };
   }
 
   async uploadRecordsBatch(
@@ -836,6 +897,137 @@ export class InfoTrackApiClient {
   }
 
   // --- Fiber Splice & ODF Sync API ---
+  async fetchFiberEnclosures(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    timeoutMs: number = 15000,
+    lat?: number | null,
+    lon?: number | null,
+    radiusMeters?: number | null,
+  ): Promise<
+    Array<{
+      enclosureGuid: string;
+      code: string;
+      name: string;
+      enclosureType: 'CLOSURE' | 'ODF';
+      latitude: number | null;
+      longitude: number | null;
+      username: string;
+      photoCount: number;
+      updatedAtMillis: number;
+    }>
+  > {
+    const params: string[] = [];
+    if (lat != null && lon != null && Number.isFinite(lat) && Number.isFinite(lon)) {
+      params.push(`lat=${encodeURIComponent(String(lat))}`);
+      params.push(`lon=${encodeURIComponent(String(lon))}`);
+      if (radiusMeters != null && radiusMeters > 0) {
+        params.push(`radiusMeters=${encodeURIComponent(String(radiusMeters))}`);
+      }
+    }
+    const qs = params.length > 0 ? `?${params.join('&')}` : '';
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/fiber/enclosures${qs}`,
+      {
+        method: 'GET',
+        headers: getClientHeaders(bearerToken, testUsername),
+      },
+      timeoutMs,
+    );
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`Fiber listesi alınamadı (HTTP ${res.status}): ${text}`);
+    }
+    const arr = JSON.parse(text);
+    if (!Array.isArray(arr)) return [];
+    return arr.map((e: any) => ({
+      enclosureGuid: String(e.enclosureGuid),
+      code: String(e.code ?? ''),
+      name: String(e.name ?? ''),
+      enclosureType: String(e.enclosureType || 'CLOSURE').toUpperCase() === 'ODF' ? 'ODF' : 'CLOSURE',
+      latitude: e.latitude == null ? null : Number(e.latitude),
+      longitude: e.longitude == null ? null : Number(e.longitude),
+      username: String(e.username ?? ''),
+      photoCount: Number(e.photoCount ?? 0),
+      updatedAtMillis: e.updatedAt ? Date.parse(e.updatedAt) || Date.now() : Date.now(),
+    }));
+  }
+
+  async fetchFiberEnclosureBundle(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    enclosureGuid: string,
+    timeoutMs: number = 15000,
+  ): Promise<FiberEnclosureBundle | null> {
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/fiber/enclosures/${encodeURIComponent(enclosureGuid)}`,
+      {
+        method: 'GET',
+        headers: getClientHeaders(bearerToken, testUsername),
+      },
+      timeoutMs,
+    );
+    if (res.status === 404) return null;
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`Fiber detayı alınamadı (HTTP ${res.status}): ${text}`);
+    }
+    const b = JSON.parse(text);
+    return {
+      enclosureGuid: String(b.enclosureGuid),
+      code: String(b.code ?? ''),
+      name: String(b.name ?? ''),
+      enclosureType: String(b.enclosureType || 'CLOSURE').toUpperCase() === 'ODF' ? 'ODF' : 'CLOSURE',
+      rackHeightU: b.rackHeightU == null ? null : Number(b.rackHeightU),
+      floorName: b.floorName ?? null,
+      roomName: b.roomName ?? null,
+      glandLayoutJson: b.glandLayoutJson ?? null,
+      latitude: b.latitude == null ? null : Number(b.latitude),
+      longitude: b.longitude == null ? null : Number(b.longitude),
+      geometryWkt: b.geometryWkt ?? null,
+      orgUnitId: b.orgUnitId == null ? null : Number(b.orgUnitId),
+      username: String(b.username ?? ''),
+      notes: b.notes ?? null,
+      capturedAtMillis: b.capturedAt ? Date.parse(b.capturedAt) || Date.now() : Date.now(),
+      updatedAtMillis: b.updatedAt ? Date.parse(b.updatedAt) || Date.now() : Date.now(),
+      syncStatus: 'SYNCED',
+      cassettes: Array.isArray(b.cassettes) ? b.cassettes : [],
+      cables: Array.isArray(b.cables) ? b.cables : [],
+      midspanBreakouts: Array.isArray(b.midspanBreakouts) ? b.midspanBreakouts : [],
+      splitters: Array.isArray(b.splitters) ? b.splitters : [],
+      odfBlocks: Array.isArray(b.odfBlocks) ? b.odfBlocks : [],
+      connections: Array.isArray(b.connections)
+        ? b.connections.map((c: any) => ({
+            ...c,
+            createdAtMillis: c.createdAt ? Date.parse(c.createdAt) || Date.now() : Date.now(),
+          }))
+        : [],
+      plannedConnections: Array.isArray(b.plannedConnections) ? b.plannedConnections : [],
+      photos: Array.isArray(b.photos)
+        ? b.photos.map((p: any) => ({
+            photoGuid: String(p.photoGuid),
+            recordGuid: String(b.enclosureGuid),
+            sequenceNo: Number(p.sequenceNo ?? 1),
+            fileName: String(p.fileName ?? `${p.photoGuid}.jpg`),
+            localUri: String(p.localDevicePath ?? ''),
+            fileSizeBytes: Number(p.fileSizeBytes ?? 0),
+            latitude: p.latitude == null ? null : Number(p.latitude),
+            longitude: p.longitude == null ? null : Number(p.longitude),
+            altitudeMeters: p.altitudeMeters == null ? null : Number(p.altitudeMeters),
+            accuracyMeters: p.accuracyMeters == null ? null : Number(p.accuracyMeters),
+            locationProvider: p.locationProvider ?? null,
+            locationSource: (p.locationSource || 'LIVE_GPS') as any,
+            locationFixAgeSeconds: p.locationFixAgeSeconds == null ? null : Number(p.locationFixAgeSeconds),
+            isPrimaryLocation: Boolean(p.isPrimaryLocation ?? false),
+            uploadStatus: String(p.uploadStatus ?? 'LOCAL_ONLY'),
+            capturedAtMillis: p.capturedAt ? Date.parse(p.capturedAt) || Date.now() : Date.now(),
+          }))
+        : [],
+    };
+  }
+
   async syncFiberEnclosureBundle(
     baseUrl: string,
     bearerToken: string | null,
@@ -848,6 +1040,9 @@ export class InfoTrackApiClient {
       code: bundle.code,
       name: bundle.name,
       enclosureType: bundle.enclosureType,
+      rackHeightU: bundle.rackHeightU ?? null,
+      floorName: bundle.floorName ?? null,
+      roomName: bundle.roomName ?? null,
       glandLayoutJson: bundle.glandLayoutJson ?? null,
       latitude: bundle.latitude,
       longitude: bundle.longitude,
@@ -867,6 +1062,24 @@ export class InfoTrackApiClient {
         createdAt: new Date(c.createdAtMillis).toISOString(),
       })),
       plannedConnections: bundle.plannedConnections,
+      photos: (bundle.photos ?? []).map((p, idx) => ({
+        photoGuid: p.photoGuid,
+        sequenceNo: p.sequenceNo || idx + 1,
+        fileName: p.fileName,
+        localDevicePath: p.localUri || null,
+        fileSizeBytes: p.fileSizeBytes || 0,
+        mimeType: 'image/jpeg',
+        latitude: p.latitude,
+        longitude: p.longitude,
+        altitudeMeters: p.altitudeMeters,
+        accuracyMeters: p.accuracyMeters,
+        locationProvider: p.locationProvider,
+        locationSource: p.locationSource === 'MANUAL_ADJUSTED' ? 'LIVE_GPS' : (p.locationSource || 'LIVE_GPS'),
+        locationFixAgeSeconds: p.locationFixAgeSeconds,
+        isPrimaryLocation: Boolean(p.isPrimaryLocation),
+        uploadStatus: p.uploadStatus || 'LOCAL_ONLY',
+        capturedAt: new Date(p.capturedAtMillis || Date.now()).toISOString(),
+      })),
     };
 
     const res = await fetchWithTimeout(

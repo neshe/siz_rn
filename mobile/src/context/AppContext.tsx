@@ -27,7 +27,13 @@ import { telemetryManager } from '../telemetry/telemetryManager';
 import { formatFriendlyError } from '../utils/friendlyError';
 import {
   DEFAULT_FIBER_COLOR_STANDARDS,
+  DEFAULT_OFDC_CAPACITY_OPTIONS,
+  DEFAULT_OFDC_HEIGHT_OPTIONS,
+  DEFAULT_OFDC_SHELF_TYPES,
   FiberColorStandard,
+  OfdcCapacityOption,
+  OfdcHeightOption,
+  OfdcShelfType,
 } from '../types/fiber';
 import {
   AppConfig,
@@ -110,6 +116,9 @@ interface AppContextValue {
   tasks: TaskDefinition[];
   recordStatuses: RecordStatusDef[];
   fiberColorStandards: FiberColorStandard[];
+  ofdcHeightOptions: OfdcHeightOption[];
+  ofdcShelfTypes: OfdcShelfType[];
+  ofdcCapacityOptions: OfdcCapacityOption[];
   activeTask: TaskDefinition | null;
   userAccess: UserAccessProfile;
   appConfig: AppConfig;
@@ -169,6 +178,7 @@ interface AppContextValue {
   // Settings & Auth actions
   isLoggedIn: boolean;
   isHydrated: boolean;
+  ensureFreshAccessToken: (forceRefresh?: boolean) => Promise<{ token: string | null; expired: boolean; offline: boolean }>;
   updateConfig: (transform: (prev: AppConfig) => AppConfig) => void;
   loginAsTestUser: (username: string, rememberMe: boolean, apiBaseUrl?: string) => Promise<void>;
   loginWithOAuthPkce: (rememberMe: boolean, apiBaseUrl?: string) => Promise<void>;
@@ -188,6 +198,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [recordStatuses, setRecordStatuses] = useState<RecordStatusDef[]>(DEFAULT_RECORD_STATUSES);
   const [fiberColorStandards, setFiberColorStandards] = useState<FiberColorStandard[]>(
     DEFAULT_FIBER_COLOR_STANDARDS,
+  );
+  const [ofdcHeightOptions, setOfdcHeightOptions] = useState<OfdcHeightOption[]>(
+    DEFAULT_OFDC_HEIGHT_OPTIONS,
+  );
+  const [ofdcShelfTypes, setOfdcShelfTypes] = useState<OfdcShelfType[]>(
+    DEFAULT_OFDC_SHELF_TYPES,
+  );
+  const [ofdcCapacityOptions, setOfdcCapacityOptions] = useState<OfdcCapacityOption[]>(
+    DEFAULT_OFDC_CAPACITY_OPTIONS,
   );
   const [userAccess, setUserAccess] = useState<UserAccessProfile>(DEFAULT_USER_ACCESS);
   const [appConfig, setAppConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
@@ -237,6 +256,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lastBreadcrumbSavedRef = useRef(0);
   const userPausedTrackingRef = useRef(false);
   const hasLocPermRef = useRef(false);
+  const syncSuspendedUntilRef = useRef(0);
+  const syncResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   configRef.current = appConfig;
   sessionRef.current = authSession;
@@ -401,12 +422,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     if (!force) {
+      if (Date.now() < syncSuspendedUntilRef.current) {
+        return;
+      }
       const eligibility = evaluateNetworkQuality(networkRef.current, cfg);
       if (!eligibility.isEligible) {
         setStatusBanner(`Senkronizasyon ertelendi: ${eligibility.reason}`);
         return;
       }
+    } else {
+      syncSuspendedUntilRef.current = 0;
+      if (syncResumeTimerRef.current) {
+        clearTimeout(syncResumeTimerRef.current);
+        syncResumeTimerRef.current = null;
+      }
     }
+
+    const scheduleCooldownSuspend = (reason: string) => {
+      const cooldownMin = Math.max(1, configRef.current.syncRetryCooldownMinutes || 5);
+      syncSuspendedUntilRef.current = Date.now() + cooldownMin * 60_000;
+      if (syncResumeTimerRef.current) clearTimeout(syncResumeTimerRef.current);
+      syncResumeTimerRef.current = setTimeout(() => {
+        syncSuspendedUntilRef.current = 0;
+        syncResumeTimerRef.current = null;
+        void syncPendingRecordsInternal(false);
+      }, cooldownMin * 60_000);
+      pushNotification(
+        `${reason} Arka plan aktarımı ${cooldownMin} dk duraklatıldı, ardından otomatik devam edecek.`,
+        'warning',
+      );
+    };
 
     const startMs = Date.now();
     setActiveProgressText(`${pending.length} kayıt sunucuya aktarılıyor...`);
@@ -424,17 +469,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await localStore.updateRecordSyncStatus(guid, 'SYNCED', null);
       }
 
-      // If FileUpload is enabled, upload each synced record's photos through ROTA API's verified proxy
+      // If FileUpload is enabled, upload each synced record's photos & measure real upload throughput
       let uploadedPhotoCount = 0;
       let failedPhotoCount = 0;
       let lastPhotoError: string | null = null;
+      let suspendedDueToSpeed = false;
       if (cfg.fileUploadEnabled && resp.syncedGuids.length > 0) {
-        for (const rec of pending) {
+        outerPhotoLoop: for (const rec of pending) {
           if (!syncedSet.has(rec.recordGuid)) continue;
           for (const photo of rec.photos) {
             if (!photo.localUri) continue;
             try {
               setActiveProgressText(`Fotoğraf yükleniyor (${uploadedPhotoCount + 1})...`);
+              const photoStartMs = Date.now();
               await apiClient.uploadVerifiedPhoto(
                 cfg.apiBaseUrl,
                 activeSession.accessToken,
@@ -445,16 +492,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 Math.max(30_000, cfg.httpReadTimeoutMs),
               );
               uploadedPhotoCount++;
+
+              // Measure real upload speed (Kbps) for meaningful payloads (> 50 KB)
+              const photoElapsedMs = Math.max(50, Date.now() - photoStartMs);
+              if (!force && photo.fileSizeBytes > 50_000 && cfg.syncMinUpstreamKbps > 0) {
+                const measuredKbps = Math.round((photo.fileSizeBytes * 8) / photoElapsedMs);
+                if (measuredKbps < cfg.syncMinUpstreamKbps) {
+                  suspendedDueToSpeed = true;
+                  scheduleCooldownSuspend(
+                    `Ölçülen yükleme hızı düşük (${measuredKbps} Kbps < ${cfg.syncMinUpstreamKbps} Kbps).`,
+                  );
+                  break outerPhotoLoop;
+                }
+              }
             } catch (photoErr: any) {
               failedPhotoCount++;
               lastPhotoError = photoErr?.message || 'Fotoğraf yüklenemedi.';
+              if (!force) {
+                suspendedDueToSpeed = true;
+                scheduleCooldownSuspend('Fotoğraf aktarımı sırasında bağlantı sorunu oluştu.');
+                break outerPhotoLoop;
+              }
             }
           }
         }
       }
       const refreshed = await localStore.getAllFieldRecords();
       setSavedRecords(refreshed);
-      if (failedPhotoCount > 0) {
+      if (suspendedDueToSpeed) {
+        // Notification already shown by scheduleCooldownSuspend
+      } else if (failedPhotoCount > 0) {
         pushNotification(
           `${resp.acceptedCount} kayıt aktarıldı; ${uploadedPhotoCount} fotoğraf yüklendi, ${failedPhotoCount} fotoğraf başarısız: ${lastPhotoError}`,
           'warning',
@@ -490,7 +557,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const refreshed = await localStore.getAllFieldRecords();
       setSavedRecords(refreshed);
-      pushNotification(`Aktarım başarısız: ${friendly}`, 'error');
+      if (!force) {
+        scheduleCooldownSuspend(`Aktarım başarısız (${friendly}).`);
+      } else {
+        pushNotification(`Aktarım başarısız: ${friendly}`, 'error');
+      }
       void telemetryManager.logOperational({
         level: 'ERROR',
         category: 'HTTP_SYNC',
@@ -617,7 +688,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     void (async () => {
-      const [cfg, items, records, session, storedTasks, storedTypes, storedStatuses, storedAccess, lastTaskId, storedFiberStds] =
+      const [cfg, items, records, session, storedTasks, storedTypes, storedStatuses, storedAccess, lastTaskId, storedFiberStds, storedOfdcHeights, storedOfdcShelfTypes, storedOfdcCaps] =
         await Promise.all([
           localStore.getAppConfig(),
           localStore.getAllDropdownItems(),
@@ -629,6 +700,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           localStore.getUserAccess(),
           localStore.getLastSelectedTaskId(),
           fiberStore.getColorStandards(),
+          fiberStore.getOfdcHeightOptions(),
+          fiberStore.getOfdcShelfTypes(),
+          fiberStore.getOfdcCapacityOptions(),
         ]);
       const cachedCrumb = await localStore.getLatestGoodBreadcrumb(
         cfg.gpsCacheMaxAgeMinutes * 60_000,
@@ -644,6 +718,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTaskTypes(storedTypes);
       setRecordStatuses(storedStatuses);
       setFiberColorStandards(storedFiberStds);
+      setOfdcHeightOptions(storedOfdcHeights);
+      setOfdcShelfTypes(storedOfdcShelfTypes);
+      setOfdcCapacityOptions(storedOfdcCaps);
       setUserAccess(storedAccess);
 
       let autoLoggedIn = false;
@@ -1563,6 +1640,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [userAccess.canChangeRecordStatus, recordStatuses, pushNotification],
   );
 
+  const ensureFreshAccessToken = useCallback(
+    async (
+      forceRefresh: boolean = false,
+    ): Promise<{ token: string | null; expired: boolean; offline: boolean }> => {
+      const cfg = configRef.current;
+      let activeSession = sessionRef.current;
+      if (!cfg.authEnabled) {
+        return { token: activeSession.accessToken, expired: false, offline: false };
+      }
+      if (!forceRefresh && isAuthSessionValid(activeSession)) {
+        return { token: activeSession.accessToken, expired: false, offline: false };
+      }
+      if (activeSession.refreshToken) {
+        const refreshRes = await oauthPkceService.refreshAccessToken(
+          cfg.apiBaseUrl,
+          activeSession.refreshToken,
+          activeSession.username,
+        );
+        if (refreshRes.status === 'OK' && refreshRes.session) {
+          activeSession = refreshRes.session;
+          sessionRef.current = refreshRes.session;
+          setAuthSession(refreshRes.session);
+          await localStore.saveAuthSession(refreshRes.session);
+          return { token: refreshRes.session.accessToken, expired: false, offline: false };
+        }
+        if (refreshRes.status === 'OFFLINE_ERROR') {
+          return { token: activeSession.accessToken, expired: false, offline: true };
+        }
+      }
+      return { token: null, expired: true, offline: false };
+    },
+    [],
+  );
+
   const refreshFromOracleApi = useCallback(
     async (silent: boolean = false) => {
       if (!silent) {
@@ -1572,12 +1683,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const cfg = configRef.current;
         const activeUser = sessionRef.current.username || cfg.testUsername?.trim() || 'TEST_USER';
-        const payload = await apiClient.fetchBootstrap(
-          cfg.apiBaseUrl,
-          sessionRef.current.accessToken,
-          activeUser,
-          cfg.httpReadTimeoutMs,
-        );
+        const authRes = await ensureFreshAccessToken(false);
+        if (cfg.authEnabled && authRes.expired) {
+          if (!silent) {
+            pushNotification(
+              'Oturum süreniz doldu veya başka bir cihazdan giriş yapıldı. Lütfen çıkış yapıp tekrar giriş yapın.',
+              'warning',
+            );
+          }
+          return;
+        }
+        let payload;
+        try {
+          payload = await apiClient.fetchBootstrap(
+            cfg.apiBaseUrl,
+            authRes.token,
+            activeUser,
+            cfg.httpReadTimeoutMs,
+          );
+        } catch (firstErr: any) {
+          if (cfg.authEnabled && String(firstErr?.message || '').includes('401')) {
+            const retryAuth = await ensureFreshAccessToken(true);
+            if (!retryAuth.expired && retryAuth.token) {
+              payload = await apiClient.fetchBootstrap(
+                cfg.apiBaseUrl,
+                retryAuth.token,
+                activeUser,
+                cfg.httpReadTimeoutMs,
+              );
+            } else {
+              throw firstErr;
+            }
+          } else {
+            throw firstErr;
+          }
+        }
         const merged: AppConfig = {
           ...payload.config,
           authEnabled: BUILD_ENFORCES_AUTH ? true : payload.config.authEnabled,
@@ -1604,6 +1744,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (payload.fiberColorStandards && payload.fiberColorStandards.length > 0) {
           await fiberStore.saveColorStandards(payload.fiberColorStandards);
           setFiberColorStandards(payload.fiberColorStandards);
+        }
+        if (payload.ofdcHeightOptions && payload.ofdcHeightOptions.length > 0) {
+          await fiberStore.saveOfdcHeightOptions(payload.ofdcHeightOptions);
+          setOfdcHeightOptions(payload.ofdcHeightOptions);
+        }
+        if (payload.ofdcShelfTypes && payload.ofdcShelfTypes.length > 0) {
+          await fiberStore.saveOfdcShelfTypes(payload.ofdcShelfTypes);
+          setOfdcShelfTypes(payload.ofdcShelfTypes);
+        }
+        if (payload.ofdcCapacityOptions && payload.ofdcCapacityOptions.length > 0) {
+          await fiberStore.saveOfdcCapacityOptions(payload.ofdcCapacityOptions);
+          setOfdcCapacityOptions(payload.ofdcCapacityOptions);
         }
         if (payload.userAccess) {
           await localStore.saveUserAccess(payload.userAccess);
@@ -1905,6 +2057,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tasks,
       recordStatuses,
       fiberColorStandards,
+      ofdcHeightOptions,
+      ofdcShelfTypes,
+      ofdcCapacityOptions,
       activeTask,
       userAccess,
       appConfig,
@@ -1958,6 +2113,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateConfig,
       isLoggedIn,
       isHydrated,
+      ensureFreshAccessToken,
       loginAsTestUser,
       loginWithOAuthPkce,
       startLdapLogin,
@@ -1972,6 +2128,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tasks,
       recordStatuses,
       fiberColorStandards,
+      ofdcHeightOptions,
+      ofdcShelfTypes,
+      ofdcCapacityOptions,
       activeTask,
       userAccess,
       appConfig,
@@ -2025,6 +2184,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateConfig,
       isLoggedIn,
       isHydrated,
+      ensureFreshAccessToken,
       loginAsTestUser,
       loginWithOAuthPkce,
       startLdapLogin,

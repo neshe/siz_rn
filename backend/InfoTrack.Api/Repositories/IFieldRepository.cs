@@ -52,8 +52,16 @@ public interface IFieldRepository
 
     // Fiber Splice & ODF Tracking + DB-Configurable Color Standards
     Task<List<FiberColorStandardDto>> GetFiberColorStandardsAsync(CancellationToken ct = default);
+    Task<List<OfdcHeightOptionDto>> GetOfdcHeightOptionsAsync(CancellationToken ct = default);
+    Task<List<OfdcShelfTypeDto>> GetOfdcShelfTypesAsync(CancellationToken ct = default);
+    Task<List<OfdcCapacityOptionDto>> GetOfdcCapacityOptionsAsync(CancellationToken ct = default);
     Task UpsertFiberColorStandardAsync(FiberColorStandardDto standard, CancellationToken ct = default);
-    Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(string requestingUsername, CancellationToken ct = default);
+    Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(
+        string requestingUsername,
+        double? latitude = null,
+        double? longitude = null,
+        double? radiusMeters = null,
+        CancellationToken ct = default);
     Task<FiberEnclosureBundleDto?> GetFiberEnclosureBundleAsync(string enclosureGuid, CancellationToken ct = default);
     Task<FiberEnclosureBundleDto> UpsertFiberEnclosureBundleAsync(FiberEnclosureBundleDto bundle, string username, CancellationToken ct = default);
     Task<(bool Deleted, bool Forbidden)> DeleteFiberEnclosureAsync(string enclosureGuid, string requestingUsername, CancellationToken ct = default);

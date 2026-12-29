@@ -1261,6 +1261,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         bottomOcclusionFraction={sheetOpen ? sheetHeightFraction : 0}
         rightOcclusionPx={0}
         zoomButtonsBottomOffset={sheetOpen ? windowHeight * sheetHeightFraction + 12 : 20}
+        onFetchNearby={() => void refreshNearbyRecords(false)}
+        isFetchingNearby={isLoadingNearby}
         onManualLocationPicked={(lat, lon) => setPendingManual({ lat, lon })}
         onSelectRecord={focusRecordInList}
       />
@@ -1413,7 +1415,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                 <MaterialIcons name="cloud-download" size={20} color={colors.primary} />
               )}
               <Text style={[styles.fabSecondaryText, { color: colors.onSurface }]}>
-                Bilgi Getir
+                Konumundakileri Getir
               </Text>
             </TouchableOpacity>
           ) : (

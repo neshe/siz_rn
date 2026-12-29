@@ -395,6 +395,9 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
     var (userAccess, taskTypes, tasks, userDebugOverride) = await repo.GetUserBootstrapAsync(effectiveUser, ct);
     var recordStatuses = await repo.GetRecordStatusesAsync(ct);
     var fiberColorStandards = await repo.GetFiberColorStandardsAsync(ct);
+    var ofdcHeightOptions = await repo.GetOfdcHeightOptionsAsync(ct);
+    var ofdcShelfTypes = await repo.GetOfdcShelfTypesAsync(ct);
+    var ofdcCapacityOptions = await repo.GetOfdcCapacityOptionsAsync(ct);
     var typed = ConfigMapper.ToTypedConfig(rawConfigs, cfg, userDebugOverride);
 
     return Results.Ok(new BootstrapResponseDto
@@ -407,6 +410,9 @@ api.MapGet("/bootstrap", async (HttpContext http, string? username, IFieldReposi
         Tasks = tasks,
         RecordStatuses = recordStatuses,
         FiberColorStandards = fiberColorStandards,
+        OfdcHeightOptions = ofdcHeightOptions,
+        OfdcShelfTypes = ofdcShelfTypes,
+        OfdcCapacityOptions = ofdcCapacityOptions,
         UserAccess = userAccess
     });
 });
@@ -776,10 +782,16 @@ var fiberApi = api.MapGroup("/fiber");
 fiberApi.MapGet("/color-standards", async (IFieldRepository repo, CancellationToken ct) =>
     Results.Ok(await repo.GetFiberColorStandardsAsync(ct)));
 
-fiberApi.MapGet("/enclosures", async (HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+fiberApi.MapGet("/enclosures", async (
+    double? lat,
+    double? lon,
+    double? radiusMeters,
+    HttpContext http,
+    IFieldRepository repo,
+    CancellationToken ct) =>
 {
     var requestingUser = http.User.Identity?.Name ?? "TEST_USER";
-    return Results.Ok(await repo.GetFiberEnclosuresAsync(requestingUser, ct));
+    return Results.Ok(await repo.GetFiberEnclosuresAsync(requestingUser, lat, lon, radiusMeters, ct));
 });
 
 fiberApi.MapGet("/enclosures/{enclosureGuid}", async (string enclosureGuid, IFieldRepository repo, CancellationToken ct) =>
