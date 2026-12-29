@@ -22,10 +22,10 @@ import {
 } from '../types/field';
 import { DEFAULT_DROPDOWN_ITEMS } from './seedDropdowns';
 import { DEFAULT_TASK_TYPES, DEFAULT_TASKS, DEFAULT_USER_ACCESS } from './seedTasks';
+import { secureAuthStorage } from '../services/secureAuthStorage';
 
-const DB_NAME = 'siz_field_track.db';
+const DB_NAME = 'rota_field_track.db';
 const KEY_APP_CONFIG = 'siz_app_config_v1';
-const KEY_AUTH_SESSION = 'siz_auth_session_v1';
 const KEY_TASKS_CACHE = 'siz_tasks_cache_v1';
 const KEY_TASK_TYPES_CACHE = 'siz_task_types_cache_v1';
 const KEY_RECORD_STATUSES = 'siz_record_statuses_v1';
@@ -40,6 +40,15 @@ class SqliteFieldDataStore {
     if (!this.dbPromise) {
       this.dbPromise = (async () => {
         const db = await SQLite.openDatabaseAsync(DB_NAME);
+        // Apply SQLCipher 256-bit key stored in Android Keystore / iOS Keychain
+        try {
+          const hexKey = await secureAuthStorage.getOrCreateDbEncryptionKey();
+          if (hexKey && /^[0-9a-f]{64}$/i.test(hexKey)) {
+            await db.execAsync(`PRAGMA key = "x'${hexKey}'";`);
+          }
+        } catch {
+          // Graceful fallback if running on a runtime without SQLCipher compiled in
+        }
         await this.initializeSchema(db);
         return db;
       })();
@@ -401,7 +410,11 @@ class SqliteFieldDataStore {
       const raw = await AsyncStorage.getItem(KEY_APP_CONFIG);
       if (!raw) return { ...DEFAULT_APP_CONFIG };
       const parsed = JSON.parse(raw);
-      return { ...DEFAULT_APP_CONFIG, ...parsed };
+      return {
+        ...DEFAULT_APP_CONFIG,
+        ...parsed,
+        ...(DEFAULT_APP_CONFIG.authEnabled ? { authEnabled: true } : {}),
+      };
     } catch {
       return { ...DEFAULT_APP_CONFIG };
     }
@@ -412,35 +425,15 @@ class SqliteFieldDataStore {
   }
 
   async getAuthSession(): Promise<AuthSessionState> {
-    try {
-      const raw = await AsyncStorage.getItem(KEY_AUTH_SESSION);
-      if (!raw) {
-        return {
-          isAuthenticated: false,
-          username: null,
-          accessToken: null,
-          sessionGuid: null,
-          expiresAtMillis: null,
-        };
-      }
-      return JSON.parse(raw);
-    } catch {
-      return {
-        isAuthenticated: false,
-        username: null,
-        accessToken: null,
-        sessionGuid: null,
-        expiresAtMillis: null,
-      };
-    }
+    return secureAuthStorage.getAuthSession();
   }
 
   async saveAuthSession(session: AuthSessionState): Promise<void> {
-    await AsyncStorage.setItem(KEY_AUTH_SESSION, JSON.stringify(session));
+    await secureAuthStorage.saveAuthSession(session);
   }
 
   async clearAuthSession(): Promise<void> {
-    await AsyncStorage.removeItem(KEY_AUTH_SESSION);
+    await secureAuthStorage.clearAuthSession();
   }
 
   async getTaskDefinitions(): Promise<TaskDefinition[]> {

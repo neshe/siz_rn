@@ -153,7 +153,10 @@ class NetworkTelemetryService {
       } else {
         wifiSignalLevel = 4;
       }
-      wifiLinkSpeedMbps = typeof details.linkSpeed === 'number' ? details.linkSpeed : null;
+      wifiLinkSpeedMbps =
+        typeof details.linkSpeed === 'number' && details.linkSpeed > 0
+          ? details.linkSpeed
+          : null;
       wifiFrequencyMhz = typeof details.frequency === 'number' ? details.frequency : null;
       downstreamBandwidthKbps = wifiLinkSpeedMbps ? wifiLinkSpeedMbps * 1000 : 25000;
       upstreamBandwidthKbps = wifiLinkSpeedMbps ? Math.round(wifiLinkSpeedMbps * 400) : 10000;
@@ -170,9 +173,13 @@ class NetworkTelemetryService {
       } else if (cellularNetworkType.includes('3G')) {
         downstreamBandwidthKbps = 2000;
         upstreamBandwidthKbps = 500;
-      } else {
+      } else if (cellularNetworkType.includes('2G')) {
         downstreamBandwidthKbps = 200;
         upstreamBandwidthKbps = 100;
+      } else {
+        // Unknown generation on Android 10+ (without READ_PHONE_STATE): do not assume 2G speeds
+        downstreamBandwidthKbps = 0;
+        upstreamBandwidthKbps = 0;
       }
     } else if (transport === 'ETHERNET') {
       downstreamBandwidthKbps = 100000;

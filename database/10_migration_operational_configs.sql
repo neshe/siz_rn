@@ -1,5 +1,12 @@
 -- =============================================================================
--- Migration Script 10: Move Remaining Operational Constants to IT_APP_CONFIG
+-- Deploy-time target schema selector (SQL*Plus / SQLcl / SQL Developer / DBeaver)
+-- Override before running:  DEFINE TARGET_SCHEMA = ROTA
+-- Or run master script:     @database/00_deploy_all.sql
+-- =============================================================================
+ALTER SESSION SET CURRENT_SCHEMA = &&TARGET_SCHEMA;
+
+-- =============================================================================
+-- Migration Script 10: Move Remaining Operational Constants to APP_CONFIG
 --   - AUTH_MAX_OTP_ATTEMPTS
 --   - MAP_TILE_URL_TEMPLATE, MAP_DEFAULT_CENTER_LAT, MAP_DEFAULT_CENTER_LON
 --   - GPS_LIVE_FRESHNESS_SECONDS, GPS_BREADCRUMB_RETENTION_MINUTES
@@ -8,7 +15,7 @@
 -- Safe/Idempotent: can be run on existing databases.
 -- =============================================================================
 
-MERGE INTO IT_APP_CONFIG t
+MERGE INTO APP_CONFIG t
 USING (
     SELECT 'AUTH_MAX_OTP_ATTEMPTS' AS CONFIG_KEY, '5' AS CONFIG_VALUE, 'INT' AS VALUE_TYPE, 'AUTH' AS CATEGORY,
            'Maximum failed SMS OTP verification attempts before locking the OTP.' AS DESCRIPTION FROM DUAL UNION ALL

@@ -65,24 +65,28 @@ export function evaluateNetworkQuality(
     };
   }
 
-  if (
-    network.downstreamBandwidthKbps > 0 &&
-    network.downstreamBandwidthKbps < config.syncMinDownstreamKbps
-  ) {
-    return {
-      isEligible: false,
-      reason: `İndirme kapasitesi ${network.downstreamBandwidthKbps} Kbps, en az ${config.syncMinDownstreamKbps} Kbps olmalı`,
-    };
-  }
+  // On Wi-Fi / Ethernet, never block on Android's estimated linkSpeed metadata;
+  // real upload throughput is measured during sync with automatic cooldown suspend/resume.
+  if (network.transport !== 'WIFI' && network.transport !== 'ETHERNET') {
+    if (
+      network.downstreamBandwidthKbps > 0 &&
+      network.downstreamBandwidthKbps < config.syncMinDownstreamKbps
+    ) {
+      return {
+        isEligible: false,
+        reason: `İndirme kapasitesi ${network.downstreamBandwidthKbps} Kbps, en az ${config.syncMinDownstreamKbps} Kbps olmalı`,
+      };
+    }
 
-  if (
-    network.upstreamBandwidthKbps > 0 &&
-    network.upstreamBandwidthKbps < config.syncMinUpstreamKbps
-  ) {
-    return {
-      isEligible: false,
-      reason: `Yükleme kapasitesi ${network.upstreamBandwidthKbps} Kbps, en az ${config.syncMinUpstreamKbps} Kbps olmalı`,
-    };
+    if (
+      network.upstreamBandwidthKbps > 0 &&
+      network.upstreamBandwidthKbps < config.syncMinUpstreamKbps
+    ) {
+      return {
+        isEligible: false,
+        reason: `Yükleme kapasitesi ${network.upstreamBandwidthKbps} Kbps, en az ${config.syncMinUpstreamKbps} Kbps olmalı`,
+      };
+    }
   }
 
   return {

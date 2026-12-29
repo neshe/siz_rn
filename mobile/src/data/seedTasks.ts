@@ -219,6 +219,7 @@ export const DEFAULT_USER_ACCESS: UserAccessProfile = {
   orgUnitName: 'Genel Merkez',
   canViewAllInScope: true,
   canDeleteAnyInScope: false,
+  canAccessFiber: true,
   allowedOrgUnitIds: [1],
   allowedViewTaskIds: [1001, 1002, 1003],
 };

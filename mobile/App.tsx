@@ -19,6 +19,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { CameraCaptureModal } from './src/components/CameraCaptureModal';
 import { AppProvider, NotificationSeverity, useApp } from './src/context/AppContext';
 import { useResponsive } from './src/hooks/useResponsive';
+import { FiberSpliceScreen } from './src/screens/FiberSpliceScreen';
 import { FieldCaptureScreen } from './src/screens/FieldCaptureScreen';
 import { LocationScreen } from './src/screens/LocationScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -28,7 +29,7 @@ import { telemetryManager } from './src/telemetry/telemetryManager';
 import { SIGNAL_AMBER, SIGNAL_GREEN, SIGNAL_RED } from './src/theme/palettes';
 import { SizThemeProvider, useTheme } from './src/theme/ThemeContext';
 
-type AppTabId = 'CAPTURE' | 'GNSS' | 'NETWORK' | 'SETTINGS';
+type AppTabId = 'CAPTURE' | 'FIBER' | 'GNSS' | 'NETWORK' | 'SETTINGS';
 
 interface TabDef {
   id: AppTabId;
@@ -39,6 +40,7 @@ interface TabDef {
 
 const ALL_TABS: TabDef[] = [
   { id: 'CAPTURE', titleTr: 'Harita ve Kayıtlar', navLabelTr: 'Harita', icon: 'map' },
+  { id: 'FIBER', titleTr: 'Fiber Ek & ODF Yönetimi', navLabelTr: 'Fiber', icon: 'cable' },
   { id: 'GNSS', titleTr: 'GNSS Telemetri (Test)', navLabelTr: 'GNSS', icon: 'satellite-alt' },
   { id: 'NETWORK', titleTr: 'Ağ Kalitesi (Test)', navLabelTr: 'Ağ', icon: 'network-check' },
   { id: 'SETTINGS', titleTr: 'Ayarlar ve Giriş', navLabelTr: 'Ayarlar', icon: 'tune' },
@@ -102,17 +104,21 @@ const SizShell: React.FC = () => {
 
   const visibleTabs = useMemo(
     () =>
-      appConfig.showDebugTabs
-        ? ALL_TABS
-        : ALL_TABS.filter((t) => t.id !== 'GNSS' && t.id !== 'NETWORK'),
-    [appConfig.showDebugTabs],
+      ALL_TABS.filter((t) => {
+        if (!appConfig.showDebugTabs && (t.id === 'GNSS' || t.id === 'NETWORK')) return false;
+        if (t.id === 'FIBER' && !userAccess.canAccessFiber) return false;
+        return true;
+      }),
+    [appConfig.showDebugTabs, userAccess.canAccessFiber],
   );
 
   useEffect(() => {
     if (!appConfig.showDebugTabs && (selectedTab === 'GNSS' || selectedTab === 'NETWORK')) {
       setSelectedTab('CAPTURE');
+    } else if (selectedTab === 'FIBER' && !userAccess.canAccessFiber) {
+      setSelectedTab('CAPTURE');
     }
-  }, [appConfig.showDebugTabs, selectedTab]);
+  }, [appConfig.showDebugTabs, userAccess.canAccessFiber, selectedTab]);
 
   useEffect(() => {
     telemetryManager.setCurrentScreen(selectedTab);
@@ -147,6 +153,8 @@ const SizShell: React.FC = () => {
     switch (selectedTab) {
       case 'CAPTURE':
         return <FieldCaptureScreen onOpenCamera={() => setCameraVisible(true)} />;
+      case 'FIBER':
+        return <FiberSpliceScreen />;
       case 'GNSS':
         return <LocationScreen onOpenCamera={() => setCameraVisible(true)} />;
       case 'NETWORK':
@@ -194,7 +202,7 @@ const SizShell: React.FC = () => {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.headerTitle, { color: colors.onSurface }]} numberOfLines={1}>
-              SİZ • {currentTabDef.titleTr}
+              ROTA • {currentTabDef.titleTr}
             </Text>
             <Text style={[styles.headerSub, { color: colors.onSurfaceVariant }]} numberOfLines={1}>
               {currentUsername} • {userAccess.orgUnitName}
@@ -360,71 +368,23 @@ const SizShell: React.FC = () => {
         ) : null}
       </View>
 
-      {/* Body: Tablet = Left Navigation Rail + Content; Phone = Content + Bottom Nav Bar */}
+      {/* Body: Full-width content on both Phone & Tablet (tabs always at bottom) */}
       <View style={styles.bodyRow}>
-        {isWideLayout ? (
-          <View
-            style={[
-              styles.navRail,
-              {
-                width: isExtraWide ? 184 : 86,
-                backgroundColor: colors.surface,
-                borderRightColor: colors.outline,
-                paddingBottom: insets.bottom + 12,
-              },
-            ]}
-          >
-            {visibleTabs.map((tab) => {
-              const active = tab.id === selectedTab;
-              return (
-                <TouchableOpacity
-                  key={tab.id}
-                  activeOpacity={0.75}
-                  onPress={() => setSelectedTab(tab.id)}
-                  style={[
-                    styles.railItem,
-                    isExtraWide && styles.railItemWide,
-                    active && { backgroundColor: colors.primaryContainer },
-                  ]}
-                >
-                  <MaterialIcons
-                    name={tab.icon}
-                    size={22}
-                    color={active ? colors.onPrimaryContainer : colors.onSurfaceVariant}
-                  />
-                  <Text
-                    style={[
-                      styles.railLabel,
-                      {
-                        color: active ? colors.onPrimaryContainer : colors.onSurfaceVariant,
-                      },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {tab.navLabelTr}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : null}
-
-        <View style={[styles.screenHost, isWideLayout && { paddingBottom: insets.bottom }]}>
-          {renderScreen()}
-        </View>
+        <View style={styles.screenHost}>{renderScreen()}</View>
       </View>
 
-      {!isWideLayout ? (
-        <View
-          style={[
-            styles.bottomBar,
-            {
-              backgroundColor: colors.surface,
-              borderTopColor: colors.outline,
-              paddingBottom: Math.max(insets.bottom, 12),
-            },
-          ]}
-        >
+      {/* Always-Bottom Navigation Bar (centered compact max 560px on tablets) */}
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.outline,
+            paddingBottom: Math.max(insets.bottom, 10),
+          },
+        ]}
+      >
+        <View style={[styles.bottomBarInner, isWideLayout && styles.bottomBarInnerTablet]}>
           {visibleTabs.map((tab) => {
             const active = tab.id === selectedTab;
             return (
@@ -459,7 +419,7 @@ const SizShell: React.FC = () => {
             );
           })}
         </View>
-      ) : null}
+      </View>
 
       {/* App Logo Account & Logout Menu */}
       <Modal
@@ -554,6 +514,7 @@ const SizShell: React.FC = () => {
         locationState={locationState}
         fallbackBreadcrumb={appConfig.gpsCacheFallbackEnabled ? lastGoodBreadcrumb : null}
         cacheMaxAgeMinutes={appConfig.gpsCacheMaxAgeMinutes}
+        cacheMaxDistanceMeters={appConfig.gpsCacheMaxDistanceMeters}
         liveFreshnessSeconds={appConfig.gpsLiveFreshnessSeconds}
         recordGuid={draft.recordGuid}
         sequenceNo={draft.nextPhotoSequence}
@@ -902,9 +863,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   bottomBar: {
-    flexDirection: 'row',
+    alignItems: 'center',
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 6,
+  },
+  bottomBarInner: {
+    width: '100%',
+    flexDirection: 'row',
+  },
+  bottomBarInnerTablet: {
+    maxWidth: 560,
   },
   bottomItem: {
     flex: 1,

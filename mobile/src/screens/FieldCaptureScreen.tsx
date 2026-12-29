@@ -108,6 +108,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     refreshNearbyRecords,
     deleteUnifiedRecord,
     updateUnifiedRecordStatus,
+    loadRemotePhotosForRecord,
+    loadingPhotosRecordGuid,
   } = useApp();
 
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>('NONE');
@@ -1134,7 +1136,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                     </Text>
                   </View>
 
-                  {item.photos.length > 1 ? (
+                  {item.photos.length > 0 ? (
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
@@ -1146,6 +1148,32 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                         </TouchableOpacity>
                       ))}
                     </ScrollView>
+                  ) : item.photoCount > 0 ? (
+                    <TouchableOpacity
+                      disabled={loadingPhotosRecordGuid === item.recordGuid}
+                      activeOpacity={0.8}
+                      onPress={() => void loadRemotePhotosForRecord(item.recordGuid)}
+                      style={[
+                        styles.statusDropdownTrigger,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.primary,
+                          justifyContent: 'center',
+                          gap: 8,
+                        },
+                      ]}
+                    >
+                      {loadingPhotosRecordGuid === item.recordGuid ? (
+                        <ActivityIndicator size="small" color={colors.primary} />
+                      ) : (
+                        <MaterialIcons name="cloud-download" size={18} color={colors.primary} />
+                      )}
+                      <Text style={[styles.statusDropdownText, { color: colors.primary }]}>
+                        {loadingPhotosRecordGuid === item.recordGuid
+                          ? 'Fotoğraflar indiriliyor...'
+                          : `Fotoğrafları İndir (${item.photoCount})`}
+                      </Text>
+                    </TouchableOpacity>
                   ) : null}
 
                   <View style={styles.expandedFooter}>
@@ -1233,6 +1261,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         bottomOcclusionFraction={sheetOpen ? sheetHeightFraction : 0}
         rightOcclusionPx={0}
         zoomButtonsBottomOffset={sheetOpen ? windowHeight * sheetHeightFraction + 12 : 20}
+        onFetchNearby={() => void refreshNearbyRecords(false)}
+        isFetchingNearby={isLoadingNearby}
         onManualLocationPicked={(lat, lon) => setPendingManual({ lat, lon })}
         onSelectRecord={focusRecordInList}
       />
@@ -1385,7 +1415,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                 <MaterialIcons name="cloud-download" size={20} color={colors.primary} />
               )}
               <Text style={[styles.fabSecondaryText, { color: colors.onSurface }]}>
-                Bilgi Getir
+                Konumundakileri Getir
               </Text>
             </TouchableOpacity>
           ) : (

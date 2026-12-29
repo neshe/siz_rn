@@ -24,6 +24,12 @@ public interface IFieldRepository
     Task MarkSmsOtpVerifiedAsync(string otpId, CancellationToken ct = default);
     Task IncrementOtpAttemptAsync(string otpId, CancellationToken ct = default);
     Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default);
+    Task RevokeUserAuthSessionsAsync(string username, CancellationToken ct = default);
+    Task<bool> IsAuthSessionRevokedAsync(string sessionGuid, CancellationToken ct = default);
+    Task<(bool Allowed, string? Reason)> IsUserAllowedToLoginAsync(string username, bool requireRegisteredUser, CancellationToken ct = default);
+    Task MarkPhotoUploadedAsync(string photoGuid, string sha256, string remoteUrl, CancellationToken ct = default);
+    Task<List<RecordPhotoMetaDto>> GetRecordPhotosAsync(string recordGuid, CancellationToken ct = default);
+    Task<RecordPhotoMetaDto?> GetPhotoByGuidAsync(string photoGuid, CancellationToken ct = default);
     Task<(string Status, string? PhoneNumber, DateTimeOffset? ExpiresAt)> VerifySmsOtpAtomicAsync(
         string otpId, string username, string otpHash, string? deviceId, string sessionGuid, int validityHours, int maxAttempts, CancellationToken ct = default);
 
@@ -43,4 +49,20 @@ public interface IFieldRepository
     Task UpsertTaskWithFieldsAsync(TaskDefinitionDto task, CancellationToken ct = default);
     Task ReplaceTaskRoleAccessForRoleAsync(long roleId, List<TaskRoleAccessDto> entries, CancellationToken ct = default);
     Task UpsertDropdownItemAsync(DropdownItemDto item, CancellationToken ct = default);
+
+    // Fiber Splice & ODF Tracking + DB-Configurable Color Standards
+    Task<List<FiberColorStandardDto>> GetFiberColorStandardsAsync(CancellationToken ct = default);
+    Task<List<OfdcHeightOptionDto>> GetOfdcHeightOptionsAsync(CancellationToken ct = default);
+    Task<List<OfdcShelfTypeDto>> GetOfdcShelfTypesAsync(CancellationToken ct = default);
+    Task<List<OfdcCapacityOptionDto>> GetOfdcCapacityOptionsAsync(CancellationToken ct = default);
+    Task UpsertFiberColorStandardAsync(FiberColorStandardDto standard, CancellationToken ct = default);
+    Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(
+        string requestingUsername,
+        double? latitude = null,
+        double? longitude = null,
+        double? radiusMeters = null,
+        CancellationToken ct = default);
+    Task<FiberEnclosureBundleDto?> GetFiberEnclosureBundleAsync(string enclosureGuid, CancellationToken ct = default);
+    Task<FiberEnclosureBundleDto> UpsertFiberEnclosureBundleAsync(FiberEnclosureBundleDto bundle, string username, CancellationToken ct = default);
+    Task<(bool Deleted, bool Forbidden)> DeleteFiberEnclosureAsync(string enclosureGuid, string requestingUsername, CancellationToken ct = default);
 }

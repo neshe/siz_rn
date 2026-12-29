@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SİZ (Sahanın İzi) — Yönetim & Konfigürasyon Stüdyosu</title>
+  <title>ROTA — Yönetim & Konfigürasyon Stüdyosu</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -258,10 +258,10 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-badge">SİZ</div>
+      <div class="brand-badge">ROTA</div>
       <div>
-        <h1>SİZ Yönetim &amp; Konfigürasyon Stüdyosu</h1>
-        <small>Görevler, Dinamik Alanlar, İkon &amp; Renk, Roller, Konum Kapsamı, Açılır Listeler ve IT_APP_CONFIG</small>
+        <h1>ROTA Yönetim &amp; Konfigürasyon Stüdyosu</h1>
+        <small>Görevler, Dinamik Alanlar, İkon &amp; Renk, Roller, Konum Kapsamı, Açılır Listeler ve APP_CONFIG</small>
       </div>
     </div>
     <div class="topbar-right">
@@ -333,8 +333,9 @@ const TABS = [
   { id:'taskTypes', label:'2. Görev Türleri (Renk & 16 İkon)' },
   { id:'roles', label:'3. Roller & Görev Yetkileri (Select-Move)' },
   { id:'usersOrgs', label:'4. Kullanıcılar & Konum Birimleri' },
-  { id:'dropdowns', label:'5. Kademeli Liste (IT_DROPDOWN_ITEM)' },
-  { id:'configs', label:'6. Sistem Ayarları (IT_APP_CONFIG)' },
+  { id:'dropdowns', label:'5. Kademeli Liste (DROPDOWN_ITEM)' },
+  { id:'configs', label:'6. Sistem Ayarları (APP_CONFIG)' },
+  { id:'fiberColors', label:'7. Fiber Renk Standartları' },
 ];
 
 // ==================== State ====================
@@ -343,8 +344,9 @@ let isLiveApi = false;
 let activeTab = 'tasks';
 let state = {
   configs: [], orgUnits: [], roles: [], userRoleScopes: [], userConfigs: [],
-  taskTypes: [], tasks: [], taskRoleAccess: [], dropdownItems: []
+  taskTypes: [], tasks: [], taskRoleAccess: [], dropdownItems: [], fiberColorStandards: []
 };
+let selectedFiberStdId = null;
 let selectedTaskId = null;
 let selectedFieldId = null;
 let selectedTaskTypeId = null;
@@ -509,6 +511,7 @@ function render() {
   else if (activeTab === 'usersOrgs') root.innerHTML = renderUsersOrgsTab();
   else if (activeTab === 'dropdowns') root.innerHTML = renderDropdownsTab();
   else if (activeTab === 'configs') root.innerHTML = renderConfigsTab();
+  else if (activeTab === 'fiberColors') root.innerHTML = renderFiberColorsTab();
 }
 
 // ==================== TAB 1: Tasks & Drag-Drop Form Builder ====================
@@ -841,7 +844,7 @@ function renderTaskTypesTab() {
 
   return `<div class="info-banner">
     <strong>Görev Türleri (Renk &amp; 16 Vektör Harita İkonu):</strong>
-    Burada tanımlanan her görev türü (<code>IT_TASK_TYPE</code>) kendi <code>COLOR_HEX</code> rengini ve <code>ICON_CODE</code> harita ikonunu taşır.
+    Burada tanımlanan her görev türü (<code>TASK_TYPE</code>) kendi <code>COLOR_HEX</code> rengini ve <code>ICON_CODE</code> harita ikonunu taşır.
     Mobil haritada pinin <strong>içindeki vektör ikon</strong> görev türünü (ör. <code>BILGI</code> → <code>i</code>, <code>IS_EMRI</code> → anahtar/arıza), pinin <strong>dış rengi</strong> ise kayıt durumunu/sahipliğini (Benim = Turkuaz, Diğer DB = Mor, Bekleyen = Sarı, Seçili = Kırmızı) gösterir.
     Sol listedeki satırları sürükleyip bırakarak görev türü sırasını değiştirebilirsiniz.
   </div>
@@ -1052,7 +1055,7 @@ function renderUsersOrgsTab() {
   }
 
   return `<div class="info-banner">
-    <strong>Konum Birimleri (<code>IT_ORG_UNIT</code>) ve Kullanıcı Atamaları (<code>IT_USER_ROLE_SCOPE</code>):</strong>
+    <strong>Konum Birimleri (<code>ORG_UNIT</code>) ve Kullanıcı Atamaları (<code>USER_ROLE_SCOPE</code>):</strong>
     Konum hiyerarşisi yukarıdan aşağıya <code>GENEL → BOLGE → IL → MUDURLUK</code> şeklinde çalışır ve Oracle <code>CONNECT BY</code> sorgusu ile her kullanıcının kendi birimi + tüm alt birimleri hesaplanır.
     Sol ağaçta herhangi bir birimi başka bir birimin üzerine <strong>sürükleyip bırakarak</strong> üst birimini (<code>PARENT_ID</code>) anında değiştirebilirsiniz.
     Sağ bölümde bir kullanıcıya rol ve konum atandığında, o kullanıcının eklediği tüm yeni saha kayıtları otomatik olarak atandığı <code>ORG_UNIT_ID</code> ile damgalanır.
@@ -1084,7 +1087,7 @@ function renderUsersOrgsTab() {
     </div>
 
     <div class="panel">
-      <div class="panel-title"><span>Kullanıcı ↔ Rol &amp; Konum Atamaları (IT_USER_ROLE_SCOPE)</span></div>
+      <div class="panel-title"><span>Kullanıcı ↔ Rol &amp; Konum Atamaları (USER_ROLE_SCOPE)</span></div>
       <div class="row" style="margin-bottom:10px;">
         <input id="newScopeUser" class="input" placeholder="Kullanıcı adı (ör. ahmet.yilmaz)" />
         <select id="newScopeRole">${state.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
@@ -1100,6 +1103,30 @@ function renderUsersOrgsTab() {
             <div style="font-size:11px;color:var(--muted);">${esc(r?r.name:'Rol #'+s.roleId)} • ${esc(o?o.name:'Birim #'+s.orgUnitId)}</div>
           </div>
           <button class="btn sm danger" onclick="deleteUserScope(${s.id})">Kaldır</button>
+        </div>`;
+      }).join('')}
+
+      <div class="panel-title" style="margin-top:20px;"><span>Kullanıcı Aktif / Pasif &amp; Debug Durumu (USER_CONFIG)</span></div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">
+        Pasif yapılan kullanıcı AD şifresi doğru olsa dahi ROTA'ya giriş yapamaz ve mevcut tüm oturumları anında iptal edilir.
+      </div>
+      <div class="row" style="margin-bottom:10px;align-items:center;">
+        <input id="ucUser" class="input" placeholder="Sicil / Kullanıcı (ör. 184844)" />
+        <input id="ucName" class="input" placeholder="Ad Soyad (opsiyonel)" />
+        <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;"><input id="ucActive" type="checkbox" checked /> Aktif</label>
+        <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;"><input id="ucDebug" type="checkbox" /> Debug</label>
+        <button class="btn primary" style="flex:0 0 auto;" onclick="saveUserConfigForm()">Kaydet</button>
+      </div>
+      ${state.userConfigs.map(u => {
+        const active = u.isActive !== false;
+        return `<div class="list-item">
+          <div style="flex:1;">
+            <strong style="font-size:13px;">${esc(u.username)}</strong>
+            ${u.displayName ? `<span style="font-size:11.5px;color:var(--muted);margin-left:6px;">${esc(u.displayName)}</span>` : ''}
+            <span class="badge ${active ? '' : 'req'}" style="margin-left:6px;">${active ? 'AKTİF' : 'PASİF'}</span>
+            ${u.showDebugTabs ? `<span class="badge cond" style="margin-left:4px;">DEBUG</span>` : ''}
+          </div>
+          <button class="btn sm ${active ? 'danger' : 'success'}" onclick="toggleUserActive('${esc(u.username)}')">${active ? 'Pasif Yap' : 'Aktif Yap'}</button>
         </div>`;
       }).join('')}
     </div>
@@ -1134,6 +1161,25 @@ function deleteUserScope(id) {
   state.userRoleScopes = state.userRoleScopes.filter(x => x.id !== id);
   saveToApi(`/api/v1/admin/user-scopes/${id}`, null, 'Kullanıcı rol ataması kaldırıldı.', 'DELETE');
 }
+function saveUserConfigForm() {
+  const username = document.getElementById('ucUser').value.trim();
+  const displayName = document.getElementById('ucName').value.trim() || null;
+  const isActive = document.getElementById('ucActive').checked;
+  const showDebugTabs = document.getElementById('ucDebug').checked;
+  if (!username) return;
+  const cfg = { username, isActive, displayName, showDebugTabs, notes: isActive ? 'Aktif' : 'Admin tarafından pasif yapıldı' };
+  const idx = state.userConfigs.findIndex(x => x.username.toLowerCase() === username.toLowerCase());
+  if (idx >= 0) state.userConfigs[idx] = cfg; else state.userConfigs.push(cfg);
+  saveToApi('/api/v1/admin/user-configs', cfg, `"${username}" kullanıcısı ${isActive ? 'AKTİF' : 'PASİF (oturumlar iptal edildi)'} olarak kaydedildi.`);
+}
+function toggleUserActive(username) {
+  const existing = state.userConfigs.find(x => x.username.toLowerCase() === username.toLowerCase());
+  if (!existing) return;
+  const updated = { ...existing, isActive: existing.isActive === false };
+  const idx = state.userConfigs.findIndex(x => x.username.toLowerCase() === username.toLowerCase());
+  if (idx >= 0) state.userConfigs[idx] = updated;
+  saveToApi('/api/v1/admin/user-configs', updated, `"${username}" ${updated.isActive ? 'AKTİF' : 'PASİF (oturumlar iptal edildi)'} yapıldı.`);
+}
 
 // ==================== TAB 5: Cascading Dropdown Tree ====================
 function renderDropdownsTab() {
@@ -1162,7 +1208,7 @@ function renderDropdownsTab() {
   }
 
   return `<div class="info-banner">
-    <strong>Kademeli Açılır Liste Kataloğu (<code>IT_DROPDOWN_ITEM</code>):</strong>
+    <strong>Kademeli Açılır Liste Kataloğu (<code>DROPDOWN_ITEM</code>):</strong>
     Görevlerde <code>CASCADING_DROPDOWN</code> alan türü kullanıldığında mobil uygulama bu 3 seviyeli ağacı (Seviye 1 → Seviye 2 → Seviye 3) gösterir.
     Bir görevde <code>DROPDOWN_ROOT_ID</code> belirleyerek kullanıcının yalnızca belirli bir Seviye 1 dalını görmesini sağlayabilirsiniz (ör. yalnızca Kablo arızaları).
     Seviye 2 veya Seviye 3 öğelerine tanımlanan <strong>Varsayılan Birim Maliyet</strong> (<code>DEFAULT_UNIT_COST</code>), mobilde <em>Miktar × Birim Maliyet</em> olarak tahmini maliyeti otomatik doldurur.
@@ -1203,7 +1249,7 @@ function promptEditDropdown(id) {
   saveToApi('/api/v1/admin/dropdowns', d, `"${d.name}" güncellendi.`);
 }
 
-// ==================== TAB 6: IT_APP_CONFIG ====================
+// ==================== TAB 6: APP_CONFIG ====================
 function renderConfigsTab() {
   const q = cfgSearch.trim().toLowerCase();
   const filtered = state.configs.filter(c =>
@@ -1234,13 +1280,13 @@ function renderConfigsTab() {
   }
 
   return `<div class="info-banner">
-    <strong>Sistem Ayarları (<code>IT_APP_CONFIG</code>):</strong>
+    <strong>Sistem Ayarları (<code>APP_CONFIG</code>):</strong>
     Harita yarıçapı (<code>MAP_NEARBY_RADIUS_METERS</code>), fotoğraf sıkıştırma kalitesi (<code>PHOTO_QUALITY_LEVEL</code>), GPS doğruluk/önbellek kuralları, otomatik senkronizasyon ağ eşikleri, kimlik doğrulama zorunluluğu (<code>AUTH_ENABLED</code>) ve sunucu tarafı doğrulama modu (<code>SERVER_VALIDATION_MODE = WARN | STRICT</code>) buradan merkezi olarak yönetilir.
     Kaydedilen değişiklikler mobil cihazlara bir sonraki <strong>Ayarlar → Ayarları Çek</strong> işleminde otomatik aktarılır.
   </div>
   <div class="panel">
     <div class="panel-title">
-      <span>Sistem Politikaları — IT_APP_CONFIG (${filtered.length})</span>
+      <span>Sistem Politikaları — APP_CONFIG (${filtered.length})</span>
       <div style="display:flex;gap:8px;">
         <input class="input" style="width:240px;" placeholder="Anahtar veya kategori ara..." value="${esc(cfgSearch)}" oninput="cfgSearch=this.value;render()" />
         <button class="btn primary" onclick="promptNewConfig()">+ Yeni Ayar</button>
@@ -1271,31 +1317,97 @@ function promptNewConfig() {
   render();
 }
 function saveAllConfigs() {
-  saveToApi('/api/v1/admin/configs', state.configs, `${state.configs.length} IT_APP_CONFIG ayarı Oracle'a kaydedildi.`);
+  saveToApi('/api/v1/admin/configs', state.configs, `${state.configs.length} APP_CONFIG ayarı Oracle'a kaydedildi.`);
 }
+
+// ==================== TAB 7: Fiber Color Standards ====================
+function renderFiberColorsTab() {
+  const stds = state.fiberColorStandards || [];
+  const std = stds.find(s => s.id === selectedFiberStdId) || stds[0] || null;
+  if (std) selectedFiberStdId = std.id;
+  const colors = std ? [...(std.colors || [])].sort((a,b) => a.seqNo - b.seqNo) : [];
+  return `<div class="info-banner">
+    <strong>Fiber Renk Standartları (FIBER_COLOR_STANDARD &amp; FIBER_COLOR_CODE):</strong>
+    TIA-598-D, IEC 60304, DIN VDE 0888 veya özel kurumsal fiber renk standartlarını buradan düzenleyebilirsiniz.
+    Değişiklikler mobil uygulamada <strong>Ayarlar → Ayarları Çek</strong> ile otomatik senkronize edilir.
+  </div>
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-title"><span>Standartlar (${stds.length})</span><button class="btn sm primary" onclick="createFiberStd()">+ Yeni Standart</button></div>
+      ${stds.map(s => `<div class="list-item ${std && s.id===std.id?'selected':''}" onclick="selectedFiberStdId=${s.id};render()">
+        <div style="flex:1;"><strong>${esc(s.name)}</strong> <span class="badge">${esc(s.code)}</span> ${s.isDefault?'<span class="badge cond">VARSAYILAN</span>':''}</div>
+        <span style="font-size:11px;color:var(--muted);">${(s.colors||[]).length} renk</span>
+      </div>`).join('')}
+    </div>
+    <div class="panel">
+      ${std ? `
+        <div class="panel-title">
+          <span>${esc(std.name)} — Renk Kodları</span>
+          <div style="display:flex;gap:8px;">
+            <button class="btn sm" onclick="addFiberColorRow()">+ Renk Ekle</button>
+            <button class="btn success" onclick="saveFiberStd()">Kaydet</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Kod</label><input class="input" value="${esc(std.code)}" oninput="patchFiberStd('code',this.value.toUpperCase())" /></div>
+          <div class="field"><label>Ad</label><input class="input" value="${esc(std.name)}" oninput="patchFiberStd('name',this.value)" /></div>
+          <div class="field" style="flex:0 0 auto;display:flex;align-items:flex-end;"><label><input type="checkbox" ${std.isDefault?'checked':''} onchange="patchFiberStd('isDefault',this.checked);render()" /> Varsayılan</label></div>
+        </div>
+        <div style="max-height:460px;overflow-y:auto;margin-top:8px;">
+          ${colors.map((c, idx) => `<div style="display:grid;grid-template-columns:46px 76px 56px 56px 1fr 70px 44px;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid #1e293b;">
+            <input class="input" type="number" value="${c.seqNo}" oninput="patchFiberColor(${idx},'seqNo',Number(this.value)||1)" />
+            <div style="background:${esc(c.hexColor)};color:${esc(c.textColor||'#fff')};border:1px solid ${esc(c.borderColor||c.hexColor)};border-radius:6px;padding:4px 6px;font-family:monospace;font-weight:800;font-size:11px;text-align:center;${c.hasStripe?'background-image:repeating-linear-gradient(135deg,transparent,transparent 4px,rgba(17,24,39,0.55) 4px,rgba(17,24,39,0.55) 6px);':''}">${String(c.seqNo).padStart(2,'0')} ${esc(c.shortCode)}</div>
+            <input class="input" maxlength="4" value="${esc(c.shortCode)}" oninput="patchFiberColor(${idx},'shortCode',this.value.toUpperCase());render()" />
+            <input type="color" value="${esc(c.hexColor)}" oninput="patchFiberColor(${idx},'hexColor',this.value);render()" style="width:100%;height:30px;border:none;background:none;" />
+            <input class="input" value="${esc(c.colorNameEn||'')}" placeholder="EN Name" oninput="patchFiberColor(${idx},'colorNameEn',this.value)" />
+            <label style="font-size:11px;display:flex;align-items:center;gap:4px;"><input type="checkbox" ${c.hasStripe?'checked':''} onchange="patchFiberColor(${idx},'hasStripe',this.checked);render()" /> Çizgi</label>
+            <button class="btn sm danger" onclick="removeFiberColor(${idx})">×</button>
+          </div>`).join('')}
+        </div>
+      ` : '<div style="color:var(--muted);">Bir standart seçin.</div>'}
+    </div>
+  </div>`;
+}
+function createFiberStd() {
+  const maxId = (state.fiberColorStandards||[]).reduce((m,s)=>Math.max(m,s.id), 10);
+  const s = { id:maxId+1, code:'CUSTOM_'+(maxId+1), name:'Özel Standart', isDefault:false, isActive:true, sortOrder:100, colors:[] };
+  state.fiberColorStandards = [...(state.fiberColorStandards||[]), s];
+  selectedFiberStdId = s.id;
+  render();
+}
+function patchFiberStd(k,v) { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s) s[k]=v; }
+function patchFiberColor(idx,k,v) { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s && s.colors[idx]) s.colors[idx][k]=v; }
+function addFiberColorRow() {
+  const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (!s) return;
+  const nextSeq = (s.colors||[]).length + 1;
+  s.colors.push({ id:0, standardId:s.id, seqNo:nextSeq, colorNameTr:'Renk '+nextSeq, colorNameEn:'Color '+nextSeq, shortCode:'C'+nextSeq, hexColor:'#2563EB', textColor:'#FFFFFF', borderColor:null, hasStripe:nextSeq>12, stripeColor:'#111827' });
+  render();
+}
+function removeFiberColor(idx) { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s) { s.colors.splice(idx,1); render(); } }
+function saveFiberStd() { const s = (state.fiberColorStandards||[]).find(x=>x.id===selectedFiberStdId); if (s) saveToApi('/api/v1/admin/fiber-color-standards', s, `"${s.name}" fiber renk standardı kaydedildi.`); }
 
 // ==================== Oracle SQL Export ====================
 function q(s) { return s == null ? 'NULL' : "'" + String(s).replace(/'/g,"''") + "'"; }
 function buildOracleSql() {
-  const lines = ['-- SİZ Admin Stüdyosu — Üretilen Oracle İdempotent SQL Scripti', ''];
-  lines.push('-- 1. IT_APP_CONFIG');
+  const lines = ['-- ROTA Admin Stüdyosu — Üretilen Oracle İdempotent SQL Scripti', ''];
+  lines.push('-- 1. APP_CONFIG');
   state.configs.forEach(c => {
-    lines.push(`MERGE INTO IT_APP_CONFIG t USING (SELECT ${q(c.configKey)} AS K FROM DUAL) s ON (t.CONFIG_KEY = s.K) WHEN MATCHED THEN UPDATE SET CONFIG_VALUE = ${q(c.configValue)} WHEN NOT MATCHED THEN INSERT (CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY, DESCRIPTION) VALUES (${q(c.configKey)}, ${q(c.configValue)}, ${q(c.valueType||'STRING')}, ${q(c.category||'GENERAL')}, ${q(c.description)});`);
+    lines.push(`MERGE INTO APP_CONFIG t USING (SELECT ${q(c.configKey)} AS K FROM DUAL) s ON (t.CONFIG_KEY = s.K) WHEN MATCHED THEN UPDATE SET CONFIG_VALUE = ${q(c.configValue)} WHEN NOT MATCHED THEN INSERT (CONFIG_KEY, CONFIG_VALUE, VALUE_TYPE, CATEGORY, DESCRIPTION) VALUES (${q(c.configKey)}, ${q(c.configValue)}, ${q(c.valueType||'STRING')}, ${q(c.category||'GENERAL')}, ${q(c.description)});`);
   });
-  lines.push('', '-- 2. IT_TASK_TYPE');
+  lines.push('', '-- 2. TASK_TYPE');
   state.taskTypes.forEach(tt => {
-    lines.push(`MERGE INTO IT_TASK_TYPE t USING (SELECT ${tt.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(tt.code)}, NAME=${q(tt.name)}, COLOR_HEX=${q(tt.colorHex)}, ICON_CODE=${q(tt.iconCode||'INFO_CIRCLE')}, SORT_ORDER=${tt.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, COLOR_HEX, ICON_CODE, SORT_ORDER) VALUES (${tt.id}, ${q(tt.code)}, ${q(tt.name)}, ${q(tt.colorHex)}, ${q(tt.iconCode||'INFO_CIRCLE')}, ${tt.sortOrder});`);
+    lines.push(`MERGE INTO TASK_TYPE t USING (SELECT ${tt.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(tt.code)}, NAME=${q(tt.name)}, COLOR_HEX=${q(tt.colorHex)}, ICON_CODE=${q(tt.iconCode||'INFO_CIRCLE')}, SORT_ORDER=${tt.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, COLOR_HEX, ICON_CODE, SORT_ORDER) VALUES (${tt.id}, ${q(tt.code)}, ${q(tt.name)}, ${q(tt.colorHex)}, ${q(tt.iconCode||'INFO_CIRCLE')}, ${tt.sortOrder});`);
   });
-  lines.push('', '-- 3. IT_ROLE');
+  lines.push('', '-- 3. ROLE');
   state.roles.forEach(r => {
-    lines.push(`MERGE INTO IT_ROLE t USING (SELECT ${r.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(r.code)}, NAME=${q(r.name)}, CAN_VIEW_ALL_IN_SCOPE=${r.canViewAllInScope?1:0}, CAN_DELETE_ANY_IN_SCOPE=${r.canDeleteAnyInScope?1:0}, SHOW_DEBUG_TABS=${r.showDebugTabs?1:0} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS) VALUES (${r.id}, ${q(r.code)}, ${q(r.name)}, ${q(r.description)}, ${r.canViewAllInScope?1:0}, ${r.canDeleteAnyInScope?1:0}, ${r.showDebugTabs?1:0});`);
+    lines.push(`MERGE INTO ROLE t USING (SELECT ${r.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET CODE=${q(r.code)}, NAME=${q(r.name)}, CAN_VIEW_ALL_IN_SCOPE=${r.canViewAllInScope?1:0}, CAN_DELETE_ANY_IN_SCOPE=${r.canDeleteAnyInScope?1:0}, SHOW_DEBUG_TABS=${r.showDebugTabs?1:0} WHEN NOT MATCHED THEN INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS) VALUES (${r.id}, ${q(r.code)}, ${q(r.name)}, ${q(r.description)}, ${r.canViewAllInScope?1:0}, ${r.canDeleteAnyInScope?1:0}, ${r.showDebugTabs?1:0});`);
   });
-  lines.push('', '-- 4. IT_TASK_DEFINITION & IT_TASK_FIELD');
+  lines.push('', '-- 4. TASK_DEFINITION & TASK_FIELD');
   state.tasks.forEach(t => {
-    lines.push(`MERGE INTO IT_TASK_DEFINITION t USING (SELECT ${t.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET TASK_TYPE_ID=${t.taskTypeId}, CODE=${q(t.code)}, NAME=${q(t.name)}, MIN_PHOTO_COUNT=${t.minPhotoCount}, SHOW_AMOUNT_COST=${t.showAmountCost?1:0}, SORT_ORDER=${t.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER) VALUES (${t.id}, ${t.taskTypeId}, ${q(t.code)}, ${q(t.name)}, ${q(t.description)}, ${t.minPhotoCount}, ${t.showAmountCost?1:0}, ${t.sortOrder});`);
+    lines.push(`MERGE INTO TASK_DEFINITION t USING (SELECT ${t.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET TASK_TYPE_ID=${t.taskTypeId}, CODE=${q(t.code)}, NAME=${q(t.name)}, MIN_PHOTO_COUNT=${t.minPhotoCount}, SHOW_AMOUNT_COST=${t.showAmountCost?1:0}, SORT_ORDER=${t.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, SORT_ORDER) VALUES (${t.id}, ${t.taskTypeId}, ${q(t.code)}, ${q(t.name)}, ${q(t.description)}, ${t.minPhotoCount}, ${t.showAmountCost?1:0}, ${t.sortOrder});`);
     const ordered = [...(t.fields||[])].sort((a,b)=>(a.parentFieldId?1:0)-(b.parentFieldId?1:0) || a.sortOrder-b.sortOrder);
     ordered.forEach(f => {
-      lines.push(`MERGE INTO IT_TASK_FIELD t USING (SELECT ${f.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET LABEL=${q(f.label)}, FIELD_TYPE=${q(f.fieldType)}, SORT_ORDER=${f.sortOrder}, IS_REQUIRED=${f.isRequired?1:0}, OPTIONS_JSON=${q(f.optionsJson)}, PARENT_FIELD_ID=${f.parentFieldId??'NULL'}, VISIBLE_WHEN_VALUE=${q(f.visibleWhenValue)} WHEN NOT MATCHED THEN INSERT (ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE) VALUES (${f.id}, ${t.id}, ${q(f.code)}, ${q(f.label)}, ${q(f.fieldType)}, ${f.sortOrder}, ${f.isRequired?1:0}, ${q(f.placeholder)}, ${q(f.defaultValue)}, ${q(f.unitLabel)}, ${f.dropdownRootId??'NULL'}, ${q(f.optionsJson)}, ${f.parentFieldId??'NULL'}, ${q(f.visibleWhenValue)}, ${f.minValue??'NULL'}, ${f.maxValue??'NULL'});`);
+      lines.push(`MERGE INTO TASK_FIELD t USING (SELECT ${f.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET LABEL=${q(f.label)}, FIELD_TYPE=${q(f.fieldType)}, SORT_ORDER=${f.sortOrder}, IS_REQUIRED=${f.isRequired?1:0}, OPTIONS_JSON=${q(f.optionsJson)}, PARENT_FIELD_ID=${f.parentFieldId??'NULL'}, VISIBLE_WHEN_VALUE=${q(f.visibleWhenValue)} WHEN NOT MATCHED THEN INSERT (ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE) VALUES (${f.id}, ${t.id}, ${q(f.code)}, ${q(f.label)}, ${q(f.fieldType)}, ${f.sortOrder}, ${f.isRequired?1:0}, ${q(f.placeholder)}, ${q(f.defaultValue)}, ${q(f.unitLabel)}, ${f.dropdownRootId??'NULL'}, ${q(f.optionsJson)}, ${f.parentFieldId??'NULL'}, ${q(f.visibleWhenValue)}, ${f.minValue??'NULL'}, ${f.maxValue??'NULL'});`);
     });
   });
   lines.push('', 'COMMIT;');

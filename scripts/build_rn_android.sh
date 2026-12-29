@@ -60,7 +60,7 @@ if [[ ! -f "$ANDROID_DIR/local.properties" && -f "$ROOT_DIR/android/local.proper
   cp "$ROOT_DIR/android/local.properties" "$ANDROID_DIR/local.properties"
 fi
 
-echo "=== Building SİZ React Native Android APK ($MODE) ==="
+echo "=== Building ROTA React Native Android APK ($MODE) ==="
 "$ANDROID_DIR/gradlew" -p "$ANDROID_DIR" "${GRADLE_TASKS[@]}"
 
 echo ""

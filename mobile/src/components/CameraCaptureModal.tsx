@@ -25,6 +25,7 @@ interface CameraCaptureModalProps {
   locationState: LocationUiState;
   fallbackBreadcrumb: GpsBreadcrumb | null;
   cacheMaxAgeMinutes: number;
+  cacheMaxDistanceMeters?: number;
   liveFreshnessSeconds: number;
   recordGuid: string;
   sequenceNo: number;
@@ -41,6 +42,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   locationState,
   fallbackBreadcrumb,
   cacheMaxAgeMinutes,
+  cacheMaxDistanceMeters = 150,
   liveFreshnessSeconds,
   recordGuid,
   sequenceNo,
@@ -96,7 +98,23 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
         0,
         Math.round((now - fallbackBreadcrumb.capturedAtMillis) / 1000),
       );
-      if (crumbAgeSec <= cacheMaxAgeMinutes * 60) {
+      // Distance sanity guard: never fall back to an old breadcrumb if a fresh live fix exists far away
+      let withinAllowedDistance = true;
+      if (liveLat != null && liveLon != null && liveIsFresh) {
+        const R = 6371000;
+        const dLat = ((fallbackBreadcrumb.latitude - liveLat) * Math.PI) / 180;
+        const dLon = ((fallbackBreadcrumb.longitude - liveLon) * Math.PI) / 180;
+        const a =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos((liveLat * Math.PI) / 180) *
+            Math.cos((fallbackBreadcrumb.latitude * Math.PI) / 180) *
+            Math.sin(dLon / 2) *
+            Math.sin(dLon / 2);
+        const distMeters = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        const maxDist = Math.max((liveAcc ?? 0) * 2, Math.max(20, cacheMaxDistanceMeters));
+        withinAllowedDistance = distMeters <= maxDist;
+      }
+      if (withinAllowedDistance && crumbAgeSec <= cacheMaxAgeMinutes * 60) {
         return {
           latitude: fallbackBreadcrumb.latitude,
           longitude: fallbackBreadcrumb.longitude,
@@ -146,6 +164,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
     locationState,
     fallbackBreadcrumb,
     cacheMaxAgeMinutes,
+    cacheMaxDistanceMeters,
     liveFreshnessSeconds,
     requiredAccuracyMeters,
   ]);
@@ -159,6 +178,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       const pic = await cameraRef.current.takePictureAsync({
         quality: 0.95,
         skipProcessing: false,
+        shutterSound: false,
       });
       if (!pic?.uri) {
         throw new Error('Kamera görüntüsü alınamadı');
@@ -210,6 +230,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               style={StyleSheet.absoluteFill}
               facing={facing}
               enableTorch={torch}
+              mute={true}
             />
 
             {/* Top HUD */}

@@ -50,6 +50,7 @@ public sealed class TypedAppConfigDto
     public int GpsBreadcrumbRetentionMinutes { get; set; } = 60;
     public bool GpsCacheFallbackEnabled { get; set; } = true;
     public int GpsCacheMaxAgeMinutes { get; set; } = 15;
+    public int GpsCacheMaxDistanceMeters { get; set; } = 150;
     public bool GpsRecoveryEnabled { get; set; } = true;
     public int GpsRecoveryWindowMinutes { get; set; } = 10;
     public string SyncMinNetworkType { get; set; } = "CELLULAR_4G";
@@ -59,6 +60,7 @@ public sealed class TypedAppConfigDto
     public int SyncMinUpstreamKbps { get; set; } = 250;
     public int SyncIntervalMinutes { get; set; } = 15;
     public int SyncMinPeriodicIntervalMinutes { get; set; } = 15;
+    public int SyncRetryCooldownMinutes { get; set; } = 5;
     public int HttpConnectTimeoutMs { get; set; } = 8000;
     public int HttpReadTimeoutMs { get; set; } = 15000;
     public string MapTileUrlTemplate { get; set; } = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -67,6 +69,7 @@ public sealed class TypedAppConfigDto
     public int MapNearbyRadiusMeters { get; set; } = 5000;
     public int MapNearbyMaxRecords { get; set; } = 200;
     public int MapNearbyDaysWindow { get; set; } = 30;
+    public int FiberMinPhotoCount { get; set; } = 0;
     public string AppMinRequiredVersion { get; set; } = "1.0.0";
     public bool AppForceUpdate { get; set; } = false;
     public string AppUpdateMessage { get; set; } = "Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.";
@@ -91,6 +94,10 @@ public sealed class BootstrapResponseDto
     public List<TaskTypeDto> TaskTypes { get; set; } = [];
     public List<TaskDefinitionDto> Tasks { get; set; } = [];
     public List<RecordStatusDto> RecordStatuses { get; set; } = [];
+    public List<FiberColorStandardDto> FiberColorStandards { get; set; } = [];
+    public List<OfdcHeightOptionDto> OfdcHeightOptions { get; set; } = [];
+    public List<OfdcShelfTypeDto> OfdcShelfTypes { get; set; } = [];
+    public List<OfdcCapacityOptionDto> OfdcCapacityOptions { get; set; } = [];
     public UserAccessProfileDto? UserAccess { get; set; }
 }
 
@@ -169,6 +176,7 @@ public sealed class UserAccessProfileDto
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
+    public bool CanAccessFiber { get; set; } = false;
     public List<long> AllowedOrgUnitIds { get; set; } = [];
     public List<long> AllowedViewTaskIds { get; set; } = [];
 }
@@ -398,6 +406,20 @@ public sealed class TelemetryBatchResponseDto
     public List<string> AcceptedGuids { get; set; } = [];
 }
 
+public sealed class RecordPhotoMetaDto
+{
+    public string PhotoGuid { get; set; } = string.Empty;
+    public string RecordGuid { get; set; } = string.Empty;
+    public int SequenceNo { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string MimeType { get; set; } = "image/jpeg";
+    public string UploadStatus { get; set; } = "LOCAL_ONLY";
+    public string? RemoteFileUrl { get; set; }
+    public string? FileSha256 { get; set; }
+    public DateTimeOffset? CapturedAt { get; set; }
+}
+
 // --- Admin Configuration Studio DTOs ---
 public sealed class OrgUnitDto
 {
@@ -418,6 +440,7 @@ public sealed class RoleDto
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
+    public bool CanAccessFiber { get; set; } = false;
     public bool ShowDebugTabs { get; set; } = false;
     public bool IsActive { get; set; } = true;
 }
@@ -434,6 +457,8 @@ public sealed class UserRoleScopeDto
 public sealed class UserConfigDto
 {
     public string Username { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+    public string? DisplayName { get; set; }
     public bool ShowDebugTabs { get; set; } = false;
     public string? Notes { get; set; }
 }
@@ -458,4 +483,5 @@ public sealed class AdminSnapshotDto
     public List<TaskDefinitionDto> Tasks { get; set; } = [];
     public List<TaskRoleAccessDto> TaskRoleAccess { get; set; } = [];
     public List<DropdownItemDto> DropdownItems { get; set; } = [];
+    public List<FiberColorStandardDto> FiberColorStandards { get; set; } = [];
 }

@@ -25,10 +25,12 @@ public static class ConfigMapper
             map.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : def;
 
         var globalShowDebug = GetBool("SHOW_DEBUG_TABS", false);
+        var serverAuthEnabled = fallback.GetValue<bool>("Auth:Enabled");
 
         return new TypedAppConfigDto
         {
-            AuthEnabled = GetBool("AUTH_ENABLED", fallback.GetValue<bool>("Auth:Enabled")),
+            // Server Auth:Enabled=true is authoritative and cannot be downgraded by a stale DB APP_CONFIG row
+            AuthEnabled = serverAuthEnabled || GetBool("AUTH_ENABLED", false),
             AuthSessionValidityHours = GetInt("AUTH_SESSION_VALIDITY_HOURS", fallback.GetValue<int>("Auth:SessionValidityHours", 16)),
             AuthSmsOtpExpiryMinutes = GetInt("AUTH_SMS_OTP_EXPIRY_MINUTES", fallback.GetValue<int>("Auth:OtpExpiryMinutes", 5)),
             AuthMaxOtpAttempts = GetInt("AUTH_MAX_OTP_ATTEMPTS", 5),
@@ -42,6 +44,7 @@ public static class ConfigMapper
             GpsBreadcrumbRetentionMinutes = GetInt("GPS_BREADCRUMB_RETENTION_MINUTES", 60),
             GpsCacheFallbackEnabled = GetBool("GPS_CACHE_FALLBACK_ENABLED", true),
             GpsCacheMaxAgeMinutes = GetInt("GPS_CACHE_MAX_AGE_MINUTES", 15),
+            GpsCacheMaxDistanceMeters = GetInt("GPS_CACHE_MAX_DISTANCE_METERS", 150),
             GpsRecoveryEnabled = GetBool("GPS_RECOVERY_ENABLED", true),
             GpsRecoveryWindowMinutes = GetInt("GPS_RECOVERY_WINDOW_MINUTES", 10),
             SyncMinNetworkType = GetString("SYNC_MIN_NETWORK_TYPE", "CELLULAR_4G"),
@@ -51,6 +54,7 @@ public static class ConfigMapper
             SyncMinUpstreamKbps = GetInt("SYNC_MIN_UPSTREAM_KBPS", 250),
             SyncIntervalMinutes = GetInt("SYNC_INTERVAL_MINUTES", 15),
             SyncMinPeriodicIntervalMinutes = GetInt("SYNC_MIN_PERIODIC_INTERVAL_MINUTES", 15),
+            SyncRetryCooldownMinutes = GetInt("SYNC_RETRY_COOLDOWN_MINUTES", 5),
             HttpConnectTimeoutMs = GetInt("HTTP_CONNECT_TIMEOUT_MS", 8000),
             HttpReadTimeoutMs = GetInt("HTTP_READ_TIMEOUT_MS", 15000),
             MapTileUrlTemplate = GetString("MAP_TILE_URL_TEMPLATE", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
@@ -59,6 +63,7 @@ public static class ConfigMapper
             MapNearbyRadiusMeters = GetInt("MAP_NEARBY_RADIUS_METERS", 5000),
             MapNearbyMaxRecords = GetInt("MAP_NEARBY_MAX_RECORDS", 200),
             MapNearbyDaysWindow = GetInt("MAP_NEARBY_DAYS_WINDOW", 30),
+            FiberMinPhotoCount = GetInt("FIBER_MIN_PHOTO_COUNT", 0),
             AppMinRequiredVersion = GetString("APP_MIN_REQUIRED_VERSION", "1.0.0"),
             AppForceUpdate = GetBool("APP_FORCE_UPDATE", false),
             AppUpdateMessage = GetString("APP_UPDATE_MESSAGE", "Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin."),

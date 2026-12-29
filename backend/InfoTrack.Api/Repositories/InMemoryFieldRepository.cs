@@ -232,6 +232,7 @@ public sealed class InMemoryFieldRepository : IFieldRepository
             CanViewAllInScope = true,
             CanDeleteAnyInScope = false,
             CanChangeRecordStatus = true,
+            CanAccessFiber = true,
             AllowedOrgUnitIds = [1, 10, 20, 101, 201, 1011, 2011],
             AllowedViewTaskIds = _tasks.Select(t => t.Id).ToList()
         });
@@ -387,6 +388,15 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     public Task SaveAuthSessionAsync(string sessionGuid, string username, string? displayName, string? phoneNumber, string? deviceId, DateTimeOffset expiresAt, CancellationToken ct = default)
         => Task.CompletedTask;
 
+    public Task RevokeUserAuthSessionsAsync(string username, CancellationToken ct = default)
+        => Task.CompletedTask;
+
+    public Task<bool> IsAuthSessionRevokedAsync(string sessionGuid, CancellationToken ct = default)
+        => Task.FromResult(false);
+
+    public Task MarkPhotoUploadedAsync(string photoGuid, string sha256, string remoteUrl, CancellationToken ct = default)
+        => Task.CompletedTask;
+
     public async Task<(UserAccessProfileDto UserAccess, List<TaskTypeDto> TaskTypes, List<TaskDefinitionDto> Tasks, bool? ShowDebugTabsOverride)> GetUserBootstrapAsync(
         string username, CancellationToken ct = default)
     {
@@ -535,6 +545,21 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         return Task.CompletedTask;
     }
 
+    public Task<(bool Allowed, string? Reason)> IsUserAllowedToLoginAsync(
+        string username,
+        bool requireRegisteredUser,
+        CancellationToken ct = default)
+    {
+        var cfg = _userConfigs.FirstOrDefault(x => x.Username.Equals(username, StringComparison.OrdinalIgnoreCase));
+        if (cfg is not null && !cfg.IsActive)
+            return Task.FromResult<(bool, string?)>((false, "ROTA hesabınız pasif durumdadır. Yönetici ile iletişime geçin."));
+
+        if (requireRegisteredUser && !_userScopes.Any(s => s.Username.Equals(username, StringComparison.OrdinalIgnoreCase) && s.IsActive))
+            return Task.FromResult<(bool, string?)>((false, "Bu sicil için ROTA uygulama erişim yetkisi tanımlı değil. Yönetici ile iletişime geçin."));
+
+        return Task.FromResult<(bool, string?)>((true, null));
+    }
+
     public Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default)
     {
         var idx = _taskTypes.FindIndex(x => x.Id == taskType.Id);
@@ -562,4 +587,159 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         if (idx >= 0) _dropdowns[idx] = item; else _dropdowns.Add(item);
         return Task.CompletedTask;
     }
+
+    public Task<List<RecordPhotoMetaDto>> GetRecordPhotosAsync(string recordGuid, CancellationToken ct = default)
+    {
+        if (!_records.TryGetValue(recordGuid, out var entry) || entry.IsDeleted)
+            return Task.FromResult(new List<RecordPhotoMetaDto>());
+
+        var list = entry.Request.Photos
+            .OrderBy(p => p.SequenceNo)
+            .Select(p => new RecordPhotoMetaDto
+            {
+                PhotoGuid = p.PhotoGuid,
+                RecordGuid = recordGuid,
+                SequenceNo = p.SequenceNo,
+                FileName = p.FileName,
+                FileSizeBytes = p.FileSizeBytes ?? 0,
+                MimeType = p.MimeType,
+                UploadStatus = p.UploadStatus,
+                RemoteFileUrl = p.RemoteFileUrl,
+                CapturedAt = p.CapturedAt
+            })
+            .ToList();
+        return Task.FromResult(list);
+    }
+
+    public Task<RecordPhotoMetaDto?> GetPhotoByGuidAsync(string photoGuid, CancellationToken ct = default)
+    {
+        foreach (var kvp in _records)
+        {
+            if (kvp.Value.IsDeleted) continue;
+            var p = kvp.Value.Request.Photos.FirstOrDefault(x =>
+                x.PhotoGuid.Equals(photoGuid, StringComparison.OrdinalIgnoreCase));
+            if (p is not null)
+            {
+                return Task.FromResult<RecordPhotoMetaDto?>(new RecordPhotoMetaDto
+                {
+                    PhotoGuid = p.PhotoGuid,
+                    RecordGuid = kvp.Key,
+                    SequenceNo = p.SequenceNo,
+                    FileName = p.FileName,
+                    FileSizeBytes = p.FileSizeBytes ?? 0,
+                    MimeType = p.MimeType,
+                    UploadStatus = p.UploadStatus,
+                    RemoteFileUrl = p.RemoteFileUrl,
+                    CapturedAt = p.CapturedAt
+                });
+            }
+        }
+        return Task.FromResult<RecordPhotoMetaDto?>(null);
+    }
+
+    private readonly List<FiberColorStandardDto> _fiberStandards =
+    [
+        new()
+        {
+            Id = 1, Code = "TIA_598_D", Name = "TIA-598-D (EIA/TIA)", IsDefault = true, IsActive = true, SortOrder = 10,
+            Colors =
+            [
+                new() { Id = 1, StandardId = 1, SeqNo = 1,  ColorNameTr = "Mavi",       ColorNameEn = "Blue",   ShortCode = "BL", HexColor = "#2563EB", TextColor = "#FFFFFF" },
+                new() { Id = 2, StandardId = 1, SeqNo = 2,  ColorNameTr = "Turuncu",    ColorNameEn = "Orange", ShortCode = "OR", HexColor = "#F97316", TextColor = "#111827" },
+                new() { Id = 3, StandardId = 1, SeqNo = 3,  ColorNameTr = "Yeşil",      ColorNameEn = "Green",  ShortCode = "GR", HexColor = "#16A34A", TextColor = "#FFFFFF" },
+                new() { Id = 4, StandardId = 1, SeqNo = 4,  ColorNameTr = "Kahverengi", ColorNameEn = "Brown",  ShortCode = "BR", HexColor = "#78350F", TextColor = "#FFFFFF" },
+                new() { Id = 5, StandardId = 1, SeqNo = 5,  ColorNameTr = "Gri",        ColorNameEn = "Slate",  ShortCode = "SL", HexColor = "#64748B", TextColor = "#FFFFFF" },
+                new() { Id = 6, StandardId = 1, SeqNo = 6,  ColorNameTr = "Beyaz",      ColorNameEn = "White",  ShortCode = "WH", HexColor = "#F8FAFC", TextColor = "#111827", BorderColor = "#9CA3AF" },
+                new() { Id = 7, StandardId = 1, SeqNo = 7,  ColorNameTr = "Kırmızı",    ColorNameEn = "Red",    ShortCode = "RD", HexColor = "#DC2626", TextColor = "#FFFFFF" },
+                new() { Id = 8, StandardId = 1, SeqNo = 8,  ColorNameTr = "Siyah",      ColorNameEn = "Black",  ShortCode = "BK", HexColor = "#111827", TextColor = "#FFFFFF", BorderColor = "#475569" },
+                new() { Id = 9, StandardId = 1, SeqNo = 9,  ColorNameTr = "Sarı",       ColorNameEn = "Yellow", ShortCode = "YL", HexColor = "#FACC15", TextColor = "#111827", BorderColor = "#CA8A04" },
+                new() { Id = 10, StandardId = 1, SeqNo = 10, ColorNameTr = "Mor",       ColorNameEn = "Violet", ShortCode = "VI", HexColor = "#7C3AED", TextColor = "#FFFFFF" },
+                new() { Id = 11, StandardId = 1, SeqNo = 11, ColorNameTr = "Pembe",     ColorNameEn = "Rose",   ShortCode = "RS", HexColor = "#F472B6", TextColor = "#111827" },
+                new() { Id = 12, StandardId = 1, SeqNo = 12, ColorNameTr = "Turkuaz",   ColorNameEn = "Aqua",   ShortCode = "AQ", HexColor = "#22D3EE", TextColor = "#111827", BorderColor = "#0891B2" },
+            ]
+        }
+    ];
+
+    private readonly ConcurrentDictionary<string, FiberEnclosureBundleDto> _fiberEnclosures = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<List<FiberColorStandardDto>> GetFiberColorStandardsAsync(CancellationToken ct = default)
+        => Task.FromResult(_fiberStandards.OrderBy(s => s.SortOrder).ToList());
+
+    public Task<List<OfdcHeightOptionDto>> GetOfdcHeightOptionsAsync(CancellationToken ct = default)
+        => Task.FromResult(new List<OfdcHeightOptionDto>
+        {
+            new() { Id = 1, HeightU = 12, Label = "12U", SortOrder = 10, IsActive = true },
+            new() { Id = 2, HeightU = 20, Label = "20U", SortOrder = 20, IsActive = true },
+            new() { Id = 3, HeightU = 24, Label = "24U", SortOrder = 30, IsActive = true },
+            new() { Id = 4, HeightU = 42, Label = "42U", SortOrder = 40, IsActive = true },
+        });
+
+    public Task<List<OfdcShelfTypeDto>> GetOfdcShelfTypesAsync(CancellationToken ct = default)
+        => Task.FromResult(new List<OfdcShelfTypeDto>
+        {
+            new() { Code = "OFEB",  Name = "OFEB (Ek Bloğu)",         Description = "Sadece ek kaseti içerir.", HasCassettes = true,  HasPorts = false, SortOrder = 10, IsActive = true },
+            new() { Code = "OFBB",  Name = "OFBB (Bağlantı / Patch)", Description = "Sadece patch port içerir.", HasCassettes = false, HasPorts = true,  SortOrder = 20, IsActive = true },
+            new() { Code = "OFSB",  Name = "OFSB (Sonlandırma)",      Description = "Ek kaseti + patch port.",  HasCassettes = true,  HasPorts = true,  SortOrder = 30, IsActive = true },
+            new() { Code = "OTHER", Name = "Diğer (Other)",           Description = "Özel raf tipi.",           HasCassettes = true,  HasPorts = true,  SortOrder = 40, IsActive = true },
+        });
+
+    public Task<List<OfdcCapacityOptionDto>> GetOfdcCapacityOptionsAsync(CancellationToken ct = default)
+    {
+        int[] vals = [12, 24, 48, 72, 96, 144];
+        var list = new List<OfdcCapacityOptionDto>();
+        long id = 1;
+        foreach (var v in vals)
+            list.Add(new() { Id = id++, OptionGroup = "PORT_COUNT", CapacityVal = v, Label = $"{v} Port", SortOrder = v, IsActive = true });
+        foreach (var v in vals)
+            list.Add(new() { Id = id++, OptionGroup = "CASSETTE_CAP", CapacityVal = v, Label = $"{v} Fiber", SortOrder = v, IsActive = true });
+        return Task.FromResult(list);
+    }
+
+    public Task UpsertFiberColorStandardAsync(FiberColorStandardDto standard, CancellationToken ct = default)
+    {
+        var idx = _fiberStandards.FindIndex(s => s.Id == standard.Id);
+        if (idx >= 0) _fiberStandards[idx] = standard; else _fiberStandards.Add(standard);
+        return Task.CompletedTask;
+    }
+
+    public Task<List<FiberEnclosureSummaryDto>> GetFiberEnclosuresAsync(
+        string requestingUsername,
+        double? latitude = null,
+        double? longitude = null,
+        double? radiusMeters = null,
+        CancellationToken ct = default)
+    {
+        var list = _fiberEnclosures.Values.Select(e => new FiberEnclosureSummaryDto
+        {
+            EnclosureGuid = e.EnclosureGuid,
+            Code = e.Code,
+            Name = e.Name,
+            EnclosureType = e.EnclosureType,
+            Latitude = e.Latitude,
+            Longitude = e.Longitude,
+            OrgUnitId = e.OrgUnitId,
+            Username = e.Username,
+            CassetteCount = e.Cassettes.Count,
+            CableCount = e.Cables.Count,
+            SpliceCount = e.Connections.Count(c => c.ConnType == "SPLICE"),
+            ParkedCount = e.Connections.Count(c => c.ConnType == "PARKED"),
+            PhotoCount = e.Photos.Count,
+            UpdatedAt = e.UpdatedAt
+        }).OrderByDescending(x => x.UpdatedAt).ToList();
+        return Task.FromResult(list);
+    }
+
+    public Task<FiberEnclosureBundleDto?> GetFiberEnclosureBundleAsync(string enclosureGuid, CancellationToken ct = default)
+        => Task.FromResult(_fiberEnclosures.TryGetValue(enclosureGuid, out var b) ? b : null);
+
+    public Task<FiberEnclosureBundleDto> UpsertFiberEnclosureBundleAsync(FiberEnclosureBundleDto bundle, string username, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(bundle.Username)) bundle.Username = username;
+        bundle.UpdatedAt = DateTimeOffset.UtcNow;
+        _fiberEnclosures[bundle.EnclosureGuid] = bundle;
+        return Task.FromResult(bundle);
+    }
+
+    public Task<(bool Deleted, bool Forbidden)> DeleteFiberEnclosureAsync(string enclosureGuid, string requestingUsername, CancellationToken ct = default)
+        => Task.FromResult((_fiberEnclosures.TryRemove(enclosureGuid, out _), false));
 }
