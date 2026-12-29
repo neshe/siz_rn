@@ -24,11 +24,21 @@ function esc(s: string): string {
 interface OdfCabinetSvgViewProps {
   enclosure: FiberEnclosureBundle;
   height?: number;
+  fullScreen?: boolean;
+  onSelectShelf?: (blockGuid: string) => void;
+  onSelectCable?: (cableGuid: string) => void;
+  onSelectSplitter?: (splitterGuid: string) => void;
+  onSelectEmptyU?: (u: number) => void;
 }
 
 export const OdfCabinetSvgView: React.FC<OdfCabinetSvgViewProps> = ({
   enclosure,
   height = 310,
+  fullScreen = false,
+  onSelectShelf,
+  onSelectCable,
+  onSelectSplitter,
+  onSelectEmptyU,
 }) => {
   const { colors, isDark } = useTheme();
 
@@ -36,14 +46,15 @@ export const OdfCabinetSvgView: React.FC<OdfCabinetSvgViewProps> = ({
     const maxU = enclosure.rackHeightU ?? 42;
     const sorted = [...enclosure.odfBlocks].sort((a, b) => (a.startU ?? 9999) - (b.startU ?? 9999));
     const highestUsedU = sorted.reduce((m, b) => Math.max(m, b.endU ?? 0), 0);
-    const showU = Math.min(maxU, Math.max(8, highestUsedU + 2, 10));
+    const showU = Math.min(maxU, Math.max(10, highestUsedU + 3, 12));
 
-    const rowH = 30;
-    const topPad = 30;
+    const rowH = 34;
+    const topPad = fullScreen ? 68 : 30;
     const rackX = 165;
     const rackW = 300;
+    const splitterBayH = enclosure.splitters.length > 0 ? 54 : 0;
     const svgW = 640;
-    const svgH = topPad + showU * rowH + 34;
+    const svgH = topPad + showU * rowH + splitterBayH + (fullScreen ? 96 : 34);
 
     const textCol = isDark ? '#F1F5F9' : '#0F172A';
     const subCol = isDark ? '#94A3B8' : '#475569';
@@ -73,10 +84,10 @@ export const OdfCabinetSvgView: React.FC<OdfCabinetSvgViewProps> = ({
         <marker id="arrOut" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#38BDF8"/></marker>
         <marker id="arrPatch" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#A78BFA"/></marker>
       </defs>
-      <text x="78" y="18" text-anchor="middle" font-size="11" font-weight="800" fill="#10B981">GİRİŞ (IN)</text>
-      <text x="${rackX + rackW / 2}" y="18" text-anchor="middle" font-size="11.5" font-weight="800" fill="${textCol}">${esc(enclosure.code)} (${maxU}U)</text>
-      <text x="558" y="18" text-anchor="middle" font-size="11" font-weight="800" fill="#38BDF8">ÇIKIŞ / PATCH</text>
-      <rect x="${rackX - 8}" y="${topPad - 6}" width="${rackW + 16}" height="${showU * rowH + 12}" rx="10" fill="${frameFill}" stroke="${frameStroke}" stroke-width="1.8"/>
+      <text x="78" y="${topPad - 12}" text-anchor="middle" font-size="11" font-weight="800" fill="#10B981">GİRİŞ (IN)</text>
+      <text x="${rackX + rackW / 2}" y="${topPad - 12}" text-anchor="middle" font-size="11.5" font-weight="800" fill="${textCol}">${esc(enclosure.code)} (${maxU}U)</text>
+      <text x="558" y="${topPad - 12}" text-anchor="middle" font-size="11" font-weight="800" fill="#38BDF8">ÇIKIŞ / PATCH</text>
+      <rect x="${rackX - 8}" y="${topPad - 6}" width="${rackW + 16}" height="${showU * rowH + splitterBayH + 12}" rx="10" fill="${frameFill}" stroke="${frameStroke}" stroke-width="1.8"/>
     `;
 
     for (let u = 1; u <= showU; u++) {
@@ -97,41 +108,66 @@ export const OdfCabinetSvgView: React.FC<OdfCabinetSvgViewProps> = ({
           (c) => (c.aKind === 'ODF_PORT' && c.aRefId === s.blockGuid) || (c.bKind === 'ODF_PORT' && c.bRefId === s.blockGuid),
         ).length;
 
+        body += `<g class="hit" onclick="send('SELECT_SHELF','${esc(s.blockGuid)}')">`;
         body += `
           <rect x="${rackX}" y="${y + 2}" width="${rackW}" height="${h}" rx="7" fill="${pal.fill}" stroke="${pal.stroke}" stroke-width="1.8"/>
-          <text x="${rackX + 8}" y="${y + 16}" font-size="10" font-weight="800" fill="${subCol}">U${su}${span > 1 ? '–' + eu : ''}</text>
-          <rect x="${rackX + 42}" y="${y + 5}" width="40" height="14" rx="3.5" fill="${pal.badge}"/>
-          <text x="${rackX + 62}" y="${y + 15.5}" text-anchor="middle" font-size="9.5" font-weight="900" fill="${pal.bText}">${esc(stCode)}</text>
-          <text x="${rackX + 88}" y="${y + 16}" font-size="11" font-weight="800" fill="${textCol}">${esc(s.label)}</text>
-          <text x="${rackX + rackW - 8}" y="${y + 16}" text-anchor="end" font-size="10" font-weight="700" fill="${subCol}">${portCnt > 0 ? `${portCnt}P` : ''}${portCnt > 0 && rafCassettes.length > 0 ? ' • ' : ''}${rafCassettes.length > 0 ? `${rafCassettes.length}K` : ''}</text>
+          <text x="${rackX + 8}" y="${y + 17}" font-size="10.5" font-weight="800" fill="${subCol}">U${su}${span > 1 ? '–' + eu : ''}</text>
+          <rect x="${rackX + 44}" y="${y + 6}" width="40" height="15" rx="3.5" fill="${pal.badge}"/>
+          <text x="${rackX + 64}" y="${y + 17}" text-anchor="middle" font-size="9.5" font-weight="900" fill="${pal.bText}">${esc(stCode)}</text>
+          <text x="${rackX + 90}" y="${y + 17}" font-size="11" font-weight="800" fill="${textCol}">${esc(s.label)}</text>
+          <text x="${rackX + rackW - 8}" y="${y + 17}" text-anchor="end" font-size="10" font-weight="700" fill="${subCol}">${portCnt > 0 ? `${portCnt}P` : ''}${portCnt > 0 && rafCassettes.length > 0 ? ' • ' : ''}${rafCassettes.length > 0 ? `${rafCassettes.length}K` : ''}</text>
         `;
 
-        if (portCnt > 0 && h >= 36) {
+        if (portCnt > 0 && h >= 30) {
           const dots = Math.min(14, portCnt);
           for (let i = 0; i < dots; i++) {
             const px = rackX + 10 + i * 18;
             const lit = i < usedPorts;
-            body += `<rect x="${px}" y="${y + 22}" width="11" height="10" rx="2" fill="${lit ? '#38BDF8' : 'rgba(148,163,184,0.25)'}" stroke="${lit ? '#0284C7' : 'rgba(148,163,184,0.55)'}" stroke-width="1"/>`;
+            body += `<rect x="${px}" y="${y + 23}" width="11" height="8" rx="2" fill="${lit ? '#38BDF8' : 'rgba(148,163,184,0.25)'}" stroke="${lit ? '#0284C7' : 'rgba(148,163,184,0.55)'}" stroke-width="1"/>`;
           }
         }
         if (rafCassettes.length > 0 && h >= 44) {
-          const ty = portCnt > 0 ? y + 38 : y + 26;
+          const ty = portCnt > 0 ? y + 37 : y + 26;
           const cnt = Math.min(4, rafCassettes.length);
           const tw = (rackW - 20 - (cnt - 1) * 5) / cnt;
           for (let t = 0; t < cnt; t++) {
             body += `<rect x="${rackX + 10 + t * (tw + 5)}" y="${ty}" width="${tw}" height="8" rx="3" fill="rgba(245,158,11,0.55)" stroke="#F59E0B" stroke-width="1"/>`;
           }
         }
+        body += `</g>`;
       } else if (!occupied.has(u)) {
         body += `
-          <rect x="${rackX}" y="${y + 2}" width="${rackW}" height="${rowH - 5}" rx="4" fill="transparent" stroke="rgba(148,163,184,0.34)" stroke-dasharray="4 3"/>
-          <text x="${rackX + 8}" y="${y + 18}" font-size="10" fill="${subCol}">U${u}</text>
-          <text x="${rackX + rackW / 2}" y="${y + 18}" text-anchor="middle" font-size="10" fill="rgba(148,163,184,0.55)">Boş Yuva</text>
+          <g class="hit" onclick="send('SELECT_EMPTY_U','${u}')">
+            <rect x="${rackX}" y="${y + 2}" width="${rackW}" height="${rowH - 5}" rx="5" fill="transparent" stroke="rgba(148,163,184,0.34)" stroke-dasharray="4 3"/>
+            <text x="${rackX + 8}" y="${y + 20}" font-size="10.5" fill="${subCol}">U${u}</text>
+            <text x="${rackX + rackW / 2}" y="${y + 20}" text-anchor="middle" font-size="10.5" fill="rgba(148,163,184,0.6)">+ Boş Yuva (Raf Ekle)</text>
+          </g>
         `;
       }
     }
 
-    // Explicit SVG Cable-to-Shelf Arrows
+    // Splitter Bay inside bottom of cabinet (directly touch-editable)
+    if (enclosure.splitters.length > 0) {
+      const bayY = topPad + showU * rowH + 6;
+      body += `
+        <rect x="${rackX}" y="${bayY}" width="${rackW}" height="44" rx="7" fill="rgba(14,165,233,0.08)" stroke="rgba(14,165,233,0.45)" stroke-dasharray="3 3"/>
+        <text x="${rackX + 8}" y="${bayY + 14}" font-size="10" font-weight="800" fill="#0EA5E9">Optik Splitter Yuvası (${enclosure.splitters.length})</text>
+      `;
+      const maxShown = Math.min(3, enclosure.splitters.length);
+      const spW = (rackW - 16 - (maxShown - 1) * 6) / maxShown;
+      for (let i = 0; i < maxShown; i++) {
+        const sp = enclosure.splitters[i];
+        const sx = rackX + 8 + i * (spW + 6);
+        body += `
+          <g class="hit" onclick="send('SELECT_SPLITTER','${esc(sp.splitterGuid)}')">
+            <rect x="${sx}" y="${bayY + 19}" width="${spW}" height="20" rx="5" fill="#0284C7"/>
+            <text x="${sx + spW / 2}" y="${bayY + 32}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#FFFFFF">${esc(sp.label)} (${esc(sp.ratio)})</text>
+          </g>
+        `;
+      }
+    }
+
+    // Explicit SVG Cable-to-Shelf Arrows (directly touch-editable)
     let inIdx = 0;
     let outIdx = 0;
     const defaultShelfY = sorted.length > 0 ? (shelfCenterY.get(sorted[0].blockGuid) ?? topPad + 20) : topPad + 20;
@@ -139,22 +175,26 @@ export const OdfCabinetSvgView: React.FC<OdfCabinetSvgViewProps> = ({
     for (const c of enclosure.cables) {
       const targetY = (c.targetOdfBlockGuid && shelfCenterY.get(c.targetOdfBlockGuid)) || defaultShelfY;
       if (c.direction === 'IN' || c.direction === 'MIDSPAN') {
-        const cy = topPad + 22 + inIdx * 48;
+        const cy = topPad + 24 + inIdx * 52;
         inIdx++;
         body += `
-          <rect x="6" y="${cy - 14}" width="114" height="28" rx="7" fill="rgba(16,185,129,0.14)" stroke="#10B981" stroke-width="1.4"/>
-          <text x="63" y="${cy - 1}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#10B981">${esc(c.label)}</text>
-          <text x="63" y="${cy + 10}" text-anchor="middle" font-size="9" fill="${subCol}">${c.fiberCount}F • ${c.direction}</text>
-          <path d="M 120 ${cy} C 142 ${cy}, 142 ${targetY}, ${rackX - 3} ${targetY}" fill="none" stroke="#10B981" stroke-width="2.2" marker-end="url(#arrIn)"/>
+          <g class="hit" onclick="send('SELECT_CABLE','${esc(c.cableGuid)}')">
+            <rect x="6" y="${cy - 16}" width="118" height="32" rx="7" fill="rgba(16,185,129,0.16)" stroke="#10B981" stroke-width="1.6"/>
+            <text x="65" y="${cy - 1}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#10B981">${esc(c.label)}</text>
+            <text x="65" y="${cy + 11}" text-anchor="middle" font-size="9.5" fill="${subCol}">${c.fiberCount}F • ${c.direction}</text>
+            <path d="M 124 ${cy} C 144 ${cy}, 144 ${targetY}, ${rackX - 3} ${targetY}" fill="none" stroke="#10B981" stroke-width="2.2" marker-end="url(#arrIn)"/>
+          </g>
         `;
       } else {
-        const cy = topPad + 22 + outIdx * 48;
+        const cy = topPad + 24 + outIdx * 52;
         outIdx++;
         body += `
-          <path d="M ${rackX + rackW} ${targetY} C ${rackX + rackW + 24} ${targetY}, ${rackX + rackW + 24} ${cy}, 512 ${cy}" fill="none" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#arrOut)"/>
-          <rect x="516" y="${cy - 14}" width="118" height="28" rx="7" fill="rgba(56,189,248,0.14)" stroke="#38BDF8" stroke-width="1.4"/>
-          <text x="575" y="${cy - 1}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#38BDF8">${esc(c.label)}</text>
-          <text x="575" y="${cy + 10}" text-anchor="middle" font-size="9" fill="${subCol}">${c.fiberCount}F • OUT</text>
+          <g class="hit" onclick="send('SELECT_CABLE','${esc(c.cableGuid)}')">
+            <path d="M ${rackX + rackW} ${targetY} C ${rackX + rackW + 24} ${targetY}, ${rackX + rackW + 24} ${cy}, 512 ${cy}" fill="none" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#arrOut)"/>
+            <rect x="516" y="${cy - 16}" width="118" height="32" rx="7" fill="rgba(56,189,248,0.16)" stroke="#38BDF8" stroke-width="1.6"/>
+            <text x="575" y="${cy - 1}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#38BDF8">${esc(c.label)}</text>
+            <text x="575" y="${cy + 11}" text-anchor="middle" font-size="9.5" fill="${subCol}">${c.fiberCount}F • OUT</text>
+          </g>
         `;
       }
     }
@@ -181,19 +221,55 @@ export const OdfCabinetSvgView: React.FC<OdfCabinetSvgViewProps> = ({
     });
 
     if (maxU > showU) {
-      body += `<text x="${rackX + rackW / 2}" y="${svgH - 10}" text-anchor="middle" font-size="10" fill="${subCol}">... U${showU + 1}–U${maxU} (${maxU - showU} boş U daha) ...</text>`;
+      body += `<text x="${rackX + rackW / 2}" y="${topPad + showU * rowH + splitterBayH + 22}" text-anchor="middle" font-size="10.5" fill="${subCol}">... U${showU + 1}–U${maxU} (${maxU - showU} boş U daha) ...</text>`;
     }
 
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=3"/>
-      <style>html,body{margin:0;padding:0;background:transparent;overflow:auto;}svg{display:block;width:100%;height:auto;}</style>
-      </head><body><svg viewBox="0 0 ${svgW} ${svgH}" style="font-family:system-ui,-apple-system,sans-serif">${body}</svg></body></html>`;
-  }, [enclosure, isDark]);
+      <style>
+        html,body{margin:0;padding:0;background:transparent;overflow:auto;-webkit-tap-highlight-color:transparent;}
+        svg{display:block;width:100%;height:auto;}
+        .hit{cursor:pointer;}
+        .hit:active{opacity:0.7;}
+      </style>
+      </head><body>
+        <svg viewBox="0 0 ${svgW} ${svgH}" style="font-family:system-ui,-apple-system,sans-serif">${body}</svg>
+        <script>
+          function send(type, id) {
+            if (window.ReactNativeWebView) {
+              window.ReactNativeWebView.postMessage(JSON.stringify({ type: type, id: id }));
+            }
+          }
+        </script>
+      </body></html>`;
+  }, [enclosure, isDark, fullScreen]);
+
+  const handleMessage = (event: any) => {
+    try {
+      const msg = JSON.parse(event?.nativeEvent?.data || '{}');
+      if (msg.type === 'SELECT_SHELF' && msg.id && onSelectShelf) onSelectShelf(String(msg.id));
+      else if (msg.type === 'SELECT_CABLE' && msg.id && onSelectCable) onSelectCable(String(msg.id));
+      else if (msg.type === 'SELECT_SPLITTER' && msg.id && onSelectSplitter) onSelectSplitter(String(msg.id));
+      else if (msg.type === 'SELECT_EMPTY_U' && msg.id && onSelectEmptyU) {
+        const u = parseInt(String(msg.id), 10);
+        if (Number.isFinite(u) && u >= 1) onSelectEmptyU(u);
+      }
+    } catch {
+      // Ignore malformed messages
+    }
+  };
 
   return (
-    <View style={[styles.svgCard, { height, backgroundColor: colors.surface, borderColor: colors.outline }]}>
+    <View
+      style={
+        fullScreen
+          ? { flex: 1, backgroundColor: colors.background }
+          : [styles.svgCard, { height, backgroundColor: colors.surface, borderColor: colors.outline }]
+      }
+    >
       <WebViewCompat
         originWhitelist={['*']}
         source={{ html }}
+        onMessage={handleMessage}
         style={{ flex: 1, backgroundColor: 'transparent' }}
         scrollEnabled
         nestedScrollEnabled

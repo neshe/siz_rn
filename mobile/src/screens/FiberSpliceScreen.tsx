@@ -193,9 +193,15 @@ export const FiberSpliceScreen: React.FC = () => {
   const [cblNotes, setCblNotes] = useState('');
 
   const [addSplitterModal, setAddSplitterModal] = useState(false);
+  const [editingSplitterGuid, setEditingSplitterGuid] = useState<string | null>(null);
   const [splLabel, setSplLabel] = useState('Splitter 1');
   const [splTech, setSplTech] = useState<FiberSplitterTech>('PLC');
   const [splRatio, setSplRatio] = useState('1:8');
+
+  // Canvas-First ODF Kurulum floating UI states
+  const [odfSpeedDialOpen, setOdfSpeedDialOpen] = useState(false);
+  const [odfPhotoDrawerOpen, setOdfPhotoDrawerOpen] = useState(false);
+  const [inspectedOdfBlockGuid, setInspectedOdfBlockGuid] = useState<string | null>(null);
 
   const [addOdfModal, setAddOdfModal] = useState(false);
   const [editingOdfGuid, setEditingOdfGuid] = useState<string | null>(null);
@@ -2318,6 +2324,298 @@ export const FiberSpliceScreen: React.FC = () => {
 
       {/* SUB-TAB 1: SETUP */}
       {workspaceTab === 'SETUP' ? (
+        activeEnclosure.enclosureType === 'ODF' ? (() => {
+          const rackMaxU = activeEnclosure.rackHeightU ?? 42;
+          const sortedRafs = [...activeEnclosure.odfBlocks].sort(
+            (a, b) => (a.startU ?? 9999) - (b.startU ?? 9999),
+          );
+          const usedU = sortedRafs.reduce(
+            (acc, b) => acc + (b.startU && b.endU && b.endU >= b.startU ? b.endU - b.startU + 1 : 0),
+            0,
+          );
+          const photos = activeEnclosure.photos ?? [];
+          const minPhotos = Math.max(0, appConfig.fiberMinPhotoCount || 0);
+          const photoOk = minPhotos === 0 || photos.length >= minPhotos;
+
+          const openNewRafAtU = (preferredU?: number) => {
+            const maxUsedEnd = sortedRafs.reduce((m, b) => Math.max(m, b.endU ?? 0), 0);
+            const nextU = preferredU ?? Math.min(rackMaxU, maxUsedEnd + 1);
+            setEditingOdfGuid(null);
+            setOdfLabel(`ODF Raf ${activeEnclosure.odfBlocks.length + 1}`);
+            setOdfShelfType('OFSB');
+            setOdfFrame('1');
+            setOdfShelf(String(activeEnclosure.odfBlocks.length + 1));
+            setOdfStartU(String(nextU));
+            setOdfEndU(String(nextU));
+            setOdfPortCount('0');
+            setOdfConn('SC/UPC');
+            setOdfCassetteTotalCap('12');
+            setOdfCassetteCap(12);
+            setOdfSpeedDialOpen(false);
+            setAddOdfModal(true);
+          };
+
+          const openNewCable = () => {
+            setEditingCableGuid(null);
+            setCblLabel(`Kablo ${activeEnclosure.cables.length + 1}`);
+            setCblDir(activeEnclosure.cables.length === 0 ? 'IN' : 'OUT');
+            setCblFibers('12');
+            setCblPerTube('12');
+            setCblStd('TIA_598_D');
+            setCblPort(null);
+            setCblTargetOdfBlockGuid(activeEnclosure.odfBlocks[0]?.blockGuid ?? null);
+            setCblNotes('');
+            setOdfSpeedDialOpen(false);
+            setAddCableModal(true);
+          };
+
+          const openNewSplitter = () => {
+            setEditingSplitterGuid(null);
+            setSplLabel(`Splitter ${activeEnclosure.splitters.length + 1}`);
+            setSplTech('PLC');
+            setSplRatio('1:8');
+            setOdfSpeedDialOpen(false);
+            setAddSplitterModal(true);
+          };
+
+          // Future-proof extensible Speed-Dial actions list (Choice 2B)
+          const speedDialItems: Array<{
+            id: string;
+            label: string;
+            icon: keyof typeof MaterialIcons.glyphMap;
+            accent: string;
+            onPress: () => void;
+          }> = [
+            { id: 'ODF_RAF', label: 'ODF Rafı Ekle', icon: 'dns', accent: '#8B5CF6', onPress: () => openNewRafAtU() },
+            { id: 'CABLE', label: 'Kablo Ekle', icon: 'cable', accent: '#10B981', onPress: openNewCable },
+            { id: 'SPLITTER', label: 'Splitter Ekle', icon: 'call-split', accent: '#0284C7', onPress: openNewSplitter },
+          ];
+
+          return (
+            <View style={{ flex: 1, position: 'relative' }}>
+              {/* Full-Screen Interactive Stil B Donanım Ön Panel Canvas */}
+              <OdfCabinetSvgView
+                enclosure={activeEnclosure}
+                fullScreen
+                onSelectShelf={(blockGuid) => {
+                  setOdfSpeedDialOpen(false);
+                  setOdfPhotoDrawerOpen(false);
+                  setInspectedOdfBlockGuid(blockGuid);
+                }}
+                onSelectCable={(cableGuid) => {
+                  const c = activeEnclosure.cables.find((x) => x.cableGuid === cableGuid);
+                  if (!c) return;
+                  setOdfSpeedDialOpen(false);
+                  setEditingCableGuid(c.cableGuid);
+                  setCblLabel(c.label);
+                  setCblDir(c.direction);
+                  setCblFibers(String(c.fiberCount));
+                  setCblPerTube(String(c.fibersPerTube));
+                  setCblStd(c.colorStandardCode);
+                  setCblPort(c.entryPortId ?? null);
+                  setCblTargetOdfBlockGuid(c.targetOdfBlockGuid ?? null);
+                  setCblNotes(c.notes ?? '');
+                  setAddCableModal(true);
+                }}
+                onSelectSplitter={(splitterGuid) => {
+                  const s = activeEnclosure.splitters.find((x) => x.splitterGuid === splitterGuid);
+                  if (!s) return;
+                  setOdfSpeedDialOpen(false);
+                  setEditingSplitterGuid(s.splitterGuid);
+                  setSplLabel(s.label);
+                  setSplTech(s.tech);
+                  setSplRatio(s.ratio);
+                  setAddSplitterModal(true);
+                }}
+                onSelectEmptyU={(u) => openNewRafAtU(u)}
+              />
+
+              {/* 1A: Two Separate Floating Glass Pills at Top (Konum left, Fotoğraf right) */}
+              <View style={styles.odfFloatTopRow} pointerEvents="box-none">
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => startRelocateOnMap(activeEnclosure, true)}
+                  style={[
+                    styles.odfFloatPill,
+                    { backgroundColor: `${colors.surface}EC`, borderColor: colors.outline, maxWidth: '62%' },
+                  ]}
+                >
+                  <MaterialIcons
+                    name="location-on"
+                    size={15}
+                    color={activeEnclosure.latitude != null ? SIGNAL_GREEN : SIGNAL_AMBER}
+                  />
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: colors.onSurface, flexShrink: 1 }} numberOfLines={1}>
+                    {activeEnclosure.latitude != null && activeEnclosure.longitude != null
+                      ? `${activeEnclosure.latitude.toFixed(4)}, ${activeEnclosure.longitude.toFixed(4)}`
+                      : 'Konum Seç'}
+                    {activeEnclosure.floorName ? ` • ${activeEnclosure.floorName}` : ''}
+                    {activeEnclosure.roomName ? `/${activeEnclosure.roomName}` : ''}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    setOdfSpeedDialOpen(false);
+                    setOdfPhotoDrawerOpen((v) => !v);
+                  }}
+                  style={[
+                    styles.odfFloatPill,
+                    {
+                      backgroundColor: `${colors.surface}EC`,
+                      borderColor: photoOk ? colors.outline : SIGNAL_AMBER,
+                    },
+                  ]}
+                >
+                  <MaterialIcons name="photo-camera" size={15} color={photoOk ? colors.primary : SIGNAL_AMBER} />
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: colors.onSurface }}>
+                    Fotoğraf ({photos.length}{minPhotos > 0 ? `/${minPhotos}` : ''})
+                  </Text>
+                  <MaterialIcons
+                    name={odfPhotoDrawerOpen ? 'expand-less' : 'expand-more'}
+                    size={16}
+                    color={colors.onSurfaceVariant}
+                  />
+                </TouchableOpacity>
+              </View>
+
+              {/* Floating Collapsible Photo Drawer */}
+              {odfPhotoDrawerOpen ? (
+                <View
+                  style={[
+                    styles.odfPhotoDrawer,
+                    { backgroundColor: `${colors.surface}F7`, borderColor: colors.outline },
+                  ]}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: colors.onSurface }}>
+                        Fotoğraflar ({photos.length})
+                      </Text>
+                      <PillBadge
+                        label={minPhotos > 0 ? `En az ${minPhotos}` : 'Opsiyonel'}
+                        color={photoOk ? SIGNAL_GREEN : SIGNAL_AMBER}
+                      />
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <TouchableOpacity
+                        onPress={() => setCameraOpen(true)}
+                        style={[styles.smBtn, { backgroundColor: colors.primary, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
+                      >
+                        <MaterialIcons name="photo-camera" size={13} color={colors.onPrimary} />
+                        <Text style={{ color: colors.onPrimary, fontWeight: '800', fontSize: 11 }}>Çek</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => setOdfPhotoDrawerOpen(false)} style={{ padding: 4 }}>
+                        <MaterialIcons name="close" size={18} color={colors.onSurfaceVariant} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                  {photos.length === 0 ? (
+                    <Text style={{ fontSize: 11, color: colors.onSurfaceVariant }}>
+                      {minPhotos > 0
+                        ? `Kaydetmek için en az ${minPhotos} fotoğraf eklemelisiniz.`
+                        : 'İsteğe bağlı olarak ODF kabin fotoğrafı ekleyebilirsiniz.'}
+                    </Text>
+                  ) : (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                      {photos.map((photo) => {
+                        const uri =
+                          photo.localUri && photo.localUri.startsWith('file://')
+                            ? photo.localUri
+                            : cachedRemotePhotoUris[photo.photoGuid] ?? null;
+                        return (
+                          <View
+                            key={photo.photoGuid}
+                            style={[styles.setupPhotoCard, { width: 78, height: 82, borderColor: colors.outline, backgroundColor: colors.surfaceVariant }]}
+                          >
+                            {uri ? (
+                              <Image source={{ uri }} style={styles.setupPhotoImg} />
+                            ) : (
+                              <TouchableOpacity
+                                style={styles.setupPhotoPlaceholder}
+                                onPress={() => void ensurePhotoCached(photo)}
+                              >
+                                {loadingPhotoGuid === photo.photoGuid ? (
+                                  <ActivityIndicator size="small" color={colors.primary} />
+                                ) : (
+                                  <MaterialIcons name="cloud-download" size={20} color={colors.primary} />
+                                )}
+                              </TouchableOpacity>
+                            )}
+                            <TouchableOpacity
+                              style={styles.removePhotoBtn}
+                              onPress={() => {
+                                if (photo.localUri && photo.localUri.startsWith('file://')) {
+                                  void deleteLocalPhoto(photo.localUri);
+                                }
+                                mutateWorking({
+                                  ...activeEnclosure,
+                                  photos: photos.filter((p) => p.photoGuid !== photo.photoGuid),
+                                });
+                              }}
+                            >
+                              <MaterialIcons name="close" size={12} color="#fff" />
+                            </TouchableOpacity>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </View>
+              ) : null}
+
+              {/* Bottom-Left Compact Status / Touch Hint Pill */}
+              <View
+                style={[
+                  styles.odfBottomHint,
+                  { backgroundColor: `${colors.surface}EA`, borderColor: colors.outline },
+                ]}
+              >
+                <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.onSurfaceVariant }} numberOfLines={1}>
+                  {usedU}U/{rackMaxU}U • {activeEnclosure.odfBlocks.length} Raf • {activeEnclosure.cables.length}K • Düzenlemek için dokunun
+                </Text>
+              </View>
+
+              {/* 2B: Bottom-Right Speed-Dial + Ekle FAB */}
+              <View style={styles.odfSpeedDialWrap} pointerEvents="box-none">
+                {odfSpeedDialOpen ? (
+                  <View style={{ alignItems: 'flex-end', gap: 8, marginBottom: 4 }}>
+                    {speedDialItems.map((item) => (
+                      <TouchableOpacity
+                        key={item.id}
+                        activeOpacity={0.85}
+                        onPress={item.onPress}
+                        style={[
+                          styles.speedDialPill,
+                          { backgroundColor: colors.surface, borderColor: item.accent },
+                        ]}
+                      >
+                        <MaterialIcons name={item.icon} size={16} color={item.accent} />
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.onSurface }}>
+                          {item.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : null}
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    setOdfPhotoDrawerOpen(false);
+                    setOdfSpeedDialOpen((v) => !v);
+                  }}
+                  style={[styles.fab, { backgroundColor: colors.primary }]}
+                >
+                  <MaterialIcons name={odfSpeedDialOpen ? 'close' : 'add'} size={22} color={colors.onPrimary} />
+                  <Text style={[styles.fabText, { color: colors.onPrimary }]}>
+                    {odfSpeedDialOpen ? 'Kapat' : 'Ekle'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        })() : (
         <ScrollView contentContainerStyle={{ padding: 12, gap: 12, paddingBottom: 40 }}>
           {/* Location Card */}
           <View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: colors.outline }]}>
@@ -2422,225 +2720,7 @@ export const FiberSpliceScreen: React.FC = () => {
             )}
           </View>
 
-          {/* OFDC / OFSD Visual Cabinet Frame (Stil B) + Raflar */}
-          {activeEnclosure.enclosureType === 'ODF' ? (() => {
-            const rackMaxU = activeEnclosure.rackHeightU ?? 42;
-            const sortedRafs = [...activeEnclosure.odfBlocks].sort(
-              (a, b) => (a.startU ?? 9999) - (b.startU ?? 9999),
-            );
-            const usedU = sortedRafs.reduce(
-              (acc, b) => acc + (b.startU && b.endU && b.endU >= b.startU ? b.endU - b.startU + 1 : 0),
-              0,
-            );
-            const openNewRafModal = () => {
-              const maxUsedEnd = sortedRafs.reduce((m, b) => Math.max(m, b.endU ?? 0), 0);
-              const nextU = Math.min(rackMaxU, maxUsedEnd + 1);
-              setEditingOdfGuid(null);
-              setOdfLabel(`ODF Raf ${activeEnclosure.odfBlocks.length + 1}`);
-              setOdfShelfType('OFSB');
-              setOdfFrame('1');
-              setOdfShelf(String(activeEnclosure.odfBlocks.length + 1));
-              setOdfStartU(String(nextU));
-              setOdfEndU(String(nextU));
-              setOdfPortCount('0');
-              setOdfConn('SC/UPC');
-              setOdfCassetteTotalCap('12');
-              setOdfCassetteCap(12);
-              setAddOdfModal(true);
-            };
-            const shelfTypeColor: Record<string, string> = {
-              OFEB: '#F59E0B',
-              OFBB: '#0EA5E9',
-              OFSB: '#8B5CF6',
-              OTHER: '#10B981',
-            };
-            return (
-              <View style={{ gap: 12 }}>
-                <OdfCabinetSvgView enclosure={activeEnclosure} />
-                <View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: '#8B5CF6' }]}>
-                  <View style={styles.sectionHead}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>
-                        OFDC / OFSD Rafları ({activeEnclosure.odfBlocks.length})
-                      </Text>
-                      <Text style={{ fontSize: 11, color: colors.onSurfaceVariant }}>
-                        Kabin: {rackMaxU}U • Kullanılan: {usedU}U / {rackMaxU}U
-                        {activeEnclosure.floorName ? ` • Kat: ${activeEnclosure.floorName}` : ''}
-                        {activeEnclosure.roomName ? ` • Salon: ${activeEnclosure.roomName}` : ''}
-                      </Text>
-                    </View>
-                    <TouchableOpacity onPress={openNewRafModal} style={[styles.smBtn, { backgroundColor: '#8B5CF6' }]}>
-                      <Text style={{ color: '#fff', fontWeight: '800', fontSize: 11.5 }}>+ ODF Rafı Ekle</Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {sortedRafs.length === 0 ? (
-                    <Text style={{ color: SIGNAL_AMBER, fontSize: 11.5, fontWeight: '700' }}>
-                      Henüz ODF Rafı eklenmedi. Kaydetmek için en az 1 ODF Rafı (OFEB / OFBB / OFSB) eklemelisiniz.
-                    </Text>
-                  ) : (
-                    sortedRafs.map((b) => {
-                      const sType = (b.shelfType ?? 'OFSB') as OfdcShelfTypeCode;
-                      const portCnt = b.portEnd > 0 && b.portStart > 0 ? b.portEnd - b.portStart + 1 : 0;
-                      const uSpan = b.startU && b.endU && b.endU >= b.startU ? b.endU - b.startU + 1 : null;
-                      const rafCassettes = activeEnclosure.cassettes.filter((c) => c.odfBlockGuid === b.blockGuid);
-                      const hasPortsAllowed = sType !== 'OFEB';
-                      const hasCassettesAllowed = sType !== 'OFBB';
-                      const isIncomplete =
-                        (sType === 'OFEB' && rafCassettes.length === 0) ||
-                        (sType === 'OFBB' && portCnt === 0) ||
-                        ((sType === 'OFSB' || sType === 'OTHER') && portCnt === 0 && rafCassettes.length === 0);
-                      return (
-                        <View
-                          key={b.blockGuid}
-                          style={{
-                            borderWidth: 1,
-                            borderColor: isIncomplete ? SIGNAL_AMBER : colors.outline,
-                            borderRadius: 12,
-                            padding: 9,
-                            gap: 6,
-                            backgroundColor: colors.surfaceVariant,
-                          }}
-                        >
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <TouchableOpacity
-                              style={{ flex: 1 }}
-                              onPress={() => {
-                                setEditingOdfGuid(b.blockGuid);
-                                setOdfLabel(b.label);
-                                setOdfShelfType(sType);
-                                setOdfFrame(b.frameNo);
-                                setOdfShelf(b.shelfNo);
-                                setOdfStartU(String(b.startU ?? 1));
-                                setOdfEndU(String(b.endU ?? b.startU ?? 1));
-                                setOdfPortCount(String(portCnt));
-                                setOdfConn(b.connectorType || 'SC/UPC');
-                                setOdfCassetteTotalCap(String(b.cassetteCapacityTotal ?? rafCassettes.reduce((sum, c) => sum + c.capacity, 0)));
-                                setAddOdfModal(true);
-                              }}
-                            >
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                                <PillBadge label={sType} color={shelfTypeColor[sType] ?? '#8B5CF6'} />
-                                <Text style={{ color: colors.onSurface, fontWeight: '800', fontSize: 13 }}>
-                                  {b.label}
-                                </Text>
-                                {uSpan != null ? (
-                                  <PillBadge label={`U${b.startU}–U${b.endU} (${uSpan}U)`} color="#8B5CF6" />
-                                ) : null}
-                                <MaterialIcons name="edit" size={13} color={colors.primary} />
-                              </View>
-                              <Text style={{ color: isIncomplete ? SIGNAL_AMBER : colors.onSurfaceVariant, fontSize: 11, fontWeight: isIncomplete ? '700' : '500' }}>
-                                F{b.frameNo}/S{b.shelfNo}
-                                {hasPortsAllowed
-                                  ? portCnt > 0
-                                    ? ` • P${b.portStart}–P${b.portEnd} (${portCnt} Port • ${b.connectorType})`
-                                    : ` • 0 Port (${b.connectorType})`
-                                  : ' • Yalnızca Ek Kaseti (Portsız)'}
-                              </Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              onPress={() =>
-                                mutateWorking({
-                                  ...activeEnclosure,
-                                  odfBlocks: activeEnclosure.odfBlocks.filter((x) => x.blockGuid !== b.blockGuid),
-                                  cassettes: activeEnclosure.cassettes.filter((c) => c.odfBlockGuid !== b.blockGuid),
-                                })
-                              }
-                            >
-                              <MaterialIcons name="delete-outline" size={18} color={SIGNAL_RED} />
-                            </TouchableOpacity>
-                          </View>
-
-                          {/* Nested Splice Cassettes inside this ODF Raf (hidden for OFBB patch-only panels) */}
-                          {hasCassettesAllowed ? (
-                            <View style={{ gap: 4, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: shelfTypeColor[sType] ?? '#8B5CF6' }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                                <Text style={{ fontSize: 11, fontWeight: '800', color: colors.onSurfaceVariant }}>
-                                  Raf İçi Ek Kasetleri ({rafCassettes.length})
-                                </Text>
-                                <TouchableOpacity
-                                  onPress={() => {
-                                    const nextSeq = activeEnclosure.cassettes.length + 1;
-                                    const newCas: FiberCassette = {
-                                      cassetteGuid: Crypto.randomUUID(),
-                                      enclosureGuid: activeEnclosure.enclosureGuid,
-                                      odfBlockGuid: b.blockGuid,
-                                      label: `Kaset ${rafCassettes.length + 1}`,
-                                      sequenceNo: nextSeq,
-                                      capacity: 12,
-                                    };
-                                    mutateWorking({
-                                      ...activeEnclosure,
-                                      cassettes: [...activeEnclosure.cassettes, newCas],
-                                    });
-                                  }}
-                                  style={[styles.smChip, { backgroundColor: colors.surface, borderColor: colors.primary }]}
-                                >
-                                  <Text style={{ color: colors.primary, fontSize: 10.5, fontWeight: '800' }}>+ Kaset</Text>
-                                </TouchableOpacity>
-                              </View>
-                              {rafCassettes.map((cas) => {
-                                const used = activeEnclosure.connections.filter((c) => c.cassetteGuid === cas.cassetteGuid).length;
-                                return (
-                                  <View key={cas.cassetteGuid} style={[styles.itemRow, { borderColor: colors.outline, paddingVertical: 4 }]}>
-                                    <Text style={{ color: colors.onSurface, fontWeight: '700', fontSize: 12, flex: 1 }}>
-                                      {cas.label} • {used}/{cas.capacity} slot
-                                    </Text>
-                                    <TouchableOpacity
-                                      onPress={() => {
-                                        const nextCap = cas.capacity === 12 ? 24 : 12;
-                                        mutateWorking({
-                                          ...activeEnclosure,
-                                          cassettes: activeEnclosure.cassettes.map((x) =>
-                                            x.cassetteGuid === cas.cassetteGuid ? { ...x, capacity: nextCap } : x,
-                                          ),
-                                        });
-                                      }}
-                                    >
-                                      <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>
-                                        {cas.capacity === 12 ? '24 Yap' : '12 Yap'}
-                                      </Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                      onPress={() => {
-                                        const doRemove = () => {
-                                          if (used > 0) pushUndo(`${cas.label} ve ${used} ek silindi`, activeEnclosure.connections);
-                                          mutateWorking({
-                                            ...activeEnclosure,
-                                            cassettes: activeEnclosure.cassettes.filter((x) => x.cassetteGuid !== cas.cassetteGuid),
-                                            connections: activeEnclosure.connections.filter((c) => c.cassetteGuid !== cas.cassetteGuid),
-                                          });
-                                        };
-                                        if (used > 0) {
-                                          Alert.alert(
-                                            'Kaseti Sil',
-                                            `${cas.label} içinde ${used} ek bağlantısı var. Kasetle birlikte bu bağlantılar da silinsin mi?`,
-                                            [
-                                              { text: 'Vazgeç', style: 'cancel' },
-                                              { text: 'Sil', style: 'destructive', onPress: doRemove },
-                                            ],
-                                          );
-                                        } else {
-                                          doRemove();
-                                        }
-                                      }}
-                                    >
-                                      <MaterialIcons name="close" size={16} color={SIGNAL_RED} />
-                                    </TouchableOpacity>
-                                  </View>
-                                );
-                              })}
-                            </View>
-                          ) : null}
-                        </View>
-                      );
-                    })
-                  )}
-                </View>
-              </View>
-            );
-          })() : (
-          /* Cassettes (Closure flat cassette list with delete button) */
+          {/* Cassettes (Closure flat cassette list with delete button) */}
           <View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: colors.outline }]}>
             <View style={styles.sectionHead}>
               <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>
@@ -2716,7 +2796,6 @@ export const FiberSpliceScreen: React.FC = () => {
               );
             })}
           </View>
-          )}
 
           {/* Cables */}
           <View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: colors.outline }]}>
@@ -2828,8 +2907,9 @@ export const FiberSpliceScreen: React.FC = () => {
             ))}
           </View>
 
-          {/* Legacy bottom ODF card removed for ODF (now nested at top); hidden for Closure */}
+          {/* Legacy bottom ODF card removed for ODF (now Canvas-First Stil B); Closure uses this ScrollView */}
         </ScrollView>
+        )
       ) : null}
 
       {/* SUB-TAB 2: SPLICE (BUFFER-FIRST + LIVE LINES + CASSETTE TRAY STRIP) */}
@@ -3651,16 +3731,41 @@ export const FiberSpliceScreen: React.FC = () => {
                   />
                 </View>
               </View>
+              {editingCableGuid ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    mutateWorking({
+                      ...activeEnclosure,
+                      cables: activeEnclosure.cables.filter((x) => x.cableGuid !== editingCableGuid),
+                    });
+                    setEditingCableGuid(null);
+                    setAddCableModal(false);
+                  }}
+                  style={{ alignItems: 'center', paddingVertical: 6 }}
+                >
+                  <Text style={{ color: SIGNAL_RED, fontWeight: '800', fontSize: 12 }}>Kabloyu Sil</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </ScrollView>
         </View>
       </Modal>
 
-      {/* Add Splitter Modal */}
-      <Modal visible={addSplitterModal} transparent animationType="fade" onRequestClose={() => setAddSplitterModal(false)}>
+      {/* Add / Edit Splitter Modal */}
+      <Modal
+        visible={addSplitterModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setEditingSplitterGuid(null);
+          setAddSplitterModal(false);
+        }}
+      >
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: colors.surface, borderColor: colors.outline }]}>
-            <Text style={[styles.modalTitle, { color: colors.onSurface }]}>Splitter Ekle (PLC / FBT)</Text>
+            <Text style={[styles.modalTitle, { color: colors.onSurface }]}>
+              {editingSplitterGuid ? 'Splitter Düzenle' : 'Splitter Ekle (PLC / FBT)'}
+            </Text>
             <TextInput
               value={splLabel}
               onChangeText={setSplLabel}
@@ -3695,27 +3800,225 @@ export const FiberSpliceScreen: React.FC = () => {
             </View>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <ActionButton label="İptal" variant="secondary" onPress={() => setAddSplitterModal(false)} />
+                <ActionButton
+                  label="İptal"
+                  variant="secondary"
+                  onPress={() => {
+                    setEditingSplitterGuid(null);
+                    setAddSplitterModal(false);
+                  }}
+                />
               </View>
               <View style={{ flex: 1 }}>
                 <ActionButton
-                  label="Ekle"
+                  label={editingSplitterGuid ? 'Kaydet' : 'Ekle'}
                   onPress={() => {
-                    const s: FiberSplitter = {
-                      splitterGuid: Crypto.randomUUID(),
-                      enclosureGuid: activeEnclosure.enclosureGuid,
-                      cassetteGuid: activeCassetteGuid,
-                      label: splLabel.trim() || `Splitter ${activeEnclosure.splitters.length + 1}`,
-                      tech: splTech,
-                      ratio: splRatio,
-                    };
-                    mutateWorking({ ...activeEnclosure, splitters: [...activeEnclosure.splitters, s] });
+                    if (editingSplitterGuid) {
+                      mutateWorking({
+                        ...activeEnclosure,
+                        splitters: activeEnclosure.splitters.map((x) =>
+                          x.splitterGuid === editingSplitterGuid
+                            ? { ...x, label: splLabel.trim() || x.label, tech: splTech, ratio: splRatio }
+                            : x,
+                        ),
+                      });
+                    } else {
+                      const s: FiberSplitter = {
+                        splitterGuid: Crypto.randomUUID(),
+                        enclosureGuid: activeEnclosure.enclosureGuid,
+                        cassetteGuid: activeCassetteGuid,
+                        label: splLabel.trim() || `Splitter ${activeEnclosure.splitters.length + 1}`,
+                        tech: splTech,
+                        ratio: splRatio,
+                      };
+                      mutateWorking({ ...activeEnclosure, splitters: [...activeEnclosure.splitters, s] });
+                    }
+                    setEditingSplitterGuid(null);
                     setAddSplitterModal(false);
                   }}
                 />
               </View>
             </View>
+            {editingSplitterGuid ? (
+              <TouchableOpacity
+                onPress={() => {
+                  mutateWorking({
+                    ...activeEnclosure,
+                    splitters: activeEnclosure.splitters.filter((x) => x.splitterGuid !== editingSplitterGuid),
+                  });
+                  setEditingSplitterGuid(null);
+                  setAddSplitterModal(false);
+                }}
+                style={{ alignItems: 'center', paddingVertical: 6 }}
+              >
+                <Text style={{ color: SIGNAL_RED, fontWeight: '800', fontSize: 12 }}>Splitter'ı Sil</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
+        </View>
+      </Modal>
+
+      {/* Direct-Touch Shelf Inspector Modal (opens when touching an OFEB/OFBB/OFSB shelf on Stil B) */}
+      <Modal
+        visible={inspectedOdfBlockGuid !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setInspectedOdfBlockGuid(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          {(() => {
+            const b = activeEnclosure.odfBlocks.find((x) => x.blockGuid === inspectedOdfBlockGuid);
+            if (!b) return null;
+            const sType = (b.shelfType ?? 'OFSB') as OfdcShelfTypeCode;
+            const portCnt = b.portEnd > 0 && b.portStart > 0 ? b.portEnd - b.portStart + 1 : 0;
+            const uSpan = b.startU && b.endU && b.endU >= b.startU ? b.endU - b.startU + 1 : null;
+            const rafCassettes = activeEnclosure.cassettes.filter((c) => c.odfBlockGuid === b.blockGuid);
+            const hasCassettesAllowed = sType !== 'OFBB';
+            return (
+              <View style={[styles.modalCard, { backgroundColor: colors.surface, borderColor: colors.outline }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <PillBadge label={sType} color="#8B5CF6" />
+                      <Text style={[styles.modalTitle, { color: colors.onSurface }]}>{b.label}</Text>
+                      {uSpan != null ? <PillBadge label={`U${b.startU}–U${b.endU} (${uSpan}U)`} color="#0EA5E9" /> : null}
+                    </View>
+                    <Text style={{ fontSize: 11.5, color: colors.onSurfaceVariant, marginTop: 2 }}>
+                      F{b.frameNo}/S{b.shelfNo} • {sType === 'OFEB' ? 'Yalnızca Ek Kaseti' : portCnt > 0 ? `P${b.portStart}–P${b.portEnd} (${portCnt} Port • ${b.connectorType})` : `0 Port (${b.connectorType})`}
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setInspectedOdfBlockGuid(null)} style={{ padding: 4 }}>
+                    <MaterialIcons name="close" size={20} color={colors.onSurfaceVariant} />
+                  </TouchableOpacity>
+                </View>
+
+                {hasCassettesAllowed ? (
+                  <View style={{ gap: 6, padding: 10, borderRadius: 12, backgroundColor: colors.surfaceVariant, borderWidth: 1, borderColor: colors.outline }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: colors.onSurface }}>
+                        Raf İçi Ek Kasetleri ({rafCassettes.length})
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => {
+                          const nextSeq = activeEnclosure.cassettes.length + 1;
+                          const newCas: FiberCassette = {
+                            cassetteGuid: Crypto.randomUUID(),
+                            enclosureGuid: activeEnclosure.enclosureGuid,
+                            odfBlockGuid: b.blockGuid,
+                            label: `Kaset ${rafCassettes.length + 1}`,
+                            sequenceNo: nextSeq,
+                            capacity: 12,
+                          };
+                          mutateWorking({ ...activeEnclosure, cassettes: [...activeEnclosure.cassettes, newCas] });
+                        }}
+                        style={[styles.smBtn, { backgroundColor: colors.primary }]}
+                      >
+                        <Text style={{ color: colors.onPrimary, fontSize: 11, fontWeight: '800' }}>+ Kaset</Text>
+                      </TouchableOpacity>
+                    </View>
+                    {rafCassettes.length === 0 ? (
+                      <Text style={{ fontSize: 11, color: colors.onSurfaceVariant }}>Bu rafta henüz ek kaseti yok.</Text>
+                    ) : (
+                      <ScrollView style={{ maxHeight: 160 }}>
+                        {rafCassettes.map((cas) => {
+                          const used = activeEnclosure.connections.filter((c) => c.cassetteGuid === cas.cassetteGuid).length;
+                          return (
+                            <View key={cas.cassetteGuid} style={[styles.itemRow, { borderColor: colors.outline, paddingVertical: 5 }]}>
+                              <Text style={{ color: colors.onSurface, fontWeight: '700', fontSize: 12, flex: 1 }}>
+                                {cas.label} • {used}/{cas.capacity} slot
+                              </Text>
+                              <TouchableOpacity
+                                onPress={() => {
+                                  const nextCap = cas.capacity === 12 ? 24 : 12;
+                                  mutateWorking({
+                                    ...activeEnclosure,
+                                    cassettes: activeEnclosure.cassettes.map((x) =>
+                                      x.cassetteGuid === cas.cassetteGuid ? { ...x, capacity: nextCap } : x,
+                                    ),
+                                  });
+                                }}
+                              >
+                                <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>
+                                  {cas.capacity === 12 ? '24 Yap' : '12 Yap'}
+                                </Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                onPress={() => {
+                                  const doRemove = () => {
+                                    if (used > 0) pushUndo(`${cas.label} ve ${used} ek silindi`, activeEnclosure.connections);
+                                    mutateWorking({
+                                      ...activeEnclosure,
+                                      cassettes: activeEnclosure.cassettes.filter((x) => x.cassetteGuid !== cas.cassetteGuid),
+                                      connections: activeEnclosure.connections.filter((c) => c.cassetteGuid !== cas.cassetteGuid),
+                                    });
+                                  };
+                                  if (used > 0) {
+                                    Alert.alert('Kaseti Sil', `${cas.label} içinde ${used} ek var. Silinsin mi?`, [
+                                      { text: 'Vazgeç', style: 'cancel' },
+                                      { text: 'Sil', style: 'destructive', onPress: doRemove },
+                                    ]);
+                                  } else {
+                                    doRemove();
+                                  }
+                                }}
+                              >
+                                <MaterialIcons name="close" size={16} color={SIGNAL_RED} />
+                              </TouchableOpacity>
+                            </View>
+                          );
+                        })}
+                      </ScrollView>
+                    )}
+                  </View>
+                ) : null}
+
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <ActionButton
+                      label="Rafı Düzenle"
+                      onPress={() => {
+                        setInspectedOdfBlockGuid(null);
+                        setEditingOdfGuid(b.blockGuid);
+                        setOdfLabel(b.label);
+                        setOdfShelfType(sType);
+                        setOdfFrame(b.frameNo);
+                        setOdfShelf(b.shelfNo);
+                        setOdfStartU(String(b.startU ?? 1));
+                        setOdfEndU(String(b.endU ?? b.startU ?? 1));
+                        setOdfPortCount(String(portCnt));
+                        setOdfConn(b.connectorType || 'SC/UPC');
+                        setOdfCassetteTotalCap(String(b.cassetteCapacityTotal ?? rafCassettes.reduce((sum, c) => sum + c.capacity, 0)));
+                        setAddOdfModal(true);
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <ActionButton
+                      label="Rafı Sil"
+                      variant="secondary"
+                      onPress={() => {
+                        Alert.alert('ODF Rafını Sil', `"${b.label}" rafı ve içindeki kasetler silinsin mi?`, [
+                          { text: 'Vazgeç', style: 'cancel' },
+                          {
+                            text: 'Sil',
+                            style: 'destructive',
+                            onPress: () => {
+                              mutateWorking({
+                                ...activeEnclosure,
+                                odfBlocks: activeEnclosure.odfBlocks.filter((x) => x.blockGuid !== b.blockGuid),
+                                cassettes: activeEnclosure.cassettes.filter((c) => c.odfBlockGuid !== b.blockGuid),
+                              });
+                              setInspectedOdfBlockGuid(null);
+                            },
+                          },
+                        ]);
+                      }}
+                    />
+                  </View>
+                </View>
+              </View>
+            );
+          })()}
         </View>
       </Modal>
 
@@ -4794,4 +5097,66 @@ const styles = StyleSheet.create({
   modalCard: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 10 },
   modalTitle: { fontSize: 15.5, fontWeight: '800' },
   input: { height: 42, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, fontSize: 13.5 },
+  odfFloatTopRow: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    zIndex: 20,
+  },
+  odfFloatPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    elevation: 4,
+  },
+  odfPhotoDrawer: {
+    position: 'absolute',
+    top: 50,
+    left: 10,
+    right: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+    elevation: 7,
+    zIndex: 25,
+  },
+  odfBottomHint: {
+    position: 'absolute',
+    left: 12,
+    bottom: 22,
+    maxWidth: '62%',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    elevation: 3,
+    zIndex: 15,
+  },
+  odfSpeedDialWrap: {
+    position: 'absolute',
+    right: 14,
+    bottom: 16,
+    alignItems: 'flex-end',
+    zIndex: 30,
+  },
+  speedDialPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    elevation: 6,
+  },
 });

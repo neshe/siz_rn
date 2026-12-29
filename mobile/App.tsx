@@ -368,71 +368,23 @@ const SizShell: React.FC = () => {
         ) : null}
       </View>
 
-      {/* Body: Tablet = Left Navigation Rail + Content; Phone = Content + Bottom Nav Bar */}
+      {/* Body: Full-width content on both Phone & Tablet (tabs always at bottom) */}
       <View style={styles.bodyRow}>
-        {isWideLayout ? (
-          <View
-            style={[
-              styles.navRail,
-              {
-                width: isExtraWide ? 184 : 86,
-                backgroundColor: colors.surface,
-                borderRightColor: colors.outline,
-                paddingBottom: insets.bottom + 12,
-              },
-            ]}
-          >
-            {visibleTabs.map((tab) => {
-              const active = tab.id === selectedTab;
-              return (
-                <TouchableOpacity
-                  key={tab.id}
-                  activeOpacity={0.75}
-                  onPress={() => setSelectedTab(tab.id)}
-                  style={[
-                    styles.railItem,
-                    isExtraWide && styles.railItemWide,
-                    active && { backgroundColor: colors.primaryContainer },
-                  ]}
-                >
-                  <MaterialIcons
-                    name={tab.icon}
-                    size={22}
-                    color={active ? colors.onPrimaryContainer : colors.onSurfaceVariant}
-                  />
-                  <Text
-                    style={[
-                      styles.railLabel,
-                      {
-                        color: active ? colors.onPrimaryContainer : colors.onSurfaceVariant,
-                      },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {tab.navLabelTr}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : null}
-
-        <View style={[styles.screenHost, isWideLayout && { paddingBottom: insets.bottom }]}>
-          {renderScreen()}
-        </View>
+        <View style={styles.screenHost}>{renderScreen()}</View>
       </View>
 
-      {!isWideLayout ? (
-        <View
-          style={[
-            styles.bottomBar,
-            {
-              backgroundColor: colors.surface,
-              borderTopColor: colors.outline,
-              paddingBottom: Math.max(insets.bottom, 12),
-            },
-          ]}
-        >
+      {/* Always-Bottom Navigation Bar (centered compact max 560px on tablets) */}
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.outline,
+            paddingBottom: Math.max(insets.bottom, 10),
+          },
+        ]}
+      >
+        <View style={[styles.bottomBarInner, isWideLayout && styles.bottomBarInnerTablet]}>
           {visibleTabs.map((tab) => {
             const active = tab.id === selectedTab;
             return (
@@ -467,7 +419,7 @@ const SizShell: React.FC = () => {
             );
           })}
         </View>
-      ) : null}
+      </View>
 
       {/* App Logo Account & Logout Menu */}
       <Modal
@@ -911,9 +863,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   bottomBar: {
-    flexDirection: 'row',
+    alignItems: 'center',
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 6,
+  },
+  bottomBarInner: {
+    width: '100%',
+    flexDirection: 'row',
+  },
+  bottomBarInnerTablet: {
+    maxWidth: 560,
   },
   bottomItem: {
     flex: 1,
