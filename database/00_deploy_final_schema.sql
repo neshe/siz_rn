@@ -276,6 +276,7 @@ BEGIN
                 TASK_TYPE_CODE           VARCHAR2(50) NULL,
                 TASK_NAME                VARCHAR2(160) NULL,
                 ORG_UNIT_ID              NUMBER(19) NULL,
+                SCOPE_TYPE               NUMBER(2) NULL,
                 DYNAMIC_VALUES_JSON      CLOB NULL,
                 LEVEL1_ITEM_ID           NUMBER(19) NULL,
                 LEVEL2_ITEM_ID           NUMBER(19) NULL,
@@ -1030,6 +1031,7 @@ BEGIN
                 LONGITUDE         NUMBER(10, 7) NULL,
                 GEOMETRY_WKT      CLOB          NULL,
                 ORG_UNIT_ID       NUMBER(19)    NULL,
+                SCOPE_TYPE        NUMBER(2)     NULL,
                 USERNAME          VARCHAR2(100) NOT NULL,
                 NOTES             CLOB          NULL,
                 IS_DELETED        NUMBER(1)     DEFAULT 0 NOT NULL,
@@ -1310,8 +1312,138 @@ COMMIT;
 -- =============================================================================
 -- PART 4: FINAL PL/SQL PACKAGE (PKG_FIELD_TRACK)
 -- =============================================================================
--- 5. Update PKG_FIELD_TRACK Specification (adds UPDATE_RECORD_STATUS, status/days filtering, CanChangeRecordStatus)
+-- Includes Migration 28 Corporate RBAC (GISMASTER + WEB_REPORT) & CHECK_USER_ACCESS
+-- 2. Seed ROTA Roles into WEB_REPORT.TTROLE (ID range: 89901..89906)
+-- -----------------------------------------------------------------------------
+MERGE INTO WEB_REPORT.TTROLE t USING (
+    SELECT 89901 AS ID, 'ROTA_ADMIN'           AS NAME FROM DUAL UNION ALL
+    SELECT 89902,       'ROTA_BOLGE_MUDURU'           FROM DUAL UNION ALL
+    SELECT 89903,       'ROTA_IL_MUDURU'              FROM DUAL UNION ALL
+    SELECT 89904,       'ROTA_MUDURLUK_MUDURU'        FROM DUAL UNION ALL
+    SELECT 89905,       'ROTA_SAHA_EKIBI'             FROM DUAL UNION ALL
+    SELECT 89906,       'ROTA_FIBER_TECH'             FROM DUAL
+) s ON (t.ID = s.ID)
+WHEN MATCHED THEN
+    UPDATE SET t.NAME = s.NAME
+WHEN NOT MATCHED THEN
+    INSERT (ID, NAME) VALUES (s.ID, s.NAME);
+
+-- -----------------------------------------------------------------------------
+-- 3. Seed ROTA Modules (RESOURCETYPEID=1) & Tasks (RESOURCETYPEID=2)
+--    into WEB_REPORT.TTRESOURCE (ID range: 89901..89916)
+-- -----------------------------------------------------------------------------
+MERGE INTO WEB_REPORT.TTRESOURCE t USING (
+    -- App Modules (RESOURCETYPEID = 1)
+    SELECT 89901 AS ID, 'ROTA Saha Kayıtları'            AS NAME, 'Harita ve Saha Kayıt Modülü'    AS DESCRIPTION, 1 AS RESOURCETYPEID, 10 AS RESOURCEORDER, 'ROTA_FIELD_RECORD'   AS NAME_IN_APP, 'map'           AS ICONPATH FROM DUAL UNION ALL
+    SELECT 89902,       'ROTA Fiber Ek ve ODF',                   'Fiber Ek Kutusu ve OFDC/OFSD',                  1,                   20,                  'ROTA_FIBER',                          'cable'                     FROM DUAL UNION ALL
+    SELECT 89903,       'ROTA Test Sekmeleri (GNSS/Ağ)',          'GNSS ve Ağ Kalitesi Sekmeleri',                 1,                   30,                  'ROTA_DEBUG_TABS',                     'satellite-alt'             FROM DUAL UNION ALL
+    SELECT 89904,       'ROTA Yönetim Paneli',                    'ROTA Konfigürasyon ve Yönetim',                 1,                   40,                  'ROTA_ADMIN',                          'tune'                      FROM DUAL UNION ALL
+    -- Dynamic Tasks (RESOURCETYPEID = 2, NAME_IN_APP = ROTA.TASK_DEFINITION.CODE)
+    SELECT 89911,       'Altyapı Arıza İş Emri',                  'ROTA Görev: TASK_INFRA_FAULT',                  2,                  110,                  'TASK_INFRA_FAULT',                    'build'                     FROM DUAL UNION ALL
+    SELECT 89912,       'Saha Dolabı Denetimi',                   'ROTA Görev: TASK_CABINET_AUDIT',                2,                  120,                  'TASK_CABINET_AUDIT',                  'inventory'                 FROM DUAL UNION ALL
+    SELECT 89913,       'Hızlı Saha Bilgi Girişi',                'ROTA Görev: TASK_QUICK_INFO',                   2,                  130,                  'TASK_QUICK_INFO',                     'info'                      FROM DUAL UNION ALL
+    SELECT 89914,       'Kablo Hattı Güvenlik Denetimi',          'ROTA Görev: TASK_CABLE_AUDIT',                  2,                  140,                  'TASK_CABLE_AUDIT',                    'cable'                     FROM DUAL UNION ALL
+    SELECT 89915,       'Direk Boyama / Bakım Formu',             'ROTA Görev: TASK_POLE_MAINT',                   2,                  150,                  'TASK_POLE_MAINT',                     'engineering'               FROM DUAL UNION ALL
+    SELECT 89916,       'Vatandaş / Saha Bildirimi',              'ROTA Görev: TASK_CITIZEN_REPORT',               2,                  160,                  'TASK_CITIZEN_REPORT',                 'campaign'                  FROM DUAL
+) s ON (t.ID = s.ID AND t.RESOURCETYPEID = s.RESOURCETYPEID)
+WHEN MATCHED THEN
+    UPDATE SET
+        t.NAME          = s.NAME,
+        t.DESCRIPTION   = s.DESCRIPTION,
+        t.RESOURCEORDER = s.RESOURCEORDER,
+        t.NAME_IN_APP   = s.NAME_IN_APP,
+        t.ICONPATH      = s.ICONPATH
+WHEN NOT MATCHED THEN
+    INSERT (ID, NAME, DESCRIPTION, RESOURCETYPEID, RESOURCEORDER, NAME_IN_APP, ICONPATH)
+    VALUES (s.ID, s.NAME, s.DESCRIPTION, s.RESOURCETYPEID, s.RESOURCEORDER, s.NAME_IN_APP, s.ICONPATH);
+
+-- -----------------------------------------------------------------------------
+-- 4. Seed Role -> Resource Permission Matrix in WEB_REPORT.TTRESOURCEACTION
+--    APPLICATIONID = 89999
+--    SCOPETYPE: 0:None, 1:Santral, 2:Il, 3:Bolge, 4:Turkiye, 5:Mudurluk
+-- -----------------------------------------------------------------------------
+MERGE INTO WEB_REPORT.TTRESOURCEACTION t USING (
+    -- ROTA_ADMIN (89901): Full access including ROTA_FIBER & ROTA_DEBUG_TABS + all 6 tasks
+    SELECT 89901 AS ROLEID, 89901 AS RESOURCEID, 1 AS READTT, 1 AS INSERTT, 1 AS UPDATETT, 1 AS DELETETT, 1 AS APPROVAL, 4 AS SCOPETYPE, 89999 AS APPLICATIONID FROM DUAL UNION ALL
+    SELECT 89901,           89902,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89903,               1,           0,            0,             0,             0,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89904,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89911,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89912,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89913,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89914,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89915,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    SELECT 89901,           89916,               1,           1,            1,             1,             1,             4,              89999                FROM DUAL UNION ALL
+    -- ROTA_BOLGE_MUDURU (89902): Scope=Bolge (3), view/delete/approve in scope + Fiber + all 6 tasks
+    SELECT 89902,           89901,               1,           1,            1,             1,             1,             3,              89999                FROM DUAL UNION ALL
+    SELECT 89902,           89902,               1,           1,            1,             0,             0,             3,              89999                FROM DUAL UNION ALL
+    SELECT 89902,           89911,               1,           1,            1,             0,             0,             3,              89999                FROM DUAL UNION ALL
+    SELECT 89902,           89912,               1,           1,            1,             0,             0,             3,              89999                FROM DUAL UNION ALL
+    SELECT 89902,           89913,               1,           1,            1,             0,             0,             3,              89999                FROM DUAL UNION ALL
+    SELECT 89902,           89914,               1,           1,            1,             0,             0,             3,              89999                FROM DUAL UNION ALL
+    SELECT 89902,           89915,               1,           1,            1,             0,             0,             3,              89999                FROM DUAL UNION ALL
+    SELECT 89902,           89916,               1,           1,            1,             0,             0,             3,              89999                FROM DUAL UNION ALL
+    -- ROTA_IL_MUDURU (89903): Scope=Il (2), view/approve in scope + Fiber + 4 tasks
+    SELECT 89903,           89901,               1,           1,            1,             0,             1,             2,              89999                FROM DUAL UNION ALL
+    SELECT 89903,           89902,               1,           1,            1,             0,             0,             2,              89999                FROM DUAL UNION ALL
+    SELECT 89903,           89911,               1,           1,            1,             0,             0,             2,              89999                FROM DUAL UNION ALL
+    SELECT 89903,           89913,               1,           1,            1,             0,             0,             2,              89999                FROM DUAL UNION ALL
+    SELECT 89903,           89915,               1,           1,            1,             0,             0,             2,              89999                FROM DUAL UNION ALL
+    SELECT 89903,           89916,               1,           1,            1,             0,             0,             2,              89999                FROM DUAL UNION ALL
+    -- ROTA_MUDURLUK_MUDURU (89904): Scope=Mudurluk (5), view/approve in scope + 4 tasks
+    SELECT 89904,           89901,               1,           1,            1,             0,             1,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89904,           89911,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89904,           89913,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89904,           89915,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89904,           89916,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    -- ROTA_SAHA_EKIBI (89905): Scope=Mudurluk (5), own records + 4 tasks
+    SELECT 89905,           89901,               0,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89905,           89912,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89905,           89913,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89905,           89914,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    SELECT 89905,           89916,               1,           1,            1,             0,             0,             5,              89999                FROM DUAL UNION ALL
+    -- ROTA_FIBER_TECH (89906): Dedicated Fiber module access (add-on role)
+    SELECT 89906,           89902,               1,           1,            1,             1,             0,             4,              89999                FROM DUAL
+) s ON (
+    t.ROLEID = s.ROLEID
+    AND t.RESOURCEID = s.RESOURCEID
+    AND t.APPLICATIONID = s.APPLICATIONID
+    AND t.SCOPETYPE = s.SCOPETYPE
+)
+WHEN MATCHED THEN
+    UPDATE SET
+        t.READTT   = s.READTT,
+        t.INSERTT  = s.INSERTT,
+        t.UPDATETT = s.UPDATETT,
+        t.DELETETT = s.DELETETT,
+        t.APPROVAL = s.APPROVAL
+WHEN NOT MATCHED THEN
+    INSERT (ROLEID, RESOURCEID, READTT, INSERTT, EXECUTETT, EXPORT, APPROVAL, PRM1, PRM2, PRM3, UPDATETT, DELETETT, SCOPETYPE, APPLICATIONID)
+    VALUES (s.ROLEID, s.RESOURCEID, s.READTT, s.INSERTT, 0, 0, s.APPROVAL, 0, 0, 0, s.UPDATETT, s.DELETETT, s.SCOPETYPE, s.APPLICATIONID);
+
+-- -----------------------------------------------------------------------------
+-- 5. Assign Admin Users (184575, 184844, 062850) to ROTA_ADMIN (89901)
+--    in WEB_REPORT.TTUSERROLE with SCOPETYPE = 4 (Turkiye), SUBID = 0
+-- -----------------------------------------------------------------------------
+MERGE INTO WEB_REPORT.TTUSERROLE t USING (
+    SELECT u.ID AS USERID, 89901 AS ROLEID, 0 AS SUBID, 4 AS SCOPETYPE
+    FROM GISMASTER.USER_DEFINITIONS u
+    WHERE TRIM(u.IDENTITY) IN ('184575', '184844', '062850')
+) s ON (t.USERID = s.USERID AND t.ROLEID = s.ROLEID)
+WHEN MATCHED THEN
+    UPDATE SET t.SUBID = s.SUBID, t.SCOPETYPE = s.SCOPETYPE
+WHEN NOT MATCHED THEN
+    INSERT (USERID, ROLEID, SUBID, SCOPETYPE)
+    VALUES (s.USERID, s.ROLEID, s.SUBID, s.SCOPETYPE);
+
+COMMIT;
+
+-- -----------------------------------------------------------------------------
+-- 6. Upgrade ROTA.PKG_FIELD_TRACK with Centralized CHECK_USER_ACCESS
+--    (Reads GISMASTER.USER_DEFINITIONS, CITY_ATTRIBUTES, WEB_REPORT.TT* & MUDURLUK_LISTE)
+-- -----------------------------------------------------------------------------
 CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
+    c_app_id CONSTANT NUMBER := 89999;
 
     FUNCTION FORMAT_DROPDOWN_PATH_LABEL (
         p_dropdown_path_json IN CLOB,
@@ -1324,6 +1456,36 @@ CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
         p_lat2 IN NUMBER,
         p_lon2 IN NUMBER
     ) RETURN NUMBER DETERMINISTIC;
+
+    -- Evaluates whether a record's (p_rec_scope_type, p_rec_sub_id) falls inside
+    -- the user's corporate geographic scope (Turkiye=4 > Bolge=3 > Il=2 > Mudurluk=5).
+    FUNCTION IS_SCOPE_MATCH (
+        p_user_scope_type IN NUMBER,
+        p_user_sub_id     IN NUMBER,
+        p_rec_scope_type  IN NUMBER,
+        p_rec_sub_id      IN NUMBER
+    ) RETURN NUMBER;
+
+    -- Centralized Corporate RBAC Check (Single Source of Truth for Auth + API)
+    PROCEDURE CHECK_USER_ACCESS (
+        p_username          IN  VARCHAR2,
+        o_is_allowed        OUT NUMBER,
+        o_deny_reason       OUT VARCHAR2,
+        o_user_id           OUT NUMBER,
+        o_display_name      OUT VARCHAR2,
+        o_role_id           OUT NUMBER,
+        o_role_code         OUT VARCHAR2,
+        o_role_name         OUT VARCHAR2,
+        o_scope_type        OUT NUMBER,
+        o_scope_type_name   OUT VARCHAR2,
+        o_sub_id            OUT NUMBER,
+        o_scope_name        OUT VARCHAR2,
+        o_can_view_all      OUT NUMBER,
+        o_can_delete_any    OUT NUMBER,
+        o_can_change_status OUT NUMBER,
+        o_can_access_fiber  OUT NUMBER,
+        o_show_debug_tabs   OUT NUMBER
+    );
 
     PROCEDURE GET_NEARBY_RECORDS (
         p_username      IN  VARCHAR2,
@@ -1341,12 +1503,11 @@ CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
         o_owner_username OUT VARCHAR2
     );
 
-    -- Update business RECORD_STATUS (requires ROLE.CAN_CHANGE_RECORD_STATUS = 1 + org scope)
     PROCEDURE UPDATE_RECORD_STATUS (
         p_record_guid   IN  VARCHAR2,
         p_username      IN  VARCHAR2,
         p_record_status IN  VARCHAR2,
-        o_status        OUT VARCHAR2 -- 'UPDATED' | 'FORBIDDEN' | 'NOT_FOUND' | 'INVALID_STATUS'
+        o_status        OUT VARCHAR2
     );
 
     PROCEDURE VERIFY_SMS_OTP (
@@ -1388,11 +1549,9 @@ CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
         o_mode                OUT VARCHAR2,
         o_message             OUT VARCHAR2
     );
-
 END PKG_FIELD_TRACK;
 /
 
--- 6. Update PKG_FIELD_TRACK Body
 CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
 
     FUNCTION FORMAT_DROPDOWN_PATH_LABEL (
@@ -1415,19 +1574,16 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 ) jt
                 WHERE jt.item_name IS NOT NULL;
             EXCEPTION
-                WHEN OTHERS THEN
-                    v_label := NULL;
+                WHEN OTHERS THEN v_label := NULL;
             END;
         END IF;
 
         IF v_label IS NOT NULL AND LENGTH(TRIM(v_label)) > 0 THEN
             RETURN v_label;
         END IF;
-
         IF p_task_name IS NOT NULL AND LENGTH(TRIM(p_task_name)) > 0 THEN
             RETURN TRIM(p_task_name);
         END IF;
-
         RETURN 'Kayıt';
     END FORMAT_DROPDOWN_PATH_LABEL;
 
@@ -1454,6 +1610,238 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         RETURN c_earth * 2.0 * ATAN2(SQRT(v_a), SQRT(1.0 - v_a));
     END HAVERSINE_METERS;
 
+    FUNCTION IS_SCOPE_MATCH (
+        p_user_scope_type IN NUMBER,
+        p_user_sub_id     IN NUMBER,
+        p_rec_scope_type  IN NUMBER,
+        p_rec_sub_id      IN NUMBER
+    ) RETURN NUMBER IS
+        v_cnt NUMBER := 0;
+    BEGIN
+        -- Turkiye (4) sees everything
+        IF NVL(p_user_scope_type, 0) = 4 THEN
+            RETURN 1;
+        END IF;
+        -- Legacy/unscoped record visible only to Turkiye
+        IF p_rec_sub_id IS NULL THEN
+            RETURN 0;
+        END IF;
+        -- Exact match on same scope level
+        IF NVL(p_rec_scope_type, p_user_scope_type) = p_user_scope_type AND p_rec_sub_id = p_user_sub_id THEN
+            RETURN 1;
+        END IF;
+
+        -- Bolge (3): SUBID = COUNTY_ID -> covers all CITY_IDs in COUNTY_ID + all MUDURLUK_IDs in those cities
+        IF p_user_scope_type = 3 THEN
+            IF NVL(p_rec_scope_type, 2) = 2 THEN
+                SELECT COUNT(*) INTO v_cnt
+                FROM GISMASTER.CITY_ATTRIBUTES ca
+                WHERE ca.COUNTY_ID = p_user_sub_id
+                  AND ca.CITY_ID = p_rec_sub_id;
+                IF v_cnt > 0 THEN RETURN 1; END IF;
+            END IF;
+            IF NVL(p_rec_scope_type, 5) = 5 THEN
+                SELECT COUNT(*) INTO v_cnt
+                FROM WEB_REPORT.MUDURLUK_LISTE m
+                INNER JOIN GISMASTER.CITY_ATTRIBUTES ca
+                    ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+                WHERE ca.COUNTY_ID = p_user_sub_id
+                  AND m.MUDURLUK_ID = p_rec_sub_id;
+                IF v_cnt > 0 THEN RETURN 1; END IF;
+            END IF;
+        END IF;
+
+        -- Il (2): SUBID = CITY_ID -> covers that CITY_ID + all MUDURLUK_IDs in that city
+        IF p_user_scope_type = 2 THEN
+            IF NVL(p_rec_scope_type, 5) = 5 THEN
+                SELECT COUNT(*) INTO v_cnt
+                FROM WEB_REPORT.MUDURLUK_LISTE m
+                INNER JOIN GISMASTER.CITY_ATTRIBUTES ca
+                    ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+                WHERE ca.CITY_ID = p_user_sub_id
+                  AND m.MUDURLUK_ID = p_rec_sub_id;
+                IF v_cnt > 0 THEN RETURN 1; END IF;
+            END IF;
+        END IF;
+
+        RETURN 0;
+    END IS_SCOPE_MATCH;
+
+    PROCEDURE CHECK_USER_ACCESS (
+        p_username          IN  VARCHAR2,
+        o_is_allowed        OUT NUMBER,
+        o_deny_reason       OUT VARCHAR2,
+        o_user_id           OUT NUMBER,
+        o_display_name      OUT VARCHAR2,
+        o_role_id           OUT NUMBER,
+        o_role_code         OUT VARCHAR2,
+        o_role_name         OUT VARCHAR2,
+        o_scope_type        OUT NUMBER,
+        o_scope_type_name   OUT VARCHAR2,
+        o_sub_id            OUT NUMBER,
+        o_scope_name        OUT VARCHAR2,
+        o_can_view_all      OUT NUMBER,
+        o_can_delete_any    OUT NUMBER,
+        o_can_change_status OUT NUMBER,
+        o_can_access_fiber  OUT NUMBER,
+        o_show_debug_tabs   OUT NUMBER
+    ) IS
+        v_user      VARCHAR2(100) := TRIM(NVL(p_username, ''));
+        v_acc_state NUMBER;
+        v_role_cnt  NUMBER := 0;
+    BEGIN
+        o_is_allowed        := 0;
+        o_deny_reason       := NULL;
+        o_user_id           := NULL;
+        o_display_name      := v_user;
+        o_role_id           := NULL;
+        o_role_code         := 'NONE';
+        o_role_name         := 'Yetkisiz';
+        o_scope_type        := 0;
+        o_scope_type_name   := 'NONE';
+        o_sub_id            := 0;
+        o_scope_name        := 'Tanımsız';
+        o_can_view_all      := 0;
+        o_can_delete_any    := 0;
+        o_can_change_status := 0;
+        o_can_access_fiber  := 0;
+        o_show_debug_tabs   := 0;
+
+        IF v_user IS NULL THEN
+            o_deny_reason := 'Geçersiz kullanıcı sicil bilgisi.';
+            RETURN;
+        END IF;
+
+        -- 1. Verify user exists in GISMASTER.USER_DEFINITIONS and ACC_STATE = 0 (Aktif)
+        BEGIN
+            SELECT u.ID, TRIM(u.NAME || ' ' || u.SURNAME), NVL(u.ACC_STATE, 0)
+            INTO o_user_id, o_display_name, v_acc_state
+            FROM GISMASTER.USER_DEFINITIONS u
+            WHERE UPPER(TRIM(u.IDENTITY)) = UPPER(v_user)
+            FETCH FIRST 1 ROWS ONLY;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN
+                o_deny_reason := 'Kullanıcı kurumsal sistemde (USER_DEFINITIONS) tanımlı değil.';
+                RETURN;
+        END;
+
+        IF v_acc_state <> 0 THEN
+            o_deny_reason := 'Kullanıcı hesabı pasif durumda (ACC_STATE=' || v_acc_state || ').';
+            RETURN;
+        END IF;
+
+        -- 2. Verify user has at least 1 active ROTA role (APPLICATIONID = 89999)
+        SELECT COUNT(DISTINCT ur.ROLEID)
+        INTO v_role_cnt
+        FROM WEB_REPORT.TTUSERROLE ur
+        INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+            ON ra.ROLEID = ur.ROLEID
+           AND ra.APPLICATIONID = c_app_id
+        WHERE ur.USERID = o_user_id;
+
+        IF v_role_cnt = 0 THEN
+            o_deny_reason := 'ROTA uygulaması için tanımlı rolünüz bulunmamaktadır. Yönetici ile iletişime geçin.';
+            RETURN;
+        END IF;
+
+        -- 3. Resolve primary role & widest geographic scope (Turkiye=4 > Bolge=3 > Il=2 > Mudurluk=5 > Santral=1)
+        SELECT ROLEID, ROLENAME, NVL(SCOPETYPE, 0), NVL(SUBID, 0)
+        INTO o_role_id, o_role_name, o_scope_type, o_sub_id
+        FROM (
+            SELECT
+                ur.ROLEID,
+                r.NAME AS ROLENAME,
+                NVL(ur.SCOPETYPE, 0) AS SCOPETYPE,
+                NVL(ur.SUBID, 0)     AS SUBID,
+                CASE NVL(ur.SCOPETYPE, 0)
+                    WHEN 4 THEN 1
+                    WHEN 3 THEN 2
+                    WHEN 2 THEN 3
+                    WHEN 5 THEN 4
+                    WHEN 1 THEN 5
+                    ELSE 9
+                END AS scope_rank
+            FROM WEB_REPORT.TTUSERROLE ur
+            INNER JOIN WEB_REPORT.TTROLE r ON r.ID = ur.ROLEID
+            WHERE ur.USERID = o_user_id
+              AND EXISTS (
+                  SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION ra
+                  WHERE ra.ROLEID = ur.ROLEID AND ra.APPLICATIONID = c_app_id
+              )
+            ORDER BY scope_rank ASC, ur.ROLEID ASC
+        )
+        WHERE ROWNUM = 1;
+
+        o_role_code := UPPER(TRIM(o_role_name));
+
+        -- 4. Aggregate module permissions across ALL of user's ROTA roles
+        SELECT
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.READTT   ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.DELETETT ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.APPROVAL ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.READTT   ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_DEBUG_TABS'   THEN ra.READTT   ELSE 0 END), 0)
+        INTO
+            o_can_view_all,
+            o_can_delete_any,
+            o_can_change_status,
+            o_can_access_fiber,
+            o_show_debug_tabs
+        FROM WEB_REPORT.TTUSERROLE ur
+        INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+            ON ra.ROLEID = ur.ROLEID
+           AND ra.APPLICATIONID = c_app_id
+        INNER JOIN WEB_REPORT.TTRESOURCE res
+            ON res.ID = ra.RESOURCEID
+           AND res.RESOURCETYPEID = 1
+        WHERE ur.USERID = o_user_id;
+
+        -- 5. Resolve human-readable scope label from corporate geography tables
+        o_scope_type_name := CASE o_scope_type
+            WHEN 4 THEN 'GENEL'
+            WHEN 3 THEN 'BOLGE'
+            WHEN 2 THEN 'IL'
+            WHEN 5 THEN 'MUDURLUK'
+            WHEN 1 THEN 'SANTRAL'
+            ELSE 'NONE'
+        END;
+
+        IF o_scope_type = 4 THEN
+            o_scope_name := 'Türkiye (Genel)';
+        ELSIF o_scope_type = 3 THEN
+            BEGIN
+                SELECT NVL(MAX(ca.COUNTY_NAME), 'Bölge #' || o_sub_id)
+                INTO o_scope_name
+                FROM GISMASTER.CITY_ATTRIBUTES ca
+                WHERE ca.COUNTY_ID = o_sub_id;
+            EXCEPTION WHEN OTHERS THEN
+                o_scope_name := 'Bölge #' || o_sub_id;
+            END;
+        ELSIF o_scope_type = 2 THEN
+            BEGIN
+                SELECT NVL(MAX(ca.CITY_NAME), 'İl #' || o_sub_id)
+                INTO o_scope_name
+                FROM GISMASTER.CITY_ATTRIBUTES ca
+                WHERE ca.CITY_ID = o_sub_id;
+            EXCEPTION WHEN OTHERS THEN
+                o_scope_name := 'İl #' || o_sub_id;
+            END;
+        ELSIF o_scope_type = 5 THEN
+            BEGIN
+                SELECT NVL(MAX(m.MUDURLUK), 'Müdürlük #' || o_sub_id)
+                INTO o_scope_name
+                FROM WEB_REPORT.MUDURLUK_LISTE m
+                WHERE m.MUDURLUK_ID = o_sub_id;
+            EXCEPTION WHEN OTHERS THEN
+                o_scope_name := 'Müdürlük #' || o_sub_id;
+            END;
+        ELSE
+            o_scope_name := 'Kapsam #' || o_sub_id;
+        END IF;
+
+        o_is_allowed := 1;
+    END CHECK_USER_ACCESS;
+
     PROCEDURE GET_NEARBY_RECORDS (
         p_username      IN  VARCHAR2,
         p_latitude      IN  NUMBER,
@@ -1462,11 +1850,23 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         p_limit         IN  NUMBER DEFAULT 200,
         o_records       OUT SYS_REFCURSOR
     ) IS
-        v_user           VARCHAR2(100) := NVL(NULLIF(TRIM(p_username), ''), 'TEST_USER');
-        v_has_scope      NUMBER := 0;
+        v_user           VARCHAR2(100) := TRIM(NVL(p_username, ''));
+        v_is_allowed     NUMBER := 0;
+        v_deny_reason    VARCHAR2(400);
+        v_user_id        NUMBER;
+        v_display_name   VARCHAR2(200);
         v_role_id        NUMBER;
-        v_org_unit_id    NUMBER;
-        v_can_view_all   NUMBER := 1;
+        v_role_code      VARCHAR2(100);
+        v_role_name      VARCHAR2(200);
+        v_scope_type     NUMBER := 0;
+        v_scope_type_nm  VARCHAR2(30);
+        v_sub_id         NUMBER := 0;
+        v_scope_name     VARCHAR2(200);
+        v_can_view_all   NUMBER := 0;
+        v_can_del_any    NUMBER := 0;
+        v_can_chg_stat   NUMBER := 0;
+        v_can_fiber      NUMBER := 0;
+        v_show_debug     NUMBER := 0;
         v_has_center     NUMBER := 0;
         v_min_lat        NUMBER := -90;
         v_max_lat        NUMBER := 90;
@@ -1478,32 +1878,21 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         v_limit          NUMBER := LEAST(500, GREATEST(1, NVL(p_limit, 200)));
         v_days_window    NUMBER := 30;
     BEGIN
-        -- Read MAP_NEARBY_DAYS_WINDOW from APP_CONFIG (0 = unlimited, default 30 days)
         BEGIN
             SELECT NVL(TO_NUMBER(TRIM(CONFIG_VALUE)), 30)
             INTO v_days_window
             FROM APP_CONFIG
             WHERE CONFIG_KEY = 'MAP_NEARBY_DAYS_WINDOW';
-        EXCEPTION
-            WHEN OTHERS THEN
-                v_days_window := 30;
+        EXCEPTION WHEN OTHERS THEN
+            v_days_window := 30;
         END;
 
-        BEGIN
-            SELECT r.ID, o.ID, r.CAN_VIEW_ALL_IN_SCOPE
-            INTO v_role_id, v_org_unit_id, v_can_view_all
-            FROM USER_ROLE_SCOPE urs
-            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
-            WHERE UPPER(urs.USERNAME) = UPPER(v_user)
-              AND urs.IS_ACTIVE = 1
-            FETCH FIRST 1 ROWS ONLY;
-            v_has_scope := 1;
-        EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                v_has_scope := 0;
-                v_can_view_all := 1;
-        END;
+        CHECK_USER_ACCESS(
+            v_user, v_is_allowed, v_deny_reason, v_user_id, v_display_name,
+            v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
+            v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
+            v_can_chg_stat, v_can_fiber, v_show_debug
+        );
 
         IF p_latitude IS NOT NULL AND p_longitude IS NOT NULL AND NVL(p_radius_meters, 0) > 0 THEN
             v_has_center := 1;
@@ -1517,21 +1906,21 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         END IF;
 
         OPEN o_records FOR
-            WITH allowed_orgs AS (
-                SELECT ID
-                FROM ORG_UNIT
-                WHERE IS_ACTIVE = 1
-                  AND v_has_scope = 1
-                START WITH ID = v_org_unit_id
-                CONNECT BY PRIOR ID = PARENT_ID
-            ),
-            allowed_tasks AS (
-                SELECT DISTINCT TASK_ID
-                FROM TASK_ROLE_ACCESS
-                WHERE v_has_scope = 1
-                  AND ROLE_ID = v_role_id
-                  AND CAN_VIEW = 1
-                  AND (ORG_UNIT_ID IS NULL OR ORG_UNIT_ID = v_org_unit_id)
+            WITH allowed_tasks AS (
+                SELECT DISTINCT td.ID AS TASK_ID
+                FROM TASK_DEFINITION td
+                INNER JOIN WEB_REPORT.TTRESOURCE res
+                    ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE)
+                   AND res.RESOURCETYPEID = 2
+                INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+                    ON ra.RESOURCEID = res.ID
+                   AND ra.APPLICATIONID = c_app_id
+                   AND ra.READTT = 1
+                INNER JOIN WEB_REPORT.TTUSERROLE ur
+                    ON ur.ROLEID = ra.ROLEID
+                   AND ur.USERID = v_user_id
+                WHERE td.IS_ACTIVE = 1
+                  AND v_is_allowed = 1
             ),
             base_rows AS (
                 SELECT
@@ -1574,7 +1963,8 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                     END AS DistanceMeters
                 FROM FIELD_RECORD r
                 LEFT JOIN RECORD_STATUS rs ON rs.CODE = NVL(r.RECORD_STATUS, 'ACIK')
-                WHERE r.IS_DELETED = 0
+                WHERE v_is_allowed = 1
+                  AND r.IS_DELETED = 0
                   AND NVL(rs.INCLUDE_IN_MOBILE_SYNC, 1) = 1
                   AND (v_days_window <= 0 OR r.CAPTURED_AT >= SYSTIMESTAMP - NUMTODSINTERVAL(v_days_window, 'DAY'))
                   AND r.LATITUDE IS NOT NULL
@@ -1585,18 +1975,8 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                         UPPER(r.USERNAME) = UPPER(v_user)
                         OR (
                             v_can_view_all = 1
-                            AND (
-                                v_has_scope = 0
-                                OR NVL(
-                                    r.ORG_UNIT_ID,
-                                    (SELECT urs2.ORG_UNIT_ID FROM USER_ROLE_SCOPE urs2
-                                      WHERE UPPER(urs2.USERNAME) = UPPER(r.USERNAME)
-                                        AND urs2.IS_ACTIVE = 1
-                                      FETCH FIRST 1 ROWS ONLY)
-                                ) IN (SELECT ID FROM allowed_orgs)
-                                OR (r.ORG_UNIT_ID IS NULL AND v_org_unit_id = 1)
-                            )
-                            AND (v_has_scope = 0 OR r.TASK_ID IS NULL OR r.TASK_ID IN (SELECT TASK_ID FROM allowed_tasks))
+                            AND PKG_FIELD_TRACK.IS_SCOPE_MATCH(v_scope_type, v_sub_id, r.SCOPE_TYPE, r.ORG_UNIT_ID) = 1
+                            AND (r.TASK_ID IS NULL OR r.TASK_ID IN (SELECT TASK_ID FROM allowed_tasks))
                         )
                   )
             )
@@ -1616,14 +1996,28 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         o_owner_username OUT VARCHAR2
     ) IS
         v_rec_org_id     NUMBER;
-        v_is_allowed     NUMBER := 0;
-        v_user_org_id    NUMBER;
+        v_rec_scope_type NUMBER;
+        v_is_allowed_del NUMBER := 0;
+        v_usr_allowed    NUMBER := 0;
+        v_deny_reason    VARCHAR2(400);
+        v_user_id        NUMBER;
+        v_display_name   VARCHAR2(200);
+        v_role_id        NUMBER;
+        v_role_code      VARCHAR2(100);
+        v_role_name      VARCHAR2(200);
+        v_scope_type     NUMBER := 0;
+        v_scope_type_nm  VARCHAR2(30);
+        v_sub_id         NUMBER := 0;
+        v_scope_name     VARCHAR2(200);
+        v_can_view_all   NUMBER := 0;
         v_can_del_any    NUMBER := 0;
-        v_in_subtree     NUMBER := 0;
+        v_can_chg_stat   NUMBER := 0;
+        v_can_fiber      NUMBER := 0;
+        v_show_debug     NUMBER := 0;
     BEGIN
         BEGIN
-            SELECT USERNAME, ORG_UNIT_ID
-            INTO o_owner_username, v_rec_org_id
+            SELECT USERNAME, ORG_UNIT_ID, SCOPE_TYPE
+            INTO o_owner_username, v_rec_org_id, v_rec_scope_type
             FROM FIELD_RECORD
             WHERE RECORD_GUID = p_record_guid
               AND IS_DELETED = 0
@@ -1636,42 +2030,21 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         END;
 
         IF UPPER(o_owner_username) = UPPER(NVL(p_username, '')) THEN
-            v_is_allowed := 1;
+            v_is_allowed_del := 1;
         ELSE
-            BEGIN
-                SELECT r.CAN_DELETE_ANY_IN_SCOPE, o.ID
-                INTO v_can_del_any, v_user_org_id
-                FROM USER_ROLE_SCOPE urs
-                INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-                INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
-                WHERE UPPER(urs.USERNAME) = UPPER(NVL(p_username, ''))
-                  AND urs.IS_ACTIVE = 1
-                FETCH FIRST 1 ROWS ONLY;
-
-                IF v_can_del_any = 1 THEN
-                    IF v_rec_org_id IS NULL THEN
-                        v_is_allowed := 1;
-                    ELSE
-                        SELECT COUNT(*)
-                        INTO v_in_subtree
-                        FROM ORG_UNIT
-                        WHERE IS_ACTIVE = 1
-                          AND ID = v_rec_org_id
-                        START WITH ID = v_user_org_id
-                        CONNECT BY PRIOR ID = PARENT_ID;
-
-                        IF v_in_subtree > 0 THEN
-                            v_is_allowed := 1;
-                        END IF;
-                    END IF;
-                END IF;
-            EXCEPTION
-                WHEN NO_DATA_FOUND THEN
-                    v_is_allowed := 0;
-            END;
+            CHECK_USER_ACCESS(
+                p_username, v_usr_allowed, v_deny_reason, v_user_id, v_display_name,
+                v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
+                v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
+                v_can_chg_stat, v_can_fiber, v_show_debug
+            );
+            IF v_usr_allowed = 1 AND v_can_del_any = 1
+               AND IS_SCOPE_MATCH(v_scope_type, v_sub_id, v_rec_scope_type, v_rec_org_id) = 1 THEN
+                v_is_allowed_del := 1;
+            END IF;
         END IF;
 
-        IF v_is_allowed = 0 THEN
+        IF v_is_allowed_del = 0 THEN
             ROLLBACK;
             o_status := 'FORBIDDEN';
             RETURN;
@@ -1695,12 +2068,26 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         p_record_status IN  VARCHAR2,
         o_status        OUT VARCHAR2
     ) IS
-        v_valid_stat   NUMBER := 0;
-        v_rec_org_id   NUMBER;
-        v_can_change   NUMBER := 0;
-        v_user_org_id  NUMBER;
-        v_in_subtree   NUMBER := 0;
-        v_stat_code    VARCHAR2(30) := UPPER(TRIM(NVL(p_record_status, '')));
+        v_valid_stat     NUMBER := 0;
+        v_rec_org_id     NUMBER;
+        v_rec_scope_type NUMBER;
+        v_usr_allowed    NUMBER := 0;
+        v_deny_reason    VARCHAR2(400);
+        v_user_id        NUMBER;
+        v_display_name   VARCHAR2(200);
+        v_role_id        NUMBER;
+        v_role_code      VARCHAR2(100);
+        v_role_name      VARCHAR2(200);
+        v_scope_type     NUMBER := 0;
+        v_scope_type_nm  VARCHAR2(30);
+        v_sub_id         NUMBER := 0;
+        v_scope_name     VARCHAR2(200);
+        v_can_view_all   NUMBER := 0;
+        v_can_del_any    NUMBER := 0;
+        v_can_chg_stat   NUMBER := 0;
+        v_can_fiber      NUMBER := 0;
+        v_show_debug     NUMBER := 0;
+        v_stat_code      VARCHAR2(30) := UPPER(TRIM(NVL(p_record_status, '')));
     BEGIN
         SELECT COUNT(*) INTO v_valid_stat
         FROM RECORD_STATUS
@@ -1712,8 +2099,8 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         END IF;
 
         BEGIN
-            SELECT ORG_UNIT_ID
-            INTO v_rec_org_id
+            SELECT ORG_UNIT_ID, SCOPE_TYPE
+            INTO v_rec_org_id, v_rec_scope_type
             FROM FIELD_RECORD
             WHERE RECORD_GUID = p_record_guid
               AND IS_DELETED = 0
@@ -1724,35 +2111,15 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 RETURN;
         END;
 
-        BEGIN
-            SELECT NVL(r.CAN_CHANGE_RECORD_STATUS, 0), o.ID
-            INTO v_can_change, v_user_org_id
-            FROM USER_ROLE_SCOPE urs
-            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
-            WHERE UPPER(urs.USERNAME) = UPPER(NVL(p_username, ''))
-              AND urs.IS_ACTIVE = 1
-            FETCH FIRST 1 ROWS ONLY;
-        EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                v_can_change := 0;
-        END;
+        CHECK_USER_ACCESS(
+            p_username, v_usr_allowed, v_deny_reason, v_user_id, v_display_name,
+            v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
+            v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
+            v_can_chg_stat, v_can_fiber, v_show_debug
+        );
 
-        IF v_can_change = 1 AND v_rec_org_id IS NOT NULL THEN
-            SELECT COUNT(*)
-            INTO v_in_subtree
-            FROM ORG_UNIT
-            WHERE IS_ACTIVE = 1
-              AND ID = v_rec_org_id
-            START WITH ID = v_user_org_id
-            CONNECT BY PRIOR ID = PARENT_ID;
-
-            IF v_in_subtree = 0 THEN
-                v_can_change := 0;
-            END IF;
-        END IF;
-
-        IF v_can_change = 0 THEN
+        IF v_usr_allowed = 0 OR v_can_chg_stat = 0
+           OR IS_SCOPE_MATCH(v_scope_type, v_sub_id, v_rec_scope_type, v_rec_org_id) = 0 THEN
             ROLLBACK;
             o_status := 'FORBIDDEN';
             RETURN;
@@ -1798,37 +2165,18 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 RETURN;
         END;
 
-        IF v_verified_at IS NOT NULL THEN
-            ROLLBACK;
-            o_status := 'ALREADY_USED';
-            RETURN;
-        END IF;
-
-        IF v_otp_exp < SYSTIMESTAMP THEN
-            ROLLBACK;
-            o_status := 'EXPIRED';
-            RETURN;
-        END IF;
-
-        IF v_attempts >= v_max_att THEN
-            ROLLBACK;
-            o_status := 'TOO_MANY_ATTEMPTS';
-            RETURN;
-        END IF;
+        IF v_verified_at IS NOT NULL THEN ROLLBACK; o_status := 'ALREADY_USED'; RETURN; END IF;
+        IF v_otp_exp < SYSTIMESTAMP THEN ROLLBACK; o_status := 'EXPIRED'; RETURN; END IF;
+        IF v_attempts >= v_max_att THEN ROLLBACK; o_status := 'TOO_MANY_ATTEMPTS'; RETURN; END IF;
 
         IF v_db_hash <> p_otp_hash THEN
-            UPDATE SMS_OTP
-            SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1
-            WHERE OTP_ID = p_otp_id;
+            UPDATE SMS_OTP SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1 WHERE OTP_ID = p_otp_id;
             COMMIT;
             o_status := 'INVALID_CODE';
             RETURN;
         END IF;
 
-        UPDATE SMS_OTP
-        SET VERIFIED_AT = SYSTIMESTAMP
-        WHERE OTP_ID = p_otp_id;
-
+        UPDATE SMS_OTP SET VERIFIED_AT = SYSTIMESTAMP WHERE OTP_ID = p_otp_id;
         o_expires_at := SYSTIMESTAMP + NUMTODSINTERVAL(v_val_hrs, 'HOUR');
 
         INSERT INTO AUTH_SESSION (
@@ -1938,80 +2286,83 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         o_tasks              OUT SYS_REFCURSOR,
         o_fields             OUT SYS_REFCURSOR
     ) IS
-        v_user           VARCHAR2(100) := NVL(NULLIF(TRIM(p_username), ''), 'TEST_USER');
-        v_has_scope      NUMBER := 0;
+        v_user           VARCHAR2(100) := TRIM(NVL(p_username, ''));
+        v_is_allowed     NUMBER := 0;
+        v_deny_reason    VARCHAR2(400);
+        v_user_id        NUMBER;
+        v_display_name   VARCHAR2(200);
         v_role_id        NUMBER;
-        v_role_code      VARCHAR2(50)  := 'ADMIN';
-        v_role_name      VARCHAR2(120) := 'Yönetici (Admin)';
-        v_org_unit_id    NUMBER        := 1;
-        v_org_scope_type VARCHAR2(20)  := 'GENEL';
-        v_org_name       VARCHAR2(150) := 'Genel Merkez';
-        v_can_view_all   NUMBER        := 1;
-        v_can_del_any    NUMBER        := 0;
-        v_can_chg_stat   NUMBER        := 0;
-        v_show_debug     NUMBER        := NULL;
+        v_role_code      VARCHAR2(100);
+        v_role_name      VARCHAR2(200);
+        v_scope_type     NUMBER := 0;
+        v_scope_type_nm  VARCHAR2(30);
+        v_sub_id         NUMBER := 0;
+        v_scope_name     VARCHAR2(200);
+        v_can_view_all   NUMBER := 0;
+        v_can_del_any    NUMBER := 0;
+        v_can_chg_stat   NUMBER := 0;
+        v_can_fiber      NUMBER := 0;
+        v_show_debug     NUMBER := 0;
     BEGIN
-        BEGIN
-            SELECT
-                r.ID, r.CODE, r.NAME, r.CAN_VIEW_ALL_IN_SCOPE, r.CAN_DELETE_ANY_IN_SCOPE,
-                NVL(r.CAN_CHANGE_RECORD_STATUS, 0), r.SHOW_DEBUG_TABS,
-                o.ID, o.SCOPE_TYPE, o.NAME
-            INTO
-                v_role_id, v_role_code, v_role_name, v_can_view_all, v_can_del_any,
-                v_can_chg_stat, v_show_debug,
-                v_org_unit_id, v_org_scope_type, v_org_name
-            FROM USER_ROLE_SCOPE urs
-            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
-            WHERE UPPER(urs.USERNAME) = UPPER(v_user)
-              AND urs.IS_ACTIVE = 1
-            FETCH FIRST 1 ROWS ONLY;
-            v_has_scope := 1;
-        EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                v_has_scope := 0;
-        END;
-
-        BEGIN
-            SELECT SHOW_DEBUG_TABS
-            INTO v_show_debug
-            FROM USER_CONFIG
-            WHERE UPPER(USERNAME) = UPPER(v_user)
-            FETCH FIRST 1 ROWS ONLY;
-        EXCEPTION
-            WHEN NO_DATA_FOUND THEN NULL;
-            WHEN OTHERS THEN NULL;
-        END;
+        CHECK_USER_ACCESS(
+            v_user, v_is_allowed, v_deny_reason, v_user_id, v_display_name,
+            v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
+            v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
+            v_can_chg_stat, v_can_fiber, v_show_debug
+        );
 
         OPEN o_profile FOR
             SELECT
                 v_user           AS Username,
                 v_role_code      AS RoleCode,
                 v_role_name      AS RoleName,
-                v_org_unit_id    AS OrgUnitId,
-                v_org_scope_type AS OrgUnitScopeType,
-                v_org_name       AS OrgUnitName,
+                v_sub_id         AS OrgUnitId,
+                v_scope_type_nm  AS OrgUnitScopeType,
+                v_scope_name     AS OrgUnitName,
                 v_can_view_all   AS CanViewAllInScope,
                 v_can_del_any    AS CanDeleteAnyInScope,
                 v_can_chg_stat   AS CanChangeRecordStatus,
-                v_show_debug     AS ShowDebugTabs
+                v_can_fiber      AS CanAccessFiber,
+                v_show_debug     AS ShowDebugTabs,
+                v_scope_type     AS ScopeType,
+                v_is_allowed     AS IsAllowed
             FROM DUAL;
 
+        -- Expanded corporate geo IDs allowed for this user
         OPEN o_allowed_orgs FOR
-            SELECT ID AS OrgUnitId
-            FROM ORG_UNIT
-            WHERE IS_ACTIVE = 1
-              AND v_has_scope = 1
-            START WITH ID = v_org_unit_id
-            CONNECT BY PRIOR ID = PARENT_ID;
+            SELECT v_sub_id AS OrgUnitId FROM DUAL WHERE v_is_allowed = 1
+            UNION
+            SELECT ca.CITY_ID AS OrgUnitId
+            FROM GISMASTER.CITY_ATTRIBUTES ca
+            WHERE v_is_allowed = 1 AND v_scope_type = 3 AND ca.COUNTY_ID = v_sub_id
+            UNION
+            SELECT m.MUDURLUK_ID AS OrgUnitId
+            FROM WEB_REPORT.MUDURLUK_LISTE m
+            INNER JOIN GISMASTER.CITY_ATTRIBUTES ca
+                ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+            WHERE v_is_allowed = 1
+              AND m.MUDURLUK_ID IS NOT NULL
+              AND (
+                  (v_scope_type = 3 AND ca.COUNTY_ID = v_sub_id)
+                  OR (v_scope_type = 2 AND ca.CITY_ID = v_sub_id)
+              );
 
+        -- Tasks allowed for VIEW via WEB_REPORT.TTRESOURCE (RESOURCETYPEID=2) + TTRESOURCEACTION (READTT=1)
         OPEN o_allowed_view_tasks FOR
-            SELECT DISTINCT TASK_ID AS TaskId
-            FROM TASK_ROLE_ACCESS
-            WHERE v_has_scope = 1
-              AND ROLE_ID = v_role_id
-              AND CAN_VIEW = 1
-              AND (ORG_UNIT_ID IS NULL OR ORG_UNIT_ID = v_org_unit_id);
+            SELECT DISTINCT td.ID AS TaskId
+            FROM TASK_DEFINITION td
+            INNER JOIN WEB_REPORT.TTRESOURCE res
+                ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE)
+               AND res.RESOURCETYPEID = 2
+            INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+                ON ra.RESOURCEID = res.ID
+               AND ra.APPLICATIONID = c_app_id
+               AND ra.READTT = 1
+            INNER JOIN WEB_REPORT.TTUSERROLE ur
+                ON ur.ROLEID = ra.ROLEID
+               AND ur.USERID = v_user_id
+            WHERE td.IS_ACTIVE = 1
+              AND v_is_allowed = 1;
 
         OPEN o_task_types FOR
             SELECT DISTINCT
@@ -2023,24 +2374,27 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 tt.SORT_ORDER AS SortOrder
             FROM TASK_TYPE tt
             WHERE tt.IS_ACTIVE = 1
-              AND (
-                  v_has_scope = 0
-                  OR EXISTS (
-                      SELECT 1
-                      FROM TASK_DEFINITION t
-                      INNER JOIN TASK_ROLE_ACCESS tra
-                          ON tra.TASK_ID = t.ID
-                         AND tra.ROLE_ID = v_role_id
-                         AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = v_org_unit_id)
-                         AND (tra.CAN_CREATE = 1 OR tra.CAN_VIEW = 1)
-                      WHERE t.IS_ACTIVE = 1
-                        AND t.TASK_TYPE_ID = tt.ID
-                  )
+              AND v_is_allowed = 1
+              AND EXISTS (
+                  SELECT 1
+                  FROM TASK_DEFINITION td
+                  INNER JOIN WEB_REPORT.TTRESOURCE res
+                      ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE)
+                     AND res.RESOURCETYPEID = 2
+                  INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+                      ON ra.RESOURCEID = res.ID
+                     AND ra.APPLICATIONID = c_app_id
+                     AND (ra.READTT = 1 OR ra.INSERTT = 1)
+                  INNER JOIN WEB_REPORT.TTUSERROLE ur
+                      ON ur.ROLEID = ra.ROLEID
+                     AND ur.USERID = v_user_id
+                  WHERE td.IS_ACTIVE = 1
+                    AND td.TASK_TYPE_ID = tt.ID
               )
             ORDER BY tt.SORT_ORDER ASC, tt.ID ASC;
 
         OPEN o_tasks FOR
-            SELECT DISTINCT
+            SELECT
                 t.ID               AS Id,
                 t.TASK_TYPE_ID     AS TaskTypeId,
                 tt.CODE            AS TaskTypeCode,
@@ -2053,17 +2407,25 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 t.MIN_PHOTO_COUNT  AS MinPhotoCount,
                 t.SHOW_AMOUNT_COST AS ShowAmountCost,
                 t.SORT_ORDER       AS SortOrder,
-                CASE WHEN v_has_scope = 1 THEN NVL(tra.CAN_CREATE, 1) ELSE 1 END AS CanCreate,
-                CASE WHEN v_has_scope = 1 THEN NVL(tra.CAN_VIEW, 1)   ELSE 1 END AS CanView
+                MAX(ra.INSERTT)    AS CanCreate,
+                MAX(ra.READTT)     AS CanView
             FROM TASK_DEFINITION t
             INNER JOIN TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
-            LEFT JOIN TASK_ROLE_ACCESS tra
-                ON v_has_scope = 1
-               AND tra.TASK_ID = t.ID
-               AND tra.ROLE_ID = v_role_id
-               AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = v_org_unit_id)
+            INNER JOIN WEB_REPORT.TTRESOURCE res
+                ON UPPER(res.NAME_IN_APP) = UPPER(t.CODE)
+               AND res.RESOURCETYPEID = 2
+            INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+                ON ra.RESOURCEID = res.ID
+               AND ra.APPLICATIONID = c_app_id
+               AND ra.INSERTT = 1
+            INNER JOIN WEB_REPORT.TTUSERROLE ur
+                ON ur.ROLEID = ra.ROLEID
+               AND ur.USERID = v_user_id
             WHERE t.IS_ACTIVE = 1
-              AND (v_has_scope = 0 OR (tra.ID IS NOT NULL AND tra.CAN_CREATE = 1))
+              AND v_is_allowed = 1
+            GROUP BY
+                t.ID, t.TASK_TYPE_ID, tt.CODE, tt.NAME, tt.COLOR_HEX, tt.ICON_CODE,
+                t.CODE, t.NAME, t.DESCRIPTION, t.MIN_PHOTO_COUNT, t.SHOW_AMOUNT_COST, t.SORT_ORDER
             ORDER BY t.SORT_ORDER ASC, t.ID ASC;
 
         OPEN o_fields FOR
@@ -2086,17 +2448,21 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 f.MAX_VALUE          AS MaxValue
             FROM TASK_FIELD f
             WHERE f.IS_ACTIVE = 1
+              AND v_is_allowed = 1
               AND f.TASK_ID IN (
                   SELECT t.ID
                   FROM TASK_DEFINITION t
-                  INNER JOIN TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
-                  LEFT JOIN TASK_ROLE_ACCESS tra
-                      ON v_has_scope = 1
-                     AND tra.TASK_ID = t.ID
-                     AND tra.ROLE_ID = v_role_id
-                     AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = v_org_unit_id)
+                  INNER JOIN WEB_REPORT.TTRESOURCE res
+                      ON UPPER(res.NAME_IN_APP) = UPPER(t.CODE)
+                     AND res.RESOURCETYPEID = 2
+                  INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+                      ON ra.RESOURCEID = res.ID
+                     AND ra.APPLICATIONID = c_app_id
+                     AND ra.INSERTT = 1
+                  INNER JOIN WEB_REPORT.TTUSERROLE ur
+                      ON ur.ROLEID = ra.ROLEID
+                     AND ur.USERID = v_user_id
                   WHERE t.IS_ACTIVE = 1
-                    AND (v_has_scope = 0 OR (tra.ID IS NOT NULL AND tra.CAN_CREATE = 1))
               )
             ORDER BY f.TASK_ID ASC, f.SORT_ORDER ASC, f.ID ASC;
     END GET_USER_BOOTSTRAP;
@@ -2115,10 +2481,24 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         v_mode            VARCHAR2(16) := 'WARN';
         v_min_photos      NUMBER := 1;
         v_task_active     NUMBER := 0;
-        v_has_scope       NUMBER := 0;
-        v_can_create      NUMBER := 1;
+        v_task_code       VARCHAR2(60);
+        v_usr_allowed     NUMBER := 0;
+        v_deny_reason     VARCHAR2(400);
+        v_user_id         NUMBER;
+        v_display_name    VARCHAR2(200);
         v_role_id         NUMBER;
-        v_org_unit_id     NUMBER;
+        v_role_code       VARCHAR2(100);
+        v_role_name       VARCHAR2(200);
+        v_scope_type      NUMBER := 0;
+        v_scope_type_nm   VARCHAR2(30);
+        v_sub_id          NUMBER := 0;
+        v_scope_name      VARCHAR2(200);
+        v_can_view_all    NUMBER := 0;
+        v_can_del_any     NUMBER := 0;
+        v_can_chg_stat    NUMBER := 0;
+        v_can_fiber       NUMBER := 0;
+        v_show_debug      NUMBER := 0;
+        v_can_create      NUMBER := 0;
         v_errors          VARCHAR2(3500) := '';
         v_parent_code     VARCHAR2(80);
         v_parent_val      VARCHAR2(1000);
@@ -2155,9 +2535,8 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 WHERE UPPER(jt.f_code) = UPPER(p_code)
                 FETCH FIRST 1 ROWS ONLY;
                 RETURN TRIM(v_res);
-            EXCEPTION
-                WHEN OTHERS THEN
-                    RETURN NULL;
+            EXCEPTION WHEN OTHERS THEN
+                RETURN NULL;
             END;
         END;
     BEGIN
@@ -2166,15 +2545,24 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
             INTO v_mode
             FROM APP_CONFIG
             WHERE CONFIG_KEY = 'SERVER_VALIDATION_MODE';
-            IF v_mode NOT IN ('WARN', 'STRICT') THEN
-                v_mode := 'WARN';
-            END IF;
-        EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                v_mode := 'WARN';
+            IF v_mode NOT IN ('WARN', 'STRICT') THEN v_mode := 'WARN'; END IF;
+        EXCEPTION WHEN NO_DATA_FOUND THEN
+            v_mode := 'WARN';
         END;
 
         o_mode := v_mode;
+
+        CHECK_USER_ACCESS(
+            p_username, v_usr_allowed, v_deny_reason, v_user_id, v_display_name,
+            v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
+            v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
+            v_can_chg_stat, v_can_fiber, v_show_debug
+        );
+        IF v_usr_allowed = 0 THEN
+            o_is_valid := 0;
+            o_message := NVL(v_deny_reason, 'ROTA erişim yetkisi yok.');
+            RETURN;
+        END IF;
 
         IF p_task_id IS NULL OR p_task_id <= 0 THEN
             o_is_valid := 1;
@@ -2183,8 +2571,8 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         END IF;
 
         BEGIN
-            SELECT MIN_PHOTO_COUNT, IS_ACTIVE
-            INTO v_min_photos, v_task_active
+            SELECT CODE, MIN_PHOTO_COUNT, IS_ACTIVE
+            INTO v_task_code, v_min_photos, v_task_active
             FROM TASK_DEFINITION
             WHERE ID = p_task_id;
         EXCEPTION
@@ -2197,29 +2585,19 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
             append_err('Görev pasif durumda (TASK_ID=' || p_task_id || ').');
         END IF;
 
-        BEGIN
-            SELECT r.ID, o.ID
-            INTO v_role_id, v_org_unit_id
-            FROM USER_ROLE_SCOPE urs
-            INNER JOIN ROLE r ON r.ID = urs.ROLE_ID AND r.IS_ACTIVE = 1
-            INNER JOIN ORG_UNIT o ON o.ID = urs.ORG_UNIT_ID AND o.IS_ACTIVE = 1
-            WHERE UPPER(urs.USERNAME) = UPPER(NVL(p_username, ''))
-              AND urs.IS_ACTIVE = 1
-            FETCH FIRST 1 ROWS ONLY;
-            v_has_scope := 1;
-        EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                v_has_scope := 0;
-        END;
-
-        IF v_has_scope = 1 THEN
+        IF v_task_code IS NOT NULL THEN
             SELECT COUNT(*)
             INTO v_can_create
-            FROM TASK_ROLE_ACCESS tra
-            WHERE tra.TASK_ID = p_task_id
-              AND tra.ROLE_ID = v_role_id
-              AND tra.CAN_CREATE = 1
-              AND (tra.ORG_UNIT_ID IS NULL OR tra.ORG_UNIT_ID = v_org_unit_id);
+            FROM WEB_REPORT.TTRESOURCE res
+            INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+                ON ra.RESOURCEID = res.ID
+               AND ra.APPLICATIONID = c_app_id
+               AND ra.INSERTT = 1
+            INNER JOIN WEB_REPORT.TTUSERROLE ur
+                ON ur.ROLEID = ra.ROLEID
+               AND ur.USERID = v_user_id
+            WHERE UPPER(res.NAME_IN_APP) = UPPER(v_task_code)
+              AND res.RESOURCETYPEID = 2;
 
             IF v_can_create = 0 THEN
                 append_err('Kullanıcının bu görev için kayıt oluşturma yetkisi yok (' || p_username || ').');
@@ -2244,9 +2622,8 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                     IF v_parent_val IS NULL OR INSTR(UPPER(v_parent_val), UPPER(TRIM(fld.VISIBLE_WHEN_VALUE))) = 0 THEN
                         v_visible := FALSE;
                     END IF;
-                EXCEPTION
-                    WHEN NO_DATA_FOUND THEN
-                        v_visible := FALSE;
+                EXCEPTION WHEN NO_DATA_FOUND THEN
+                    v_visible := FALSE;
                 END;
             END IF;
 
@@ -2273,9 +2650,8 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                         IF fld.MAX_VALUE IS NOT NULL AND v_num_val > fld.MAX_VALUE THEN
                             append_err(fld.LABEL || ' maksimum değerin üstünde (' || fld.MAX_VALUE || ').');
                         END IF;
-                    EXCEPTION
-                        WHEN VALUE_ERROR THEN
-                            append_err(fld.LABEL || ' geçerli bir sayı değil.');
+                    EXCEPTION WHEN VALUE_ERROR THEN
+                        append_err(fld.LABEL || ' geçerli bir sayı değil.');
                     END;
                 END IF;
             END IF;
@@ -2303,8 +2679,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                     SUBSTR('[' || p_record_guid || '] ' || v_errors, 1, 2000),
                     SUBSTR(p_username, 1, 100), SYSTIMESTAMP, SYSTIMESTAMP
                 );
-            EXCEPTION
-                WHEN OTHERS THEN NULL;
+            EXCEPTION WHEN OTHERS THEN NULL;
             END;
         END IF;
     END VALIDATE_FIELD_RECORD;
