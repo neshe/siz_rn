@@ -424,6 +424,7 @@ public sealed partial class OracleFieldRepository
     {
         var access = await GetUserAccessProfileAsync(username, ct);
         var effectiveOrgId = bundle.OrgUnitId ?? access.OrgUnitId;
+        var effectiveScopeType = MapScopeTypeNameToCode(access.OrgUnitScopeType);
         var effectiveUser = string.IsNullOrWhiteSpace(bundle.Username) ? username : bundle.Username;
 
         await using var conn = CreateConnection();
@@ -438,13 +439,13 @@ public sealed partial class OracleFieldRepository
                 UPDATE SET CODE = :Code, NAME = :Name, ENCLOSURE_TYPE = :EnclosureType,
                            RACK_HEIGHT_U = :RackHeightU, FLOOR_NAME = :FloorName, ROOM_NAME = :RoomName,
                            GLAND_LAYOUT_JSON = :GlandLayoutJson, LATITUDE = :Latitude, LONGITUDE = :Longitude,
-                           GEOMETRY_WKT = :GeometryWkt, ORG_UNIT_ID = :OrgUnitId, NOTES = :Notes,
+                           GEOMETRY_WKT = :GeometryWkt, ORG_UNIT_ID = :OrgUnitId, SCOPE_TYPE = :ScopeType, NOTES = :Notes,
                            IS_DELETED = 0, UPDATED_AT = SYSTIMESTAMP
             WHEN NOT MATCHED THEN
                 INSERT (ENCLOSURE_GUID, CODE, NAME, ENCLOSURE_TYPE, RACK_HEIGHT_U, FLOOR_NAME, ROOM_NAME, GLAND_LAYOUT_JSON,
-                        LATITUDE, LONGITUDE, GEOMETRY_WKT, ORG_UNIT_ID, USERNAME, NOTES, CAPTURED_AT, UPDATED_AT)
+                        LATITUDE, LONGITUDE, GEOMETRY_WKT, ORG_UNIT_ID, SCOPE_TYPE, USERNAME, NOTES, CAPTURED_AT, UPDATED_AT)
                 VALUES (:EnclosureGuid, :Code, :Name, :EnclosureType, :RackHeightU, :FloorName, :RoomName, :GlandLayoutJson,
-                        :Latitude, :Longitude, :GeometryWkt, :OrgUnitId, :Username, :Notes, :CapturedAt, SYSTIMESTAMP)
+                        :Latitude, :Longitude, :GeometryWkt, :OrgUnitId, :ScopeType, :Username, :Notes, :CapturedAt, SYSTIMESTAMP)
             """;
 
         await conn.ExecuteAsync(new CommandDefinition(mergeEnc, new
@@ -461,6 +462,7 @@ public sealed partial class OracleFieldRepository
             bundle.Longitude,
             bundle.GeometryWkt,
             OrgUnitId = effectiveOrgId,
+            ScopeType = effectiveScopeType,
             Username = effectiveUser,
             bundle.Notes,
             CapturedAt = bundle.CapturedAt.UtcDateTime

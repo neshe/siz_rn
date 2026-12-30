@@ -157,6 +157,7 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                     TASK_TYPE_CODE        = :TaskTypeCode,
                     TASK_NAME             = :TaskName,
                     ORG_UNIT_ID           = :OrgUnitId,
+                    SCOPE_TYPE            = :ScopeType,
                     DYNAMIC_VALUES_JSON   = :DynamicValuesJson,
                     NOTES                 = :Notes,
                     AMOUNT                = :Amount,
@@ -193,7 +194,7 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             WHEN NOT MATCHED THEN
                 INSERT (
                     RECORD_GUID, USERNAME, DEVICE_ID,
-                    TASK_ID, TASK_TYPE_CODE, TASK_NAME, ORG_UNIT_ID, DYNAMIC_VALUES_JSON,
+                    TASK_ID, TASK_TYPE_CODE, TASK_NAME, ORG_UNIT_ID, SCOPE_TYPE, DYNAMIC_VALUES_JSON,
                     LEVEL1_ITEM_ID, LEVEL2_ITEM_ID, LEVEL3_ITEM_ID, SELECTED_ITEM_ID, DROPDOWN_PATH_JSON,
                     NOTES, AMOUNT, ESTIMATED_COST, CURRENCY_CODE,
                     LATITUDE, LONGITUDE, GEOMETRY_TYPE, GEOMETRY_WKT, ALTITUDE_METERS, ACCURACY_METERS, LOCATION_PROVIDER,
@@ -205,7 +206,7 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                     CAPTURED_AT, SYNCED_AT, STATUS
                 ) VALUES (
                     :RecordGuid, :Username, :DeviceId,
-                    :TaskId, :TaskTypeCode, :TaskName, :OrgUnitId, :DynamicValuesJson,
+                    :TaskId, :TaskTypeCode, :TaskName, :OrgUnitId, :ScopeType, :DynamicValuesJson,
                     :Level1ItemId, :Level2ItemId, :Level3ItemId, :SelectedItemId, :DropdownPathJson,
                     :Notes, :Amount, :EstimatedCost, :CurrencyCode,
                     :Latitude, :Longitude, :GeometryType, :GeometryWkt, :AltitudeMeters, :AccuracyMeters, :LocationProvider,
@@ -219,7 +220,8 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             """;
 
         var access = await GetUserAccessProfileAsync(username, ct);
-        var effectiveOrgUnitId = request.OrgUnitId ?? (access.OrgUnitId > 0 ? access.OrgUnitId : null);
+        var effectiveOrgUnitId = request.OrgUnitId ?? access.OrgUnitId;
+        var effectiveScopeType = MapScopeTypeNameToCode(access.OrgUnitScopeType);
         var effectiveGeomType = string.IsNullOrWhiteSpace(request.GeometryType) ? "POINT" : request.GeometryType.Trim().ToUpperInvariant();
         var effectiveGeomWkt = !string.IsNullOrWhiteSpace(request.GeometryWkt)
             ? request.GeometryWkt.Trim()
@@ -236,6 +238,7 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             request.TaskTypeCode,
             request.TaskName,
             OrgUnitId = effectiveOrgUnitId,
+            ScopeType = effectiveScopeType,
             request.DynamicValuesJson,
             request.Level1ItemId,
             request.Level2ItemId,
@@ -504,6 +507,97 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         }
     }
 
+    private static int MapScopeTypeNameToCode(string? scopeTypeName) => (scopeTypeName ?? string.Empty).Trim().ToUpperInvariant() switch
+    {
+        "GENEL" or "TURKIYE" => 4,
+        "BOLGE" => 3,
+        "IL" => 2,
+        "MUDURLUK" => 5,
+        "SANTRAL" => 1,
+        _ => 4
+    };
+
+    private sealed record CorporateAccessCheckResult(
+        bool IsAllowed,
+        string? DenyReason,
+        long? UserId,
+        string DisplayName,
+        long? RoleId,
+        string RoleCode,
+        string RoleName,
+        int ScopeType,
+        string ScopeTypeName,
+        long SubId,
+        string ScopeName,
+        bool CanViewAllInScope,
+        bool CanDeleteAnyInScope,
+        bool CanChangeRecordStatus,
+        bool CanAccessFiber,
+        bool ShowDebugTabs);
+
+    private static async Task<CorporateAccessCheckResult?> CheckUserAccessViaPackageAsync(
+        OracleConnection conn,
+        string username,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (conn.State != ConnectionState.Open)
+                await conn.OpenAsync(ct);
+
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "PKG_FIELD_TRACK.CHECK_USER_ACCESS";
+            cmd.BindByName = true;
+            cmd.Parameters.Add("p_username", OracleDbType.Varchar2, username, ParameterDirection.Input);
+            var pAllowed = cmd.Parameters.Add("o_is_allowed", OracleDbType.Int32, ParameterDirection.Output);
+            var pDeny = cmd.Parameters.Add("o_deny_reason", OracleDbType.Varchar2, 500, null, ParameterDirection.Output);
+            var pUserId = cmd.Parameters.Add("o_user_id", OracleDbType.Int64, ParameterDirection.Output);
+            var pDisp = cmd.Parameters.Add("o_display_name", OracleDbType.Varchar2, 200, null, ParameterDirection.Output);
+            var pRoleId = cmd.Parameters.Add("o_role_id", OracleDbType.Int64, ParameterDirection.Output);
+            var pRoleCode = cmd.Parameters.Add("o_role_code", OracleDbType.Varchar2, 100, null, ParameterDirection.Output);
+            var pRoleName = cmd.Parameters.Add("o_role_name", OracleDbType.Varchar2, 200, null, ParameterDirection.Output);
+            var pScopeType = cmd.Parameters.Add("o_scope_type", OracleDbType.Int32, ParameterDirection.Output);
+            var pScopeTypeName = cmd.Parameters.Add("o_scope_type_name", OracleDbType.Varchar2, 32, null, ParameterDirection.Output);
+            var pSubId = cmd.Parameters.Add("o_sub_id", OracleDbType.Int64, ParameterDirection.Output);
+            var pScopeName = cmd.Parameters.Add("o_scope_name", OracleDbType.Varchar2, 200, null, ParameterDirection.Output);
+            var pViewAll = cmd.Parameters.Add("o_can_view_all", OracleDbType.Int32, ParameterDirection.Output);
+            var pDelAny = cmd.Parameters.Add("o_can_delete_any", OracleDbType.Int32, ParameterDirection.Output);
+            var pChgStat = cmd.Parameters.Add("o_can_change_status", OracleDbType.Int32, ParameterDirection.Output);
+            var pFiber = cmd.Parameters.Add("o_can_access_fiber", OracleDbType.Int32, ParameterDirection.Output);
+            var pDebug = cmd.Parameters.Add("o_show_debug_tabs", OracleDbType.Int32, ParameterDirection.Output);
+
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            static int OutInt(OracleParameter p) => p.Value is OracleDecimal od && !od.IsNull ? od.ToInt32() : 0;
+            static long? OutLong(OracleParameter p) => p.Value is OracleDecimal od && !od.IsNull ? od.ToInt64() : null;
+            static string? OutStr(OracleParameter p) => p.Value is OracleString os && !os.IsNull ? os.Value : null;
+
+            return new CorporateAccessCheckResult(
+                IsAllowed: OutInt(pAllowed) == 1,
+                DenyReason: OutStr(pDeny),
+                UserId: OutLong(pUserId),
+                DisplayName: OutStr(pDisp) ?? username,
+                RoleId: OutLong(pRoleId),
+                RoleCode: OutStr(pRoleCode) ?? "NONE",
+                RoleName: OutStr(pRoleName) ?? "Yetkisiz",
+                ScopeType: OutInt(pScopeType),
+                ScopeTypeName: OutStr(pScopeTypeName) ?? "GENEL",
+                SubId: OutLong(pSubId) ?? 0,
+                ScopeName: OutStr(pScopeName) ?? "Türkiye (Genel)",
+                CanViewAllInScope: OutInt(pViewAll) == 1,
+                CanDeleteAnyInScope: OutInt(pDelAny) == 1,
+                CanChangeRecordStatus: OutInt(pChgStat) == 1,
+                CanAccessFiber: OutInt(pFiber) == 1,
+                ShowDebugTabs: OutInt(pDebug) == 1);
+        }
+        catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
+        {
+            // Migration 28 (PKG_FIELD_TRACK.CHECK_USER_ACCESS) not yet deployed
+            return null;
+        }
+    }
+
     public async Task<UserAccessProfileDto> GetUserAccessProfileAsync(string username, CancellationToken ct = default)
     {
         var profile = new UserAccessProfileDto
@@ -511,9 +605,9 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             Username = string.IsNullOrWhiteSpace(username) ? "TEST_USER" : username,
             RoleCode = "ADMIN",
             RoleName = "Yönetici (Admin)",
-            OrgUnitId = 1,
+            OrgUnitId = 0,
             OrgUnitScopeType = "GENEL",
-            OrgUnitName = "Genel Merkez",
+            OrgUnitName = "Türkiye (Genel)",
             CanViewAllInScope = true,
             CanDeleteAnyInScope = false
         };
@@ -521,6 +615,23 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         try
         {
             await using var conn = CreateConnection();
+
+            // Primary: Corporate RBAC via PKG_FIELD_TRACK.CHECK_USER_ACCESS (GISMASTER + WEB_REPORT)
+            var corp = await CheckUserAccessViaPackageAsync(conn, profile.Username, ct);
+            if (corp is not null)
+            {
+                profile.RoleCode = corp.RoleCode;
+                profile.RoleName = corp.RoleName;
+                profile.OrgUnitId = corp.SubId;
+                profile.OrgUnitScopeType = corp.ScopeTypeName;
+                profile.OrgUnitName = corp.ScopeName;
+                profile.CanViewAllInScope = corp.CanViewAllInScope;
+                profile.CanDeleteAnyInScope = corp.CanDeleteAnyInScope;
+                profile.CanChangeRecordStatus = corp.CanChangeRecordStatus;
+                profile.CanAccessFiber = corp.CanAccessFiber;
+                return profile;
+            }
+
             const string userSql = """
                 SELECT
                     r.ID                      AS RoleId,
@@ -1297,6 +1408,10 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                     profile.CanChangeRecordStatus = HasColumn(r, "CANCHANGERECORDSTATUS")
                         ? ReadInt(r, "CANCHANGERECORDSTATUS", 0) == 1
                         : string.Equals(profile.RoleCode, "ADMIN", StringComparison.OrdinalIgnoreCase);
+                    if (HasColumn(r, "CANACCESSFIBER"))
+                    {
+                        profile.CanAccessFiber = ReadInt(r, "CANACCESSFIBER", 0) == 1;
+                    }
                     var dbg = ReadNullableLong(r, "SHOWDEBUGTABS");
                     showDebugOverride = dbg.HasValue ? dbg.Value == 1 : null;
                 }
@@ -1408,7 +1523,10 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 }
             }
 
-            profile.CanAccessFiber = await ResolveUserCanAccessFiberAsync(conn, effectiveUser, profile.RoleCode, ct);
+            if (!profile.CanAccessFiber && string.Equals(profile.RoleCode, "ADMIN", StringComparison.OrdinalIgnoreCase))
+            {
+                profile.CanAccessFiber = await ResolveUserCanAccessFiberAsync(conn, effectiveUser, profile.RoleCode, ct);
+            }
 
             return (profile, taskTypes, tasks, showDebugOverride);
         }
@@ -1835,7 +1953,15 @@ public sealed partial class OracleFieldRepository : IFieldRepository
 
         await using var conn = CreateConnection();
 
-        // 1. Explicit Active/Passive check in USER_CONFIG
+        // Primary: Centralized Corporate RBAC check via PKG_FIELD_TRACK.CHECK_USER_ACCESS
+        // Enforces GISMASTER.USER_DEFINITIONS (ACC_STATE = 0) + active WEB_REPORT.TTUSERROLE (APPLICATIONID = 89999)
+        var corp = await CheckUserAccessViaPackageAsync(conn, username.Trim(), ct);
+        if (corp is not null)
+        {
+            return (corp.IsAllowed, corp.DenyReason);
+        }
+
+        // Legacy Fallback (only if Migration 28 has not been deployed yet)
         try
         {
             var isActive = await conn.QueryFirstOrDefaultAsync<int?>(new CommandDefinition(
@@ -1852,7 +1978,6 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             // Column/table not migrated yet -> continue to role scope check
         }
 
-        // 2. Allowlist check: when AUTH_REQUIRE_REGISTERED_USER = true, user must have an active USER_ROLE_SCOPE row
         if (requireRegisteredUser)
         {
             var activeRoleCount = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
