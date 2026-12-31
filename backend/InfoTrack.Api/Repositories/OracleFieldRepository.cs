@@ -1670,6 +1670,12 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         public int AllowPg { get; set; }
     }
 
+    private sealed class TaskMultiGeomFlagRow
+    {
+        public long Id { get; set; }
+        public int AllowMulti { get; set; }
+    }
+
     private static async Task HydrateTaskExtraFlagsAsync(
         OracleConnection conn,
         List<TaskDefinitionDto> tasks,
@@ -1702,6 +1708,21 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                     t.AllowGeomPoint = g.AllowPt == 1;
                     t.AllowGeomLineString = g.AllowLn == 1;
                     t.AllowGeomPolygon = g.AllowPg == 1;
+                }
+            }
+        }
+        catch (OracleException ex) when (ex.Number is 904 or 942) { }
+
+        try
+        {
+            var multiFlags = (await conn.QueryAsync<TaskMultiGeomFlagRow>(
+                new CommandDefinition("SELECT ID AS Id, NVL(ALLOW_MULTI_GEOMETRY, 0) AS AllowMulti FROM TASK_DEFINITION WHERE IS_ACTIVE = 1", cancellationToken: ct)))
+                .ToDictionary(x => x.Id);
+            foreach (var t in tasks)
+            {
+                if (multiFlags.TryGetValue(t.Id, out var m))
+                {
+                    t.AllowMultiGeometry = m.AllowMulti == 1;
                 }
             }
         }
@@ -2403,6 +2424,20 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 cancellationToken: ct));
         }
         catch (OracleException ex) when (ex.Number == 904) { /* Migration 34 not yet applied */ }
+
+        try
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "UPDATE TASK_DEFINITION SET ALLOW_MULTI_GEOMETRY = :Multi WHERE ID = :Id",
+                new
+                {
+                    Multi = task.AllowMultiGeometry ? 1 : 0,
+                    task.Id
+                },
+                transaction: tx,
+                cancellationToken: ct));
+        }
+        catch (OracleException ex) when (ex.Number == 904) { /* Migration 36 not yet applied */ }
 
         // Soft-deactivate fields removed from this task, then upsert parent fields first, then conditional children
         var keepIds = task.Fields.Select(f => f.Id).Where(id => id > 0).ToList();

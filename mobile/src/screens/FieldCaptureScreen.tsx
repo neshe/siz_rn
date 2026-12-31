@@ -29,9 +29,13 @@ import {
   validateManualLocationDistance,
 } from '../utils/locationGuard';
 import {
+  buildMultiShapeGeoJson,
   buildShapeGeoJson,
   computeGeometryMetrics,
+  DraftShape,
   LatLonPoint,
+  parseGeoJsonShapes,
+  summarizeShapes,
 } from '../utils/geometryUtils';
 import { useResponsive } from '../hooks/useResponsive';
 import { evaluateNetworkQuality } from '../sync/networkQualityEvaluator';
@@ -132,6 +136,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const [pendingManual, setPendingManual] = useState<{ lat: number; lon: number } | null>(null);
   const [drawMode, setDrawMode] = useState<'POINT' | 'LINESTRING' | 'POLYGON'>('POINT');
   const [draftVertices, setDraftVertices] = useState<LatLonPoint[]>([]);
+  const [draftShapes, setDraftShapes] = useState<DraftShape[]>([]);
   const [selectedRecordGuid, setSelectedRecordGuid] = useState<string | null>(null);
   const [expandedRecordGuid, setExpandedRecordGuid] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -258,6 +263,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     );
   }, [pendingManual, deviceAnchor, appConfig.maxManualLocationDistanceMeters]);
 
+  const allowMultiGeometry = Boolean(activeTask?.allowMultiGeometry);
+
   const allowedGeometries = useMemo<('POINT' | 'LINESTRING' | 'POLYGON')[]>(() => {
     const list: ('POINT' | 'LINESTRING' | 'POLYGON')[] = [];
     if (activeTask?.allowGeomPoint !== false) list.push('POINT');
@@ -273,17 +280,32 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     }
   }, [allowedGeometries, drawMode]);
 
+  useEffect(() => {
+    if (!allowMultiGeometry && draftShapes.length > 0) {
+      setDraftShapes([]);
+    }
+  }, [allowMultiGeometry, draftShapes.length]);
+
   const shapeMetrics = useMemo(
     () => computeGeometryMetrics(drawMode, draftVertices),
     [drawMode, draftVertices],
   );
 
-  const canConfirmShape =
-    drawMode === 'POINT'
+  const hasValidActiveVertexShape =
+    (drawMode === 'LINESTRING' && draftVertices.length >= 2) ||
+    (drawMode === 'POLYGON' && draftVertices.length >= 3);
+
+  const canConfirmShape = allowMultiGeometry
+    ? draftShapes.length > 0 || hasValidActiveVertexShape
+    : drawMode === 'POINT'
       ? Boolean(pendingManual && (!pendingManualCheck || pendingManualCheck.ok))
-      : drawMode === 'LINESTRING'
-        ? draftVertices.length >= 2
-        : draftVertices.length >= 3;
+      : hasValidActiveVertexShape;
+
+  const commitActiveShapeToMulti = () => {
+    if (!allowMultiGeometry || !hasValidActiveVertexShape) return;
+    setDraftShapes((prev) => [...prev, { type: drawMode, vertices: draftVertices }]);
+    setDraftVertices([]);
+  };
 
   const handleFieldManualPick = (lat: number, lon: number) => {
     const check = validateManualLocationDistance(
@@ -306,13 +328,17 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           anchorSource: check.anchor?.source ?? 'NONE',
         },
       });
-      if (drawMode === 'POINT') {
+      if (drawMode === 'POINT' && !allowMultiGeometry) {
         setPendingManual({ lat, lon });
       }
       return;
     }
     if (drawMode === 'POINT') {
-      setPendingManual({ lat, lon });
+      if (allowMultiGeometry) {
+        setDraftShapes((prev) => [...prev, { type: 'POINT', vertices: [{ lat, lon }] }]);
+      } else {
+        setPendingManual({ lat, lon });
+      }
     } else {
       setDraftVertices((prev) => [...prev, { lat, lon }]);
     }
@@ -599,8 +625,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           </TouchableOpacity>
         ) : null}
 
-        {/* Dedicated Shape Drawing Tool Card (shown whenever task permits LINESTRING or POLYGON) */}
-        {activeTask && (activeTask.allowGeomLineString || activeTask.allowGeomPolygon) ? (
+        {/* Dedicated Shape Drawing Tool Card (shown whenever task permits LINESTRING, POLYGON, or MULTI_GEOMETRY) */}
+        {activeTask && (activeTask.allowGeomLineString || activeTask.allowGeomPolygon || activeTask.allowMultiGeometry) ? (
           <View
             style={{
               flexDirection: 'row',
@@ -617,12 +643,23 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           >
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 13, fontWeight: '800', color: colors.onSurface }}>
-                Harita Çizim Aracı ({allowedGeometries.map((g) => (g === 'POINT' ? 'Nokta' : g === 'LINESTRING' ? 'Çizgi' : 'Alan')).join(' / ')})
+                Harita Çizim Aracı ({allowedGeometries.map((g) => (g === 'POINT' ? 'Nokta' : g === 'LINESTRING' ? 'Çizgi' : 'Alan')).join(' / ')}
+                {activeTask.allowMultiGeometry ? ' • Çoklu' : ''})
               </Text>
               <Text style={{ fontSize: 11.5, color: colors.onSurfaceVariant, marginTop: 2 }}>
-                {draft.manualGeometryWkt && draft.manualGeometryType && draft.manualGeometryType !== 'POINT'
-                  ? `Çizildi: ${draft.manualGeometryType === 'LINESTRING' ? 'Çizgi (LINESTRING)' : 'Alan (POLYGON)'}`
-                  : 'Harita üzerinde şekil çizmek için butona dokunun.'}
+                {draft.manualGeometryWkt && draft.manualGeometryType && (draft.manualGeometryType !== 'POINT' || activeTask.allowMultiGeometry)
+                  ? draft.manualGeometryType === 'GEOMETRYCOLLECTION'
+                    ? `Çizildi: Çoklu Geometri (${summarizeShapes(parseGeoJsonShapes(draft.manualGeometryWkt))})`
+                    : `Çizildi: ${
+                        draft.manualGeometryType === 'LINESTRING'
+                          ? 'Çizgi (LINESTRING)'
+                          : draft.manualGeometryType === 'POLYGON'
+                            ? 'Alan (POLYGON)'
+                            : 'Nokta (POINT)'
+                      }`
+                  : activeTask.allowMultiGeometry
+                    ? 'Tek kayıtta birden fazla şekil (ör. çizgi + noktalar) çizebilirsiniz.'
+                    : 'Harita üzerinde şekil çizmek için butona dokunun.'}
               </Text>
             </View>
             <TouchableOpacity
@@ -638,6 +675,11 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                         : allowedGeometries[0];
                 setDrawMode(preferred);
                 setDraftVertices([]);
+                setDraftShapes(
+                  activeTask.allowMultiGeometry && draft.manualGeometryWkt
+                    ? parseGeoJsonShapes(draft.manualGeometryWkt)
+                    : [],
+                );
                 setPendingManual(null);
                 setEditLocationMode(true);
               }}
@@ -1418,13 +1460,20 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         liveAccuracyMeters={locationState.horizontalAccuracyMeters}
         showLiveLocation={showLiveLayer}
         photos={draft.photos}
-        manualLatitude={drawMode === 'POINT' ? displayManualLat : null}
-        manualLongitude={drawMode === 'POINT' ? displayManualLon : null}
+        manualLatitude={!allowMultiGeometry && drawMode === 'POINT' ? displayManualLat : null}
+        manualLongitude={!allowMultiGeometry && drawMode === 'POINT' ? displayManualLon : null}
         anchorLatitude={deviceAnchor?.latitude ?? null}
         anchorLongitude={deviceAnchor?.longitude ?? null}
         maxManualDistanceMeters={appConfig.maxManualLocationDistanceMeters}
         drawMode={drawMode}
         draftVertices={editLocationMode ? draftVertices : []}
+        draftShapes={
+          editLocationMode
+            ? draftShapes
+            : draft.manualGeometryWkt && draft.manualGeometryType && draft.manualGeometryType !== 'POINT'
+              ? parseGeoJsonShapes(draft.manualGeometryWkt)
+              : []
+        }
         records={visibleMapRecords}
         taskTypes={taskTypes}
         selectedRecordGuid={selectedRecordGuid}
@@ -1466,14 +1515,20 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         >
           <View style={{ flex: 1 }}>
             <Text style={[styles.editTitle, { color: colors.onSurface }]}>
-              {drawMode === 'POINT'
-                ? 'Haritadan Konum Seçin'
-                : drawMode === 'LINESTRING'
-                  ? `Çizgi Çizin (${draftVertices.length} nokta • ${shapeMetrics.lengthMeters}m)`
-                  : `Alan Çizin (${draftVertices.length} köşe • ${shapeMetrics.areaSqMeters} m²)`}
+              {allowMultiGeometry
+                ? drawMode === 'POINT'
+                  ? `Çoklu Çizim • Nokta Ekle`
+                  : drawMode === 'LINESTRING'
+                    ? `Çoklu Çizim • Çizgi (${draftVertices.length} nokta • ${shapeMetrics.lengthMeters}m)`
+                    : `Çoklu Çizim • Alan (${draftVertices.length} köşe • ${shapeMetrics.areaSqMeters} m²)`
+                : drawMode === 'POINT'
+                  ? 'Haritadan Konum Seçin'
+                  : drawMode === 'LINESTRING'
+                    ? `Çizgi Çizin (${draftVertices.length} nokta • ${shapeMetrics.lengthMeters}m)`
+                    : `Alan Çizin (${draftVertices.length} köşe • ${shapeMetrics.areaSqMeters} m²)`}
             </Text>
             {allowedGeometries.length > 1 ? (
-              <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, marginBottom: 4 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6, marginBottom: 4 }}>
                 {allowedGeometries.map((g) => {
                   const active = drawMode === g;
                   const lbl = g === 'POINT' ? 'Nokta' : g === 'LINESTRING' ? 'Çizgi' : 'Alan';
@@ -1481,8 +1536,12 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                     <TouchableOpacity
                       key={g}
                       onPress={() => {
+                        if (allowMultiGeometry && hasValidActiveVertexShape) {
+                          commitActiveShapeToMulti();
+                        } else {
+                          setDraftVertices([]);
+                        }
                         setDrawMode(g);
-                        setDraftVertices([]);
                       }}
                       style={{
                         paddingHorizontal: 9,
@@ -1503,28 +1562,77 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                     </TouchableOpacity>
                   );
                 })}
+                {allowMultiGeometry && hasValidActiveVertexShape ? (
+                  <TouchableOpacity
+                    onPress={commitActiveShapeToMulti}
+                    style={{
+                      paddingHorizontal: 9,
+                      paddingVertical: 3,
+                      borderRadius: 999,
+                      backgroundColor: '#10B981',
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#fff' }}>
+                      + Şekli Ekle
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : allowMultiGeometry && hasValidActiveVertexShape ? (
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, marginBottom: 4 }}>
+                <TouchableOpacity
+                  onPress={commitActiveShapeToMulti}
+                  style={{
+                    paddingHorizontal: 9,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    backgroundColor: '#10B981',
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#fff' }}>
+                    + Şekli Ekle
+                  </Text>
+                </TouchableOpacity>
               </View>
             ) : null}
-            <Text style={[styles.editCoords, { color: drawMode === 'POINT' && pendingManualCheck && !pendingManualCheck.ok ? SIGNAL_RED : colors.onSurfaceVariant }]}>
-              {drawMode === 'POINT'
-                ? pendingManual
-                  ? `${pendingManual.lat.toFixed(5)}, ${pendingManual.lon.toFixed(5)}${
-                      pendingManualCheck?.distanceMeters != null
-                        ? ` • ${pendingManualCheck.distanceMeters}m${appConfig.maxManualLocationDistanceMeters > 0 ? ` / maks. ${appConfig.maxManualLocationDistanceMeters}m` : ''}`
-                        : ''
+            <Text style={[styles.editCoords, { color: !allowMultiGeometry && drawMode === 'POINT' && pendingManualCheck && !pendingManualCheck.ok ? SIGNAL_RED : colors.onSurfaceVariant }]}>
+              {allowMultiGeometry
+                ? draftShapes.length > 0
+                  ? `Eklenen: ${summarizeShapes(draftShapes)}${
+                      drawMode === 'POINT'
+                        ? ' • Yeni nokta için haritaya dokunun'
+                        : ' • Yeni şekil çizin veya Tamam deyin'
                     }`
-                  : appConfig.maxManualLocationDistanceMeters > 0
-                    ? `Mevcut konumdan maks. ${appConfig.maxManualLocationDistanceMeters}m içinde dokunun`
-                    : 'İstediğiniz noktaya dokunun'
-                : drawMode === 'LINESTRING'
-                  ? `En az 2 nokta ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (her nokta ≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`
-                  : `En az 3 köşe ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (her köşe ≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`}
+                  : drawMode === 'POINT'
+                    ? 'Nokta eklemek için haritaya dokunun (birden fazla ekleyebilirsiniz)'
+                    : drawMode === 'LINESTRING'
+                      ? 'En az 2 nokta ekleyin, sonra "+ Şekli Ekle" veya "Tamam" deyin'
+                      : 'En az 3 köşe ekleyin, sonra "+ Şekli Ekle" veya "Tamam" deyin'
+                : drawMode === 'POINT'
+                  ? pendingManual
+                    ? `${pendingManual.lat.toFixed(5)}, ${pendingManual.lon.toFixed(5)}${
+                        pendingManualCheck?.distanceMeters != null
+                          ? ` • ${pendingManualCheck.distanceMeters}m${appConfig.maxManualLocationDistanceMeters > 0 ? ` / maks. ${appConfig.maxManualLocationDistanceMeters}m` : ''}`
+                          : ''
+                      }`
+                    : appConfig.maxManualLocationDistanceMeters > 0
+                      ? `Mevcut konumdan maks. ${appConfig.maxManualLocationDistanceMeters}m içinde dokunun`
+                      : 'İstediğiniz noktaya dokunun'
+                  : drawMode === 'LINESTRING'
+                    ? `En az 2 nokta ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (her nokta ≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`
+                    : `En az 3 köşe ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (her köşe ≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`}
             </Text>
           </View>
-          {drawMode !== 'POINT' && draftVertices.length > 0 ? (
+          {((drawMode !== 'POINT' && draftVertices.length > 0) || (allowMultiGeometry && draftShapes.length > 0)) ? (
             <TouchableOpacity
               style={[styles.cancelEditBtn, { borderColor: colors.outline, paddingHorizontal: 8 }]}
-              onPress={() => setDraftVertices((prev) => prev.slice(0, -1))}
+              onPress={() => {
+                if (draftVertices.length > 0) {
+                  setDraftVertices((prev) => prev.slice(0, -1));
+                } else if (allowMultiGeometry && draftShapes.length > 0) {
+                  setDraftShapes((prev) => prev.slice(0, -1));
+                }
+              }}
             >
               <MaterialIcons name="undo" size={16} color={colors.onSurface} />
             </TouchableOpacity>
@@ -1539,7 +1647,20 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
               },
             ]}
             onPress={() => {
-              if (drawMode === 'POINT') {
+              if (allowMultiGeometry) {
+                const finalShapes: DraftShape[] = hasValidActiveVertexShape
+                  ? [...draftShapes, { type: drawMode, vertices: draftVertices }]
+                  : [...draftShapes];
+                const built = buildMultiShapeGeoJson(finalShapes);
+                if (built) {
+                  setManualGeometry(
+                    built.geometryType,
+                    built.geoJson,
+                    built.centroid.lat,
+                    built.centroid.lon,
+                  );
+                }
+              } else if (drawMode === 'POINT') {
                 if (pendingManual) {
                   const check = validateManualLocationDistance(
                     pendingManual.lat,
@@ -1562,6 +1683,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
               }
               setPendingManual(null);
               setDraftVertices([]);
+              setDraftShapes([]);
               setEditLocationMode(false);
               setActiveSheet('CAPTURE');
             }}
@@ -1574,6 +1696,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             onPress={() => {
               setPendingManual(null);
               setDraftVertices([]);
+              setDraftShapes([]);
               setEditLocationMode(false);
               setActiveSheet('CAPTURE');
             }}

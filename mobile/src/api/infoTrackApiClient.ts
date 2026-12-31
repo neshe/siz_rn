@@ -263,6 +263,7 @@ export class InfoTrackApiClient {
           allowGeomPoint: Boolean(t.allowGeomPoint ?? true),
           allowGeomLineString: Boolean(t.allowGeomLineString ?? false),
           allowGeomPolygon: Boolean(t.allowGeomPolygon ?? false),
+          allowMultiGeometry: Boolean(t.allowMultiGeometry ?? false),
           fields: Array.isArray(t.fields)
             ? t.fields.map((f: any) => ({
                 id: Number(f.id),

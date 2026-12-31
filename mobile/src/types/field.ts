@@ -225,7 +225,8 @@ export type GeometryType =
   | 'POLYGON'
   | 'MULTIPOINT'
   | 'MULTILINESTRING'
-  | 'MULTIPOLYGON';
+  | 'MULTIPOLYGON'
+  | 'GEOMETRYCOLLECTION';
 
 /**
  * Builds an RFC 7946 GeoJSON Point Geometry string stored in geometryWkt (GEOMETRY_WKT CLOB):
@@ -383,6 +384,7 @@ export interface TaskDefinition {
   allowGeomPoint?: boolean;
   allowGeomLineString?: boolean;
   allowGeomPolygon?: boolean;
+  allowMultiGeometry?: boolean;
   fields: TaskField[];
 }
 

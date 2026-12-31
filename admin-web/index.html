@@ -1715,6 +1715,9 @@ function renderTasksTab() {
             <input type="checkbox" ${task.allowGeomPolygon?'checked':''} onchange="taskPatch('allowGeomPolygon',this.checked)" />
           </label>
         </div>
+        <label class="switch-row"><span>Çoklu Geometri İzni — Tek Kayıtta Birden Fazla Şekil (<code>GEOMETRYCOLLECTION</code>)</span>
+          <input type="checkbox" ${task.allowMultiGeometry?'checked':''} onchange="taskPatch('allowMultiGeometry',this.checked)" />
+        </label>
         <div class="panel-title" style="margin-top:12px;"><span>Dinamik Form Alanları — Sürükleyerek Sıralayın</span></div>
         <div class="drop-zone" ondragover="event.preventDefault();this.classList.add('drag-active')" ondragleave="this.classList.remove('drag-active')" ondrop="onDropFieldCanvas(event, ${fields.length})">
           ${canvasFieldsHtml}
@@ -1736,7 +1739,7 @@ function createNewTask() {
     id: maxId + 1, taskTypeId: tt.id, taskTypeCode: tt.code, taskTypeName: tt.name,
     taskTypeColorHex: tt.colorHex, taskTypeIconCode: tt.iconCode,
     code: 'TASK_NEW_' + (maxId + 1), name: 'Yeni Saha Görevi', description: '',
-    minPhotoCount: 1, showAmountCost: false, canDrawOnPhoto: false, allowGeomPoint: true, allowGeomLineString: false, allowGeomPolygon: false, sortOrder: (state.tasks.length + 1) * 10, fields: []
+    minPhotoCount: 1, showAmountCost: false, canDrawOnPhoto: false, allowGeomPoint: true, allowGeomLineString: false, allowGeomPolygon: false, allowMultiGeometry: false, sortOrder: (state.tasks.length + 1) * 10, fields: []
   };
   state.tasks.push(t); selectedTaskId = t.id; selectedFieldId = null; render();
 }
@@ -2378,7 +2381,7 @@ function buildOracleSql() {
   });
   lines.push('', '-- 4. TASK_DEFINITION & TASK_FIELD');
   state.tasks.forEach(t => {
-    lines.push(`MERGE INTO TASK_DEFINITION t USING (SELECT ${t.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET TASK_TYPE_ID=${t.taskTypeId}, CODE=${q(t.code)}, NAME=${q(t.name)}, MIN_PHOTO_COUNT=${t.minPhotoCount}, SHOW_AMOUNT_COST=${t.showAmountCost?1:0}, ALLOW_PHOTO_ANNOTATION=${t.canDrawOnPhoto?1:0}, ALLOW_GEOM_POINT=${t.allowGeomPoint!==false?1:0}, ALLOW_GEOM_LINESTRING=${t.allowGeomLineString?1:0}, ALLOW_GEOM_POLYGON=${t.allowGeomPolygon?1:0}, SORT_ORDER=${t.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, ALLOW_PHOTO_ANNOTATION, ALLOW_GEOM_POINT, ALLOW_GEOM_LINESTRING, ALLOW_GEOM_POLYGON, SORT_ORDER) VALUES (${t.id}, ${t.taskTypeId}, ${q(t.code)}, ${q(t.name)}, ${q(t.description)}, ${t.minPhotoCount}, ${t.showAmountCost?1:0}, ${t.canDrawOnPhoto?1:0}, ${t.allowGeomPoint!==false?1:0}, ${t.allowGeomLineString?1:0}, ${t.allowGeomPolygon?1:0}, ${t.sortOrder});`);
+    lines.push(`MERGE INTO TASK_DEFINITION t USING (SELECT ${t.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET TASK_TYPE_ID=${t.taskTypeId}, CODE=${q(t.code)}, NAME=${q(t.name)}, MIN_PHOTO_COUNT=${t.minPhotoCount}, SHOW_AMOUNT_COST=${t.showAmountCost?1:0}, ALLOW_PHOTO_ANNOTATION=${t.canDrawOnPhoto?1:0}, ALLOW_GEOM_POINT=${t.allowGeomPoint!==false?1:0}, ALLOW_GEOM_LINESTRING=${t.allowGeomLineString?1:0}, ALLOW_GEOM_POLYGON=${t.allowGeomPolygon?1:0}, ALLOW_MULTI_GEOMETRY=${t.allowMultiGeometry?1:0}, SORT_ORDER=${t.sortOrder} WHEN NOT MATCHED THEN INSERT (ID, TASK_TYPE_ID, CODE, NAME, DESCRIPTION, MIN_PHOTO_COUNT, SHOW_AMOUNT_COST, ALLOW_PHOTO_ANNOTATION, ALLOW_GEOM_POINT, ALLOW_GEOM_LINESTRING, ALLOW_GEOM_POLYGON, ALLOW_MULTI_GEOMETRY, SORT_ORDER) VALUES (${t.id}, ${t.taskTypeId}, ${q(t.code)}, ${q(t.name)}, ${q(t.description)}, ${t.minPhotoCount}, ${t.showAmountCost?1:0}, ${t.canDrawOnPhoto?1:0}, ${t.allowGeomPoint!==false?1:0}, ${t.allowGeomLineString?1:0}, ${t.allowGeomPolygon?1:0}, ${t.allowMultiGeometry?1:0}, ${t.sortOrder});`);
     const ordered = [...(t.fields||[])].sort((a,b)=>(a.parentFieldId?1:0)-(b.parentFieldId?1:0) || a.sortOrder-b.sortOrder);
     ordered.forEach(f => {
       lines.push(`MERGE INTO TASK_FIELD t USING (SELECT ${f.id} AS ID FROM DUAL) s ON (t.ID = s.ID) WHEN MATCHED THEN UPDATE SET LABEL=${q(f.label)}, FIELD_TYPE=${q(f.fieldType)}, SORT_ORDER=${f.sortOrder}, IS_REQUIRED=${f.isRequired?1:0}, OPTIONS_JSON=${q(f.optionsJson)}, PARENT_FIELD_ID=${f.parentFieldId??'NULL'}, VISIBLE_WHEN_VALUE=${q(f.visibleWhenValue)} WHEN NOT MATCHED THEN INSERT (ID, TASK_ID, CODE, LABEL, FIELD_TYPE, SORT_ORDER, IS_REQUIRED, PLACEHOLDER, DEFAULT_VALUE, UNIT_LABEL, DROPDOWN_ROOT_ID, OPTIONS_JSON, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE) VALUES (${f.id}, ${t.id}, ${q(f.code)}, ${q(f.label)}, ${q(f.fieldType)}, ${f.sortOrder}, ${f.isRequired?1:0}, ${q(f.placeholder)}, ${q(f.defaultValue)}, ${q(f.unitLabel)}, ${f.dropdownRootId??'NULL'}, ${q(f.optionsJson)}, ${f.parentFieldId??'NULL'}, ${q(f.visibleWhenValue)}, ${f.minValue??'NULL'}, ${f.maxValue??'NULL'});`);

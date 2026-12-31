@@ -163,7 +163,7 @@ interface AppContextValue {
   updateEstimatedCost: (text: string) => void;
   setManualLocation: (lat: number, lon: number) => void;
   setManualGeometry: (
-    geometryType: 'POINT' | 'LINESTRING' | 'POLYGON',
+    geometryType: 'POINT' | 'LINESTRING' | 'POLYGON' | 'GEOMETRYCOLLECTION',
     geometryWkt: string | null,
     anchorLat: number,
     anchorLon: number,
@@ -1184,7 +1184,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setManualGeometry = useCallback(
     (
-      geometryType: 'POINT' | 'LINESTRING' | 'POLYGON',
+      geometryType: 'POINT' | 'LINESTRING' | 'POLYGON' | 'GEOMETRYCOLLECTION',
       geometryWkt: string | null,
       anchorLat: number,
       anchorLon: number,

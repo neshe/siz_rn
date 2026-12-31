@@ -4,6 +4,7 @@ import { ActivityIndicator, Linking, StyleSheet, TouchableOpacity, View } from '
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { GeoPhotoRecord, TaskType, UnifiedMapRecord } from '../types/field';
 import { LEAFLET_SVG_ICON_MAP, resolveTaskIconCode } from '../constants/mapTaskIcons';
+import { DraftShape } from '../utils/geometryUtils';
 
 const WebViewCompat = WebView as unknown as React.ComponentType<any>;
 type WebViewHandle = { injectJavaScript: (script: string) => void } | null;
@@ -28,6 +29,8 @@ interface CaptureLocationMapProps {
   drawMode?: 'POINT' | 'LINESTRING' | 'POLYGON';
   /** Multi-vertex draft coordinates when drawing LINESTRING or POLYGON */
   draftVertices?: { lat: number; lon: number }[];
+  /** Already-committed shapes in a multi-geometry (GeometryCollection) draft */
+  draftShapes?: DraftShape[];
   records: UnifiedMapRecord[];
   taskTypes?: TaskType[];
   selectedRecordGuid: string | null;
@@ -170,26 +173,77 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
         }));
       });
 
-      // Render saved LINESTRING / POLYGON GeoJSON shapes alongside the centroid marker
+      // Render saved GeoJSON shapes (LineString, Polygon, GeometryCollection, FeatureCollection, Multi*)
       if (r.geomWkt && r.geomWkt.charAt(0) === '{') {
         try {
-          var gj = JSON.parse(r.geomWkt);
-          if (gj.type === 'LineString' && Array.isArray(gj.coordinates) && gj.coordinates.length >= 2) {
-            var lineLatLngs = gj.coordinates.map(function(c) { return [c[1], c[0]]; });
-            L.polyline(lineLatLngs, {
-              color: color,
-              weight: isSel ? 4.5 : 3,
-              opacity: isSel ? 0.95 : 0.8
-            }).addTo(recordsLayer);
-          } else if (gj.type === 'Polygon' && Array.isArray(gj.coordinates) && Array.isArray(gj.coordinates[0]) && gj.coordinates[0].length >= 3) {
-            var polyLatLngs = gj.coordinates[0].map(function(c) { return [c[1], c[0]]; });
-            L.polygon(polyLatLngs, {
-              color: color,
-              weight: isSel ? 3 : 2,
-              fillColor: color,
-              fillOpacity: isSel ? 0.28 : 0.16
-            }).addTo(recordsLayer);
-          }
+          var gjRoot = JSON.parse(r.geomWkt);
+          var renderSavedGeom = function(gj, isChild) {
+            if (!gj || typeof gj !== 'object') return;
+            if (gj.type === 'GeometryCollection' && Array.isArray(gj.geometries)) {
+              gj.geometries.forEach(function(g) { renderSavedGeom(g, true); });
+            } else if (gj.type === 'FeatureCollection' && Array.isArray(gj.features)) {
+              gj.features.forEach(function(f) { renderSavedGeom(f && f.geometry, true); });
+            } else if (gj.type === 'Feature' && gj.geometry) {
+              renderSavedGeom(gj.geometry, isChild);
+            } else if (gj.type === 'Point' && isChild && Array.isArray(gj.coordinates) && gj.coordinates.length >= 2) {
+              L.circleMarker([gj.coordinates[1], gj.coordinates[0]], {
+                radius: isSel ? 7 : 5.5,
+                color: '#fff',
+                weight: 2,
+                fillColor: color,
+                fillOpacity: 0.95
+              }).addTo(recordsLayer);
+            } else if (gj.type === 'MultiPoint' && Array.isArray(gj.coordinates)) {
+              gj.coordinates.forEach(function(c) {
+                if (Array.isArray(c) && c.length >= 2) {
+                  L.circleMarker([c[1], c[0]], {
+                    radius: isSel ? 7 : 5.5,
+                    color: '#fff',
+                    weight: 2,
+                    fillColor: color,
+                    fillOpacity: 0.95
+                  }).addTo(recordsLayer);
+                }
+              });
+            } else if (gj.type === 'LineString' && Array.isArray(gj.coordinates) && gj.coordinates.length >= 2) {
+              var lineLatLngs = gj.coordinates.map(function(c) { return [c[1], c[0]]; });
+              L.polyline(lineLatLngs, {
+                color: color,
+                weight: isSel ? 4.5 : 3,
+                opacity: isSel ? 0.95 : 0.8
+              }).addTo(recordsLayer);
+            } else if (gj.type === 'MultiLineString' && Array.isArray(gj.coordinates)) {
+              gj.coordinates.forEach(function(line) {
+                if (Array.isArray(line) && line.length >= 2) {
+                  L.polyline(line.map(function(c) { return [c[1], c[0]]; }), {
+                    color: color,
+                    weight: isSel ? 4.5 : 3,
+                    opacity: isSel ? 0.95 : 0.8
+                  }).addTo(recordsLayer);
+                }
+              });
+            } else if (gj.type === 'Polygon' && Array.isArray(gj.coordinates) && Array.isArray(gj.coordinates[0]) && gj.coordinates[0].length >= 3) {
+              var polyLatLngs = gj.coordinates[0].map(function(c) { return [c[1], c[0]]; });
+              L.polygon(polyLatLngs, {
+                color: color,
+                weight: isSel ? 3 : 2,
+                fillColor: color,
+                fillOpacity: isSel ? 0.28 : 0.16
+              }).addTo(recordsLayer);
+            } else if (gj.type === 'MultiPolygon' && Array.isArray(gj.coordinates)) {
+              gj.coordinates.forEach(function(poly) {
+                if (Array.isArray(poly) && Array.isArray(poly[0]) && poly[0].length >= 3) {
+                  L.polygon(poly[0].map(function(c) { return [c[1], c[0]]; }), {
+                    color: color,
+                    weight: isSel ? 3 : 2,
+                    fillColor: color,
+                    fillOpacity: isSel ? 0.28 : 0.16
+                  }).addTo(recordsLayer);
+                }
+              });
+            }
+          };
+          renderSavedGeom(gjRoot, false);
         } catch (e) {}
       }
 
@@ -312,7 +366,34 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
       }
     }
 
-    // 5. Active Multi-Vertex Shape Draft (LINESTRING / POLYGON)
+    // 5a. Committed Multi-Geometry Draft Shapes (GeometryCollection)
+    var committedShapes = payload.draftShapes || [];
+    var ptIdx = 0;
+    committedShapes.forEach(function(sh) {
+      var pts = sh && sh.vertices ? sh.vertices : [];
+      if (sh.type === 'POINT' && pts.length >= 1) {
+        ptIdx += 1;
+        L.marker([pts[0].lat, pts[0].lon], {
+          icon: makeDraftPin('#10B981', 'N' + ptIdx),
+          zIndexOffset: 1020
+        }).addTo(draftLayer);
+      } else if (sh.type === 'LINESTRING' && pts.length >= 2) {
+        L.polyline(pts.map(function(v) { return [v.lat, v.lon]; }), {
+          color: '#0EA5E9',
+          weight: 4,
+          opacity: 0.9
+        }).addTo(draftLayer);
+      } else if (sh.type === 'POLYGON' && pts.length >= 3) {
+        L.polygon(pts.map(function(v) { return [v.lat, v.lon]; }), {
+          color: '#8B5CF6',
+          weight: 3,
+          fillColor: '#8B5CF6',
+          fillOpacity: 0.22
+        }).addTo(draftLayer);
+      }
+    });
+
+    // 5b. Active Multi-Vertex Shape Draft (LINESTRING / POLYGON)
     var verts = payload.draftVertices || [];
     if (verts.length > 0 && (payload.drawMode === 'LINESTRING' || payload.drawMode === 'POLYGON')) {
       var latLngs = verts.map(function(v) { return [v.lat, v.lon]; });
@@ -376,6 +457,7 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
   maxManualDistanceMeters = 0,
   drawMode = 'POINT',
   draftVertices = [],
+  draftShapes = [],
   records,
   taskTypes = [],
   selectedRecordGuid,
@@ -421,6 +503,7 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
       maxManualDist: maxManualDistanceMeters,
       drawMode,
       draftVertices,
+      draftShapes,
       selectedGuid: selectedRecordGuid,
       records: records.map((r) => {
         const matchedType = r.taskTypeCode
@@ -481,6 +564,7 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
     maxManualDistanceMeters,
     drawMode,
     draftVertices,
+    draftShapes,
     records,
     taskTypes,
     selectedRecordGuid,

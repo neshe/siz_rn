@@ -173,6 +173,7 @@ public sealed class TaskDefinitionDto
     public bool AllowGeomPoint { get; set; } = true;
     public bool AllowGeomLineString { get; set; } = false;
     public bool AllowGeomPolygon { get; set; } = false;
+    public bool AllowMultiGeometry { get; set; } = false;
     public List<TaskFieldDto> Fields { get; set; } = [];
 }
 
