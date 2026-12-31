@@ -175,6 +175,23 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
           fillOpacity: 0.9
         }).addTo(recordsLayer);
       }
+
+      // Saved manually-adjusted record: show Vivid Orange (#F97316) dashed line from original GPS to adjusted pin
+      if (isSel && r.origLat != null && r.origLon != null &&
+          (Math.abs(r.origLat - r.lat) > 0.00001 || Math.abs(r.origLon - r.lon) > 0.00001)) {
+        L.polyline([[r.origLat, r.origLon], [r.lat, r.lon]], {
+          color: '#F97316',
+          weight: 2.5,
+          dashArray: '7, 5'
+        }).addTo(recordsLayer);
+        L.circleMarker([r.origLat, r.origLon], {
+          radius: 4.5,
+          color: '#fff',
+          weight: 1.5,
+          fillColor: '#F97316',
+          fillOpacity: 0.95
+        }).addTo(recordsLayer);
+      }
     });
 
     // 2. Live GPS dot & accuracy circle (pointer rendered in top pane above all other markers)
@@ -206,9 +223,37 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
       }
     });
 
-    // 4. Manual pin
+    // 4. Manual ("Konum Düzelt") pin + Vivid Orange (#F97316) dashed line to Current GPS (Harita & Fiber)
     if (payload.manualLat != null && payload.manualLon != null) {
       L.marker([payload.manualLat, payload.manualLon], { icon: makeDraftPin('#EF4444', 'M'), zIndexOffset: 1000 }).addTo(draftLayer);
+      if (payload.liveLat != null && payload.liveLon != null) {
+        L.polyline([[payload.liveLat, payload.liveLon], [payload.manualLat, payload.manualLon]], {
+          color: '#F97316',
+          weight: 2.6,
+          dashArray: '7, 5'
+        }).addTo(draftLayer);
+
+        var R = 6371000;
+        var dLat = (payload.manualLat - payload.liveLat) * Math.PI / 180;
+        var dLon = (payload.manualLon - payload.liveLon) * Math.PI / 180;
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(payload.liveLat * Math.PI / 180) * Math.cos(payload.manualLat * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        var distM = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+        var midLat = (payload.liveLat + payload.manualLat) / 2;
+        var midLon = (payload.liveLon + payload.manualLon) / 2;
+        var distLabel = distM >= 1000 ? (distM / 1000).toFixed(2) + ' km' : distM + ' m';
+        L.marker([midLat, midLon], {
+          interactive: false,
+          zIndexOffset: 950,
+          icon: L.divIcon({
+            className: '',
+            html: '<div style="background:#EA580C;color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;border:1.5px solid #fff;white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,0.35);">↔ ' + distLabel + '</div>',
+            iconSize: [58, 20],
+            iconAnchor: [29, 10]
+          })
+        }).addTo(draftLayer);
+      }
     }
 
     if (selectedCoord && payload.focusSelected) {
@@ -299,6 +344,8 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
           guid: r.recordGuid,
           lat: r.latitude,
           lon: r.longitude,
+          origLat: r.origLatitude,
+          origLon: r.origLongitude,
           recLat: r.recoveryLatitude,
           recLon: r.recoveryLongitude,
           origin: r.origin,

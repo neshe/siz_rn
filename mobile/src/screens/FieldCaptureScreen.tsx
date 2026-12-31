@@ -369,24 +369,26 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         <View style={styles.sheetTitleRow}>
           <Text style={[styles.sheetTitle, { color: colors.onSurface }]}>Yeni Saha Kaydı</Text>
           <View style={styles.sheetHeaderActions}>
-            <TouchableOpacity
-              style={styles.headerTextBtn}
-              onPress={() => {
-                Keyboard.dismiss();
-                setEditLocationMode(true);
-                setPendingManual(
-                  draft.manualLatitude != null && draft.manualLongitude != null
-                    ? { lat: draft.manualLatitude, lon: draft.manualLongitude }
-                    : null,
-                );
-                setActiveSheet('NONE');
-              }}
-            >
-              <MaterialIcons name="edit-location-alt" size={16} color={colors.primary} />
-              <Text style={[styles.headerTextBtnLabel, { color: colors.primary }]}>
-                Konumu Düzelt
-              </Text>
-            </TouchableOpacity>
+            {Boolean(activeTask?.canEditLocation || userAccess.canEditLocation) ? (
+              <TouchableOpacity
+                style={styles.headerTextBtn}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setEditLocationMode(true);
+                  setPendingManual(
+                    draft.manualLatitude != null && draft.manualLongitude != null
+                      ? { lat: draft.manualLatitude, lon: draft.manualLongitude }
+                      : null,
+                  );
+                  setActiveSheet('NONE');
+                }}
+              >
+                <MaterialIcons name="edit-location-alt" size={16} color={colors.primary} />
+                <Text style={[styles.headerTextBtnLabel, { color: colors.primary }]}>
+                  Konumu Düzelt
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             {hasManual ? (
               <TouchableOpacity style={styles.headerIconBtn} onPress={clearManualLocation}>
                 <MaterialIcons name="restore" size={19} color={colors.primary} />

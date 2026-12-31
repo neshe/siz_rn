@@ -41,6 +41,7 @@ import {
   TaskType,
   UnifiedMapRecord,
 } from '../types/field';
+import { ROTA_ERR, withErrorCode } from '../utils/errorCodes';
 import { formatFriendlyError } from '../utils/friendlyError';
 
 const TRAY_BG_IMAGE = require('../../assets/fiber-splice-tray-bg.jpg');
@@ -126,6 +127,9 @@ export const FiberSpliceScreen: React.FC = () => {
     ofdcHeightOptions,
     ofdcShelfTypes,
     ofdcCapacityOptions,
+    recordStatuses,
+    fiberSyncTick,
+    syncPendingRecords,
     showStatusMessage,
     ensureFreshAccessToken,
   } = useApp();
@@ -142,6 +146,7 @@ export const FiberSpliceScreen: React.FC = () => {
   const [listSearch, setListSearch] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [isPullingRemote, setIsPullingRemote] = useState(false);
+  const [statusPickerEnclosure, setStatusPickerEnclosure] = useState<FiberEnclosureBundle | null>(null);
 
   // Fiber Photo capture & lazy remote photo cache
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -263,8 +268,99 @@ export const FiberSpliceScreen: React.FC = () => {
   const [editConnNotes, setEditConnNotes] = useState('');
 
   useEffect(() => {
-    void fiberStore.getEnclosures().then(setEnclosures);
-  }, []);
+    void fiberStore.getEnclosures().then((all) => {
+      setEnclosures(all);
+      setWorkingEnclosure((prev) => {
+        if (!prev || isDirty) return prev;
+        const fresh = all.find((e) => e.enclosureGuid === prev.enclosureGuid);
+        return fresh ? { ...prev, syncStatus: fresh.syncStatus, photos: fresh.photos } : prev;
+      });
+    });
+  }, [fiberSyncTick]);
+
+  const resolveFiberStatusDef = useCallback(
+    (code?: string | null) => {
+      const target = (code || 'ACIK').toUpperCase();
+      return (
+        recordStatuses.find((s) => s.code.toUpperCase() === target) || {
+          code: target,
+          name: target === 'ACIK' ? 'Açık' : target,
+          colorHex: '#2563EB',
+          sortOrder: 0,
+        }
+      );
+    },
+    [recordStatuses],
+  );
+
+  const handleUpdateFiberStatus = useCallback(
+    async (bundle: FiberEnclosureBundle, newStatusCode: string) => {
+      if (!userAccess.canChangeRecordStatus) {
+        showStatusMessage(
+          withErrorCode(ROTA_ERR.AUTH_STATUS_FORBIDDEN, 'Kayıt durumunu değiştirme yetkiniz bulunmamaktadır.'),
+          'warning',
+        );
+        return;
+      }
+      const def = resolveFiberStatusDef(newStatusCode);
+      const syncedRemote = bundle.syncStatus === 'SYNCED';
+      if (syncedRemote) {
+        try {
+          const authRes = await ensureFreshAccessToken();
+          if (authRes.expired) {
+            showStatusMessage(
+              withErrorCode(ROTA_ERR.AUTH_SESSION_EXPIRED, 'Oturum süresi doldu. Lütfen tekrar giriş yapın.'),
+              'warning',
+            );
+            return;
+          }
+          await apiClient.updateFiberStatus(
+            appConfig.apiBaseUrl,
+            authRes.token,
+            currentUsername,
+            bundle.enclosureGuid,
+            def.code,
+            appConfig.httpReadTimeoutMs,
+          );
+        } catch (err: any) {
+          showStatusMessage(
+            formatFriendlyError(err, 'Fiber durumu güncellenemedi.', ROTA_ERR.FBR_STATUS_UPDATE_FAIL),
+            'error',
+          );
+          return;
+        }
+      }
+      const updated: FiberEnclosureBundle = {
+        ...bundle,
+        recordStatus: def.code,
+        recordStatusName: def.name,
+        recordStatusColor: def.colorHex,
+        syncStatus: syncedRemote ? 'SYNCED' : bundle.syncStatus,
+        updatedAtMillis: Date.now(),
+      };
+      const all = await fiberStore.saveEnclosure(updated);
+      setEnclosures(all);
+      setWorkingEnclosure((prev) =>
+        prev && prev.enclosureGuid === bundle.enclosureGuid ? { ...prev, ...updated } : prev,
+      );
+      setStatusPickerEnclosure(null);
+      showStatusMessage(
+        syncedRemote
+          ? `Durum "${def.name}" olarak sunucuda güncellendi.`
+          : `Durum "${def.name}" olarak cihaza kaydedildi (aktarım bekliyor).`,
+        'success',
+      );
+    },
+    [
+      userAccess.canChangeRecordStatus,
+      resolveFiberStatusDef,
+      ensureFreshAccessToken,
+      appConfig.apiBaseUrl,
+      appConfig.httpReadTimeoutMs,
+      currentUsername,
+      showStatusMessage,
+    ],
+  );
 
   // Open an enclosure into working draft state
   const openWorkspace = useCallback((bundle: FiberEnclosureBundle, initialTab?: WorkspaceTab) => {
@@ -298,27 +394,30 @@ export const FiberSpliceScreen: React.FC = () => {
     (bundle: FiberEnclosureBundle, actionLabel: 'Kaydetmek' | 'Aktarım'): string | null => {
       if (bundle.enclosureType === 'ODF') {
         if (bundle.odfBlocks.length === 0) {
-          return `${actionLabel} için en az 1 OFDC/OFSD Rafı eklemelisiniz.`;
+          return withErrorCode(ROTA_ERR.FBR_ODF_NO_RAF, `${actionLabel} için en az 1 OFDC/OFSD Rafı eklemelisiniz.`);
         }
         for (const b of bundle.odfBlocks) {
           const sType = b.shelfType ?? 'OFSB';
           const portCnt = b.portEnd > 0 && b.portStart > 0 ? b.portEnd - b.portStart + 1 : 0;
           const casCnt = bundle.cassettes.filter((c) => c.odfBlockGuid === b.blockGuid).length;
           if (sType === 'OFEB' && casCnt === 0) {
-            return `OFEB rafı ("${b.label}") en az 1 ek kaseti içermelidir.`;
+            return withErrorCode(ROTA_ERR.FBR_OFEB_NO_CASSETTE, `OFEB rafı ("${b.label}") en az 1 ek kaseti içermelidir.`);
           }
           if (sType === 'OFBB' && portCnt === 0) {
-            return `OFBB rafı ("${b.label}") en az 1 patch portu içermelidir.`;
+            return withErrorCode(ROTA_ERR.FBR_OFBB_NO_PORT, `OFBB rafı ("${b.label}") en az 1 patch portu içermelidir.`);
           }
           if ((sType === 'OFSB' || sType === 'OTHER') && portCnt === 0 && casCnt === 0) {
-            return `${sType} rafı ("${b.label}") en az 1 patch portu veya 1 ek kaseti içermelidir.`;
+            return withErrorCode(ROTA_ERR.FBR_OFSB_EMPTY, `${sType} rafı ("${b.label}") en az 1 patch portu veya 1 ek kaseti içermelidir.`);
           }
         }
       }
       const minPhotos = Math.max(0, appConfig.fiberMinPhotoCount || 0);
       const currentPhotos = bundle.photos?.length ?? 0;
       if (minPhotos > 0 && currentPhotos < minPhotos) {
-        return `${actionLabel} için en az ${minPhotos} fotoğraf eklemelisiniz (mevcut: ${currentPhotos}).`;
+        return withErrorCode(
+          ROTA_ERR.FBR_MIN_PHOTO,
+          `${actionLabel} için en az ${minPhotos} fotoğraf eklemelisiniz (mevcut: ${currentPhotos}).`,
+        );
       }
       return null;
     },
@@ -347,9 +446,11 @@ export const FiberSpliceScreen: React.FC = () => {
       if (!silent) {
         showStatusMessage(`"${stamped.name}" cihaza kaydedildi.`, 'success');
       }
+      // Trigger automatic background sync if network & minimum rules are satisfied
+      void syncPendingRecords(false);
       return stamped;
     },
-    [workingEnclosure, validateBeforeSaveOrSync, showStatusMessage],
+    [workingEnclosure, validateBeforeSaveOrSync, showStatusMessage, syncPendingRecords],
   );
 
   // Back button guard when unsaved changes exist
@@ -657,7 +758,11 @@ export const FiberSpliceScreen: React.FC = () => {
     ],
   );
 
+  const canEditFiberLocation = Boolean(userAccess.canEditFiberLocation);
+  const canEditSavedFiberLocation = Boolean(userAccess.canEditSavedFiberLocation);
+
   // Start Location Picker (for CREATE or RELOCATE)
+  // EXECUTETT (canEditFiberLocation) controls manual map selection on + Ekle; without it, lock directly to live GPS.
   const startCreateOnMap = () => {
     setListSheetOpen(false);
     setSelectedMapGuid(null);
@@ -666,10 +771,23 @@ export const FiberSpliceScreen: React.FC = () => {
     setPickedCoords({ lat, lon });
     setRelocatingGuid(null);
     setReturnToWorkspaceAfterRelocate(false);
+    if (!canEditFiberLocation) {
+      setLocationMode('NONE');
+      setNewEncModal(true);
+      return;
+    }
     setLocationMode('CREATE');
   };
 
+  // UPDATETT (canEditSavedFiberLocation) controls relocating an already-saved Fiber record.
   const startRelocateOnMap = (bundle: FiberEnclosureBundle, fromWorkspace: boolean) => {
+    if (!canEditSavedFiberLocation) {
+      showStatusMessage(
+        withErrorCode(ROTA_ERR.LOC_SAVED_EDIT_FORBIDDEN, 'Kayıtlı fiber konumunu düzenleme yetkiniz bulunmamaktadır.'),
+        'warning',
+      );
+      return;
+    }
     setListSheetOpen(false);
     setEditEncModal(false);
     const lat = bundle.latitude ?? locationState.latitude ?? appConfig.mapDefaultCenterLat;
@@ -1465,6 +1583,63 @@ export const FiberSpliceScreen: React.FC = () => {
     );
   };
 
+  const renderStatusPickerModal = () => (
+    <Modal
+      visible={statusPickerEnclosure != null}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setStatusPickerEnclosure(null)}
+    >
+      <View style={styles.modalBackdrop}>
+        <View style={[styles.modalCard, { backgroundColor: colors.surface, borderColor: colors.outline }]}>
+          <Text style={[styles.modalTitle, { color: colors.onSurface }]}>Fiber Kayıt Durumu Seçin</Text>
+          {statusPickerEnclosure ? (
+            <Text style={{ fontSize: 12, color: colors.onSurfaceVariant }} numberOfLines={1}>
+              {statusPickerEnclosure.name} ({statusPickerEnclosure.code})
+            </Text>
+          ) : null}
+          <View style={{ gap: 8, marginTop: 4 }}>
+            {recordStatuses.map((st) => {
+              const current = (statusPickerEnclosure?.recordStatus || 'ACIK').toUpperCase();
+              const isSelected = current === st.code.toUpperCase();
+              return (
+                <TouchableOpacity
+                  key={st.code}
+                  onPress={() => {
+                    if (statusPickerEnclosure) {
+                      void handleUpdateFiberStatus(statusPickerEnclosure, st.code);
+                    }
+                  }}
+                  style={[
+                    styles.filterChip,
+                    {
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingVertical: 10,
+                      paddingHorizontal: 12,
+                      backgroundColor: isSelected ? `${st.colorHex}22` : colors.surfaceVariant,
+                      borderColor: isSelected ? st.colorHex : colors.outline,
+                    },
+                  ]}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: st.colorHex }} />
+                    <Text style={{ color: colors.onSurface, fontWeight: '800', fontSize: 13 }}>{st.name}</Text>
+                  </View>
+                  {isSelected ? <MaterialIcons name="check" size={18} color={st.colorHex} /> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <View style={{ marginTop: 8 }}>
+            <ActionButton label="Kapat" variant="secondary" onPress={() => setStatusPickerEnclosure(null)} />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+
   // ==================== LEVEL 0: MAP-FIRST + LIST SHEET ====================
   if (!activeEnclosure || locationMode !== 'NONE') {
     const filteredList = enclosures.filter((e) => {
@@ -1629,6 +1804,17 @@ export const FiberSpliceScreen: React.FC = () => {
               <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.onSurface, flex: 1 }} numberOfLines={1}>
                 {selectedMapEnc.name}
               </Text>
+              {(() => {
+                const st = resolveFiberStatusDef(selectedMapEnc.recordStatus);
+                return (
+                  <TouchableOpacity
+                    disabled={!userAccess.canChangeRecordStatus}
+                    onPress={() => setStatusPickerEnclosure(selectedMapEnc)}
+                  >
+                    <PillBadge label={st.name} color={st.colorHex} />
+                  </TouchableOpacity>
+                );
+              })()}
               <TouchableOpacity onPress={() => setSelectedMapGuid(null)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                 <MaterialIcons name="close" size={16} color={colors.onSurfaceVariant} />
               </TouchableOpacity>
@@ -1644,24 +1830,28 @@ export const FiberSpliceScreen: React.FC = () => {
                 <MaterialIcons name="edit" size={14} color="#fff" />
                 <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '800' }} numberOfLines={1}>Aç</Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => startRelocateOnMap(selectedMapEnc, false)}
-                accessibilityLabel="Konum Düzenle"
-                style={[styles.pinIconBtn, { backgroundColor: colors.surfaceVariant, borderColor: colors.outline, borderWidth: 1 }]}
-              >
-                <MaterialIcons name="edit-location-alt" size={15} color={colors.onSurface} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                disabled={isSyncing}
-                accessibilityLabel="Sunucuya Aktar"
-                onPress={() => void handleSyncEnclosure(selectedMapEnc)}
-                style={[
-                  styles.pinIconBtn,
-                  { backgroundColor: selectedMapEnc.syncStatus === 'SYNCED' ? SIGNAL_GREEN : SIGNAL_AMBER },
-                ]}
-              >
-                <MaterialIcons name="cloud-upload" size={15} color="#fff" />
-              </TouchableOpacity>
+              {canEditSavedFiberLocation ? (
+                <TouchableOpacity
+                  onPress={() => startRelocateOnMap(selectedMapEnc, false)}
+                  accessibilityLabel="Konum Düzenle"
+                  style={[styles.pinIconBtn, { backgroundColor: colors.surfaceVariant, borderColor: colors.outline, borderWidth: 1 }]}
+                >
+                  <MaterialIcons name="edit-location-alt" size={15} color={colors.onSurface} />
+                </TouchableOpacity>
+              ) : null}
+              {selectedMapEnc.syncStatus !== 'SYNCED' ? (
+                <TouchableOpacity
+                  disabled={isSyncing}
+                  accessibilityLabel="Sunucuya Aktar"
+                  onPress={() => void handleSyncEnclosure(selectedMapEnc)}
+                  style={[
+                    styles.pinIconBtn,
+                    { backgroundColor: SIGNAL_AMBER },
+                  ]}
+                >
+                  <MaterialIcons name="cloud-upload" size={15} color="#fff" />
+                </TouchableOpacity>
+              ) : null}
             </View>
           </View>
         ) : null}
@@ -1804,6 +1994,17 @@ export const FiberSpliceScreen: React.FC = () => {
                           <Text style={[styles.encTitle, { color: colors.onSurface, flex: 1 }]} numberOfLines={1}>
                             {item.name}
                           </Text>
+                          {(() => {
+                            const st = resolveFiberStatusDef(item.recordStatus);
+                            return (
+                              <TouchableOpacity
+                                disabled={!userAccess.canChangeRecordStatus}
+                                onPress={() => setStatusPickerEnclosure(item)}
+                              >
+                                <PillBadge label={st.name} color={st.colorHex} />
+                              </TouchableOpacity>
+                            );
+                          })()}
                           <PillBadge
                             label={item.syncStatus === 'SYNCED' ? 'Aktarıldı' : 'Bekliyor'}
                             color={item.syncStatus === 'SYNCED' ? SIGNAL_GREEN : SIGNAL_AMBER}
@@ -1815,18 +2016,22 @@ export const FiberSpliceScreen: React.FC = () => {
                       </View>
                     </View>
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
-                      <TouchableOpacity
-                        onPress={() => startRelocateOnMap(item, false)}
-                        style={[styles.smChip, { backgroundColor: colors.surface, borderColor: colors.outline }]}
-                      >
-                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.onSurface }}>Konum Düzenle</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => void handleSyncEnclosure(item)}
-                        style={[styles.smChip, { backgroundColor: colors.surface, borderColor: colors.primary }]}
-                      >
-                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.primary }}>Aktar</Text>
-                      </TouchableOpacity>
+                      {canEditSavedFiberLocation ? (
+                        <TouchableOpacity
+                          onPress={() => startRelocateOnMap(item, false)}
+                          style={[styles.smChip, { backgroundColor: colors.surface, borderColor: colors.outline }]}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.onSurface }}>Konum Düzenle</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {item.syncStatus !== 'SYNCED' ? (
+                        <TouchableOpacity
+                          onPress={() => void handleSyncEnclosure(item)}
+                          style={[styles.smChip, { backgroundColor: colors.surface, borderColor: colors.primary }]}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.primary }}>Aktar</Text>
+                        </TouchableOpacity>
+                      ) : null}
                       <TouchableOpacity
                         onPress={() => confirmDeleteEnclosure(item)}
                         style={[styles.smChip, { backgroundColor: colors.surface, borderColor: SIGNAL_RED, marginLeft: 'auto' }]}
@@ -2004,6 +2209,7 @@ export const FiberSpliceScreen: React.FC = () => {
             </View>
           </View>
         </Modal>
+        {renderStatusPickerModal()}
       </View>
     );
   }
@@ -2242,6 +2448,17 @@ export const FiberSpliceScreen: React.FC = () => {
               {activeEnclosure.name}
             </Text>
             <MaterialIcons name="edit" size={14} color={colors.primary} />
+            {(() => {
+              const st = resolveFiberStatusDef(activeEnclosure.recordStatus);
+              return (
+                <TouchableOpacity
+                  disabled={!userAccess.canChangeRecordStatus}
+                  onPress={() => setStatusPickerEnclosure(activeEnclosure)}
+                >
+                  <PillBadge label={st.name} color={st.colorHex} />
+                </TouchableOpacity>
+              );
+            })()}
           </View>
           <Text style={{ fontSize: 10.5, color: isDirty ? SIGNAL_AMBER : colors.onSurfaceVariant }} numberOfLines={1}>
             {isDirty ? '● Kaydedilmemiş • ' : ''}
@@ -2269,27 +2486,27 @@ export const FiberSpliceScreen: React.FC = () => {
           </Text>
         </TouchableOpacity>
 
-        {/* Sync Button */}
-        <TouchableOpacity
-          disabled={isSyncing}
-          onPress={() => void handleSyncEnclosure(activeEnclosure)}
-          style={[
-            styles.headerCompactBtn,
-            {
-              backgroundColor: activeEnclosure.syncStatus === 'SYNCED' && !isDirty ? SIGNAL_GREEN : colors.primary,
-              borderColor: activeEnclosure.syncStatus === 'SYNCED' && !isDirty ? SIGNAL_GREEN : colors.primary,
-            },
-          ]}
-        >
-          {isSyncing ? (
-            <ActivityIndicator size="small" color="#fff" />
-          ) : (
-            <MaterialIcons name="cloud-upload" size={15} color="#fff" />
-          )}
-          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>
-            {activeEnclosure.syncStatus === 'SYNCED' && !isDirty ? 'Tamam' : 'Aktar'}
-          </Text>
-        </TouchableOpacity>
+        {/* Sync Button — hidden when already SYNCED and no unsaved changes */}
+        {activeEnclosure.syncStatus !== 'SYNCED' || isDirty ? (
+          <TouchableOpacity
+            disabled={isSyncing}
+            onPress={() => void handleSyncEnclosure(activeEnclosure)}
+            style={[
+              styles.headerCompactBtn,
+              {
+                backgroundColor: colors.primary,
+                borderColor: colors.primary,
+              },
+            ]}
+          >
+            {isSyncing ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <MaterialIcons name="cloud-upload" size={15} color="#fff" />
+            )}
+            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>Aktar</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {/* 4 Sub-Tabs: Setup | Splice | Matrix | Diagram */}
@@ -2433,7 +2650,8 @@ export const FiberSpliceScreen: React.FC = () => {
               {/* 1A: Two Separate Floating Glass Pills at Top (Konum left, Fotoğraf right) */}
               <View style={styles.odfFloatTopRow} pointerEvents="box-none">
                 <TouchableOpacity
-                  activeOpacity={0.85}
+                  activeOpacity={canEditSavedFiberLocation ? 0.85 : 1}
+                  disabled={!canEditSavedFiberLocation}
                   onPress={() => startRelocateOnMap(activeEnclosure, true)}
                   style={[
                     styles.odfFloatPill,
@@ -2619,15 +2837,17 @@ export const FiberSpliceScreen: React.FC = () => {
         <ScrollView contentContainerStyle={{ padding: 12, gap: 12, paddingBottom: 40 }}>
           {/* Location Card */}
           <View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: colors.outline }]}>
-            <View style={styles.sectionHead}>
-              <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>Konum (GeoJSON)</Text>
-              <TouchableOpacity
-                onPress={() => startRelocateOnMap(activeEnclosure, true)}
-                style={[styles.smBtn, { backgroundColor: colors.primary }]}
-              >
-                <Text style={{ color: colors.onPrimary, fontWeight: '700', fontSize: 11.5 }}>Haritada Düzenle</Text>
-              </TouchableOpacity>
-            </View>
+              <View style={styles.sectionHead}>
+                <Text style={[styles.sectionTitle, { color: colors.onSurface }]}>Konum (GeoJSON)</Text>
+                {canEditSavedFiberLocation ? (
+                  <TouchableOpacity
+                    onPress={() => startRelocateOnMap(activeEnclosure, true)}
+                    style={[styles.smBtn, { backgroundColor: colors.primary }]}
+                  >
+                    <Text style={{ color: colors.onPrimary, fontWeight: '700', fontSize: 11.5 }}>Haritada Düzenle</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
             <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }}>
               {activeEnclosure.latitude != null && activeEnclosure.longitude != null
                 ? `Enlem: ${activeEnclosure.latitude.toFixed(6)} • Boylam: ${activeEnclosure.longitude.toFixed(6)}`
@@ -3497,11 +3717,13 @@ export const FiberSpliceScreen: React.FC = () => {
               placeholderTextColor={colors.onSurfaceVariant}
               style={[styles.input, { backgroundColor: colors.surfaceVariant, borderColor: colors.outline, color: colors.onSurface }]}
             />
-            <ActionButton
-              label="Konumu Haritada Düzenle"
-              variant="secondary"
-              onPress={() => startRelocateOnMap(activeEnclosure, true)}
-            />
+            {canEditSavedFiberLocation ? (
+              <ActionButton
+                label="Konumu Haritada Düzenle"
+                variant="secondary"
+                onPress={() => startRelocateOnMap(activeEnclosure, true)}
+              />
+            ) : null}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
                 <ActionButton label="İptal" variant="secondary" onPress={() => setEditEncModal(false)} />
@@ -4805,6 +5027,7 @@ export const FiberSpliceScreen: React.FC = () => {
         onError={(msg) => showStatusMessage(msg, 'error')}
         onDismiss={() => setCameraOpen(false)}
       />
+      {renderStatusPickerModal()}
     </View>
   );
 };

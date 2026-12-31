@@ -1,4 +1,10 @@
-export function formatFriendlyError(err: unknown, fallback = 'İşlem sırasında bir hata oluştu.'): string {
+import { ROTA_ERR, RotaErrorCode, withErrorCode } from './errorCodes';
+
+export function formatFriendlyError(
+  err: unknown,
+  fallback = 'İşlem sırasında bir hata oluştu.',
+  fallbackCode: RotaErrorCode = ROTA_ERR.API_UNKNOWN,
+): string {
   const raw =
     err instanceof Error
       ? err.message
@@ -8,7 +14,10 @@ export function formatFriendlyError(err: unknown, fallback = 'İşlem sırasınd
   const lower = raw.toLowerCase();
 
   if (lower.includes('abort') || lower.includes('timeout') || lower.includes('timed out')) {
-    return 'Sunucu yanıt vermedi (zaman aşımı). İnternet bağlantınızı kontrol edin.';
+    return withErrorCode(
+      ROTA_ERR.SYNC_TIMEOUT,
+      'Sunucu yanıt vermedi (zaman aşımı). İnternet bağlantınızı kontrol edin.',
+    );
   }
   if (
     lower.includes('network request failed') ||
@@ -19,25 +28,43 @@ export function formatFriendlyError(err: unknown, fallback = 'İşlem sırasınd
     lower.includes('unreachable') ||
     lower.includes('socket')
   ) {
-    return 'Sunucuya bağlanılamadı. Wi-Fi/mobil bağlantınızı ve Ayarlar ekranındaki sunucu adresini kontrol edin.';
+    return withErrorCode(
+      ROTA_ERR.SYNC_UNREACHABLE,
+      'Sunucuya bağlanılamadı. Wi-Fi/mobil bağlantınızı kontrol edin.',
+    );
   }
   if (lower.includes('http 401') || lower.includes('kimlik doğrulama gerekli')) {
-    return 'Oturum süreniz doldu veya başka bir cihazdan giriş yapıldı. Lütfen çıkış yapıp tekrar giriş yapın.';
+    return withErrorCode(
+      ROTA_ERR.AUTH_SESSION_EXPIRED,
+      'Oturum süreniz doldu veya başka bir cihazdan giriş yapıldı. Lütfen çıkış yapıp tekrar giriş yapın.',
+    );
   }
   if (lower.includes('http 403')) {
-    return 'Bu işlem için yetkiniz bulunmuyor.';
+    return withErrorCode(ROTA_ERR.AUTH_FORBIDDEN, 'Bu işlem için yetkiniz bulunmuyor.');
   }
   if (lower.includes('http 404')) {
-    return 'İstenen sunucu servisi bulunamadı. Sunucu adresini veya sürümünü kontrol edin.';
+    return withErrorCode(
+      ROTA_ERR.API_NOT_FOUND,
+      'İstenen sunucu servisi bulunamadı. Lütfen yönetici ile iletişime geçin.',
+    );
   }
   if (/http 5\d\d/.test(lower)) {
-    return 'Sunucuda geçici bir sorun oluştu. Lütfen kısa süre sonra tekrar deneyin.';
+    return withErrorCode(
+      ROTA_ERR.API_SERVER_ERROR,
+      'Sunucuda geçici bir sorun oluştu. Lütfen kısa süre sonra tekrar deneyin.',
+    );
   }
   if (lower.includes('http 400')) {
-    return 'Gönderilen veriler sunucu tarafından doğrulanamadı. Lütfen alanları kontrol edin.';
+    return withErrorCode(
+      ROTA_ERR.API_BAD_REQUEST,
+      'Gönderilen veriler sunucu tarafından doğrulanamadı. Lütfen alanları kontrol edin.',
+    );
   }
   if (lower.includes('json')) {
-    return 'Sunucudan beklenmeyen bir yanıt alındı. Sunucu adresini kontrol edin.';
+    return withErrorCode(
+      ROTA_ERR.SYNC_BAD_RESPONSE,
+      'Sunucudan beklenmeyen bir yanıt alındı.',
+    );
   }
-  return fallback;
+  return withErrorCode(fallbackCode, fallback);
 }

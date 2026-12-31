@@ -1,13 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.EntityFrameworkCore.Models;
 
-namespace InfoTrack.Api.Auth;
+namespace InfoTrack.Auth;
 
-/// <summary>
-/// Dedicated EF Core DbContext ONLY for OpenIddict's 4 OAuth 2.0 tables
-/// (OPENIDDICT_APPLICATIONS, OPENIDDICT_AUTHORIZATIONS, OPENIDDICT_SCOPES, OPENIDDICT_TOKENS).
-/// All business tables remain 100% Dapper + Oracle PL/SQL (PKG_FIELD_TRACK).
-/// </summary>
 public sealed class OpenIddictDbContext(
     DbContextOptions<OpenIddictDbContext> options,
     IConfiguration? configuration = null) : DbContext(options)

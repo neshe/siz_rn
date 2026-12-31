@@ -212,6 +212,9 @@ export interface FiberEnclosureBundle {
   orgUnitId: number | null;
   username: string;
   notes?: string | null;
+  recordStatus?: string | null;
+  recordStatusName?: string | null;
+  recordStatusColor?: string | null;
   capturedAtMillis: number;
   updatedAtMillis: number;
   syncStatus: 'PENDING' | 'SYNCED' | 'FAILED';

@@ -95,6 +95,7 @@ export function getPhotoQualityPreset(name?: string | null): PhotoQualityPreset 
 
 export interface AppConfig {
   apiBaseUrl: string;
+  authBaseUrl: string;
   authEnabled: boolean;
   authSessionValidityHours: number;
   authSmsOtpExpiryMinutes: number;
@@ -153,6 +154,7 @@ export const BUILD_ENFORCES_AUTH = process.env.EXPO_PUBLIC_AUTH_ENABLED === 'tru
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
   apiBaseUrl: (process.env.EXPO_PUBLIC_API_URL || 'https://cbstest.turktelekom.com.tr:30500').trim(),
+  authBaseUrl: (process.env.EXPO_PUBLIC_AUTH_URL || 'https://cbstest.turktelekom.com.tr:30501').trim(),
   authEnabled: BUILD_ENFORCES_AUTH,
   authSessionValidityHours: 16,
   authSmsOtpExpiryMinutes: 5,
@@ -366,6 +368,7 @@ export interface TaskDefinition {
   sortOrder: number;
   canCreate: boolean;
   canView: boolean;
+  canEditLocation?: boolean;
   fields: TaskField[];
 }
 
@@ -380,6 +383,10 @@ export interface UserAccessProfile {
   canDeleteAnyInScope: boolean;
   canChangeRecordStatus?: boolean;
   canAccessFiber?: boolean;
+  canEditLocation?: boolean;
+  canEditFiberLocation?: boolean;
+  canEditSavedLocation?: boolean;
+  canEditSavedFiberLocation?: boolean;
   allowedOrgUnitIds: number[];
   allowedViewTaskIds: number[];
 }

@@ -538,6 +538,17 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         return Task.CompletedTask;
     }
 
+    public Task<List<UserConfigDto>> SearchCorporateUsersAsync(string query, CancellationToken ct = default)
+    {
+        var q = (query ?? string.Empty).Trim();
+        return Task.FromResult(new List<UserConfigDto>
+        {
+            new() { UserId = 1, Username = "184575", DisplayName = "Admin 184575", IsActive = true },
+            new() { UserId = 2, Username = "184844", DisplayName = "Admin 184844", IsActive = true },
+            new() { UserId = 3, Username = "062850", DisplayName = "Admin 062850", IsActive = true },
+        }.Where(u => string.IsNullOrEmpty(q) || u.Username.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList());
+    }
+
     public Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default)
     {
         var idx = _userConfigs.FindIndex(x => x.Username.Equals(userCfg.Username, StringComparison.OrdinalIgnoreCase));
@@ -742,4 +753,12 @@ public sealed class InMemoryFieldRepository : IFieldRepository
 
     public Task<(bool Deleted, bool Forbidden)> DeleteFiberEnclosureAsync(string enclosureGuid, string requestingUsername, CancellationToken ct = default)
         => Task.FromResult((_fiberEnclosures.TryRemove(enclosureGuid, out _), false));
+
+    public Task<string> UpdateFiberStatusAsync(string enclosureGuid, string requestingUsername, string recordStatus, CancellationToken ct = default)
+    {
+        if (!_fiberEnclosures.TryGetValue(enclosureGuid, out var b)) return Task.FromResult("NOT_FOUND");
+        b.RecordStatus = string.IsNullOrWhiteSpace(recordStatus) ? "ACIK" : recordStatus.Trim().ToUpperInvariant();
+        b.UpdatedAt = DateTimeOffset.UtcNow;
+        return Task.FromResult("UPDATED");
+    }
 }

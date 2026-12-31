@@ -533,7 +533,11 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         bool CanDeleteAnyInScope,
         bool CanChangeRecordStatus,
         bool CanAccessFiber,
-        bool ShowDebugTabs);
+        bool ShowDebugTabs,
+        bool CanEditLocation,
+        bool CanEditFiberLocation,
+        bool CanEditSavedLocation,
+        bool CanEditSavedFiberLocation);
 
     private static async Task<CorporateAccessCheckResult?> CheckUserAccessViaPackageAsync(
         OracleConnection conn,
@@ -566,6 +570,10 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             var pChgStat = cmd.Parameters.Add("o_can_change_status", OracleDbType.Int32, ParameterDirection.Output);
             var pFiber = cmd.Parameters.Add("o_can_access_fiber", OracleDbType.Int32, ParameterDirection.Output);
             var pDebug = cmd.Parameters.Add("o_show_debug_tabs", OracleDbType.Int32, ParameterDirection.Output);
+            var pEditLoc = cmd.Parameters.Add("o_can_edit_location", OracleDbType.Int32, ParameterDirection.Output);
+            var pEditFiberLoc = cmd.Parameters.Add("o_can_edit_fiber_loc", OracleDbType.Int32, ParameterDirection.Output);
+            var pEditSavedLoc = cmd.Parameters.Add("o_can_edit_saved_loc", OracleDbType.Int32, ParameterDirection.Output);
+            var pEditSavedFiberLoc = cmd.Parameters.Add("o_can_edit_saved_floc", OracleDbType.Int32, ParameterDirection.Output);
 
             await cmd.ExecuteNonQueryAsync(ct);
 
@@ -589,7 +597,11 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 CanDeleteAnyInScope: OutInt(pDelAny) == 1,
                 CanChangeRecordStatus: OutInt(pChgStat) == 1,
                 CanAccessFiber: OutInt(pFiber) == 1,
-                ShowDebugTabs: OutInt(pDebug) == 1);
+                ShowDebugTabs: OutInt(pDebug) == 1,
+                CanEditLocation: OutInt(pEditLoc) == 1,
+                CanEditFiberLocation: OutInt(pEditFiberLoc) == 1,
+                CanEditSavedLocation: OutInt(pEditSavedLoc) == 1,
+                CanEditSavedFiberLocation: OutInt(pEditSavedFiberLoc) == 1);
         }
         catch (OracleException ex) when (ex.Number is 6550 or 4063 or 6508)
         {
@@ -629,6 +641,10 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 profile.CanDeleteAnyInScope = corp.CanDeleteAnyInScope;
                 profile.CanChangeRecordStatus = corp.CanChangeRecordStatus;
                 profile.CanAccessFiber = corp.CanAccessFiber;
+                profile.CanEditLocation = corp.CanEditLocation;
+                profile.CanEditFiberLocation = corp.CanEditFiberLocation;
+                profile.CanEditSavedLocation = corp.CanEditSavedLocation;
+                profile.CanEditSavedFiberLocation = corp.CanEditSavedFiberLocation;
                 return profile;
             }
 
@@ -1412,6 +1428,22 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                     {
                         profile.CanAccessFiber = ReadInt(r, "CANACCESSFIBER", 0) == 1;
                     }
+                    if (HasColumn(r, "CANEDITLOCATION"))
+                    {
+                        profile.CanEditLocation = ReadInt(r, "CANEDITLOCATION", 0) == 1;
+                    }
+                    if (HasColumn(r, "CANEDITFIBERLOCATION"))
+                    {
+                        profile.CanEditFiberLocation = ReadInt(r, "CANEDITFIBERLOCATION", 0) == 1;
+                    }
+                    if (HasColumn(r, "CANEDITSAVEDLOCATION"))
+                    {
+                        profile.CanEditSavedLocation = ReadInt(r, "CANEDITSAVEDLOCATION", 0) == 1;
+                    }
+                    if (HasColumn(r, "CANEDITSAVEDFIBERLOCATION"))
+                    {
+                        profile.CanEditSavedFiberLocation = ReadInt(r, "CANEDITSAVEDFIBERLOCATION", 0) == 1;
+                    }
                     var dbg = ReadNullableLong(r, "SHOWDEBUGTABS");
                     showDebugOverride = dbg.HasValue ? dbg.Value == 1 : null;
                 }
@@ -1477,6 +1509,7 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                         SortOrder = ReadInt(r, "SORTORDER"),
                         CanCreate = ReadInt(r, "CANCREATE", 1) == 1,
                         CanView = ReadInt(r, "CANVIEW", 1) == 1,
+                        CanEditLocation = HasColumn(r, "CANEDITLOCATION") && ReadInt(r, "CANEDITLOCATION", 0) == 1,
                     });
                 }
             }
@@ -1728,31 +1761,109 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         await using var conn = CreateConnection();
         try
         {
-            snap.OrgUnits = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
-                SELECT ID AS Id, PARENT_ID AS ParentId, SCOPE_TYPE AS ScopeType,
-                       CODE AS Code, NAME AS Name, IS_ACTIVE AS IsActive
-                FROM ORG_UNIT ORDER BY ID ASC
-                """, cancellationToken: ct))).ToList();
+            // 1. Corporate Geographic Scope Hierarchy from GISMASTER.CITY_ATTRIBUTES + WEB_REPORT.MUDURLUK_LISTE
+            var orgUnits = new List<OrgUnitDto>
+            {
+                new() { Id = 0, ParentId = null, ScopeType = "GENEL", Code = "TR", Name = "Türkiye (Genel)", IsActive = true }
+            };
+            try
+            {
+                var bolgeler = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
+                    SELECT DISTINCT COUNTY_ID AS Id, 0 AS ParentId, 'BOLGE' AS ScopeType,
+                           'BOLGE_' || COUNTY_ID AS Code,
+                           NVL(MAX(COUNTY_NAME), 'Bölge #' || COUNTY_ID) AS Name, 1 AS IsActive
+                    FROM GISMASTER.CITY_ATTRIBUTES
+                    WHERE COUNTY_ID IS NOT NULL
+                    GROUP BY COUNTY_ID
+                    ORDER BY Name ASC
+                    """, cancellationToken: ct))).ToList();
+                orgUnits.AddRange(bolgeler);
 
+                var iller = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
+                    SELECT CITY_ID AS Id, COUNTY_ID AS ParentId, 'IL' AS ScopeType,
+                           NVL(TO_CHAR(CITY_CODE), TO_CHAR(CITY_ID)) AS Code,
+                           NVL(CITY_NAME, 'İl #' || CITY_ID) AS Name, 1 AS IsActive
+                    FROM GISMASTER.CITY_ATTRIBUTES
+                    ORDER BY CITY_NAME ASC
+                    """, cancellationToken: ct))).ToList();
+                orgUnits.AddRange(iller);
+
+                var mudurlukler = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
+                    SELECT DISTINCT m.MUDURLUK_ID AS Id, ca.CITY_ID AS ParentId, 'MUDURLUK' AS ScopeType,
+                           'MUD_' || m.MUDURLUK_ID AS Code,
+                           NVL(m.MUDURLUK, 'Müdürlük #' || m.MUDURLUK_ID) || ' (' || NVL(m.IL, '') || ')' AS Name,
+                           1 AS IsActive
+                    FROM WEB_REPORT.MUDURLUK_LISTE m
+                    LEFT JOIN GISMASTER.CITY_ATTRIBUTES ca ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+                    WHERE m.MUDURLUK_ID IS NOT NULL
+                    ORDER BY Name ASC
+                    """, cancellationToken: ct))).ToList();
+                orgUnits.AddRange(mudurlukler);
+            }
+            catch (OracleException ex) when (ex.Number is 942 or 904) { }
+            snap.OrgUnits = orgUnits;
+
+            // 2. Corporate Roles from WEB_REPORT.TTROLE + WEB_REPORT.TTRESOURCEACTION (APPLICATIONID = 89999)
             snap.Roles = (await conn.QueryAsync<RoleDto>(new CommandDefinition("""
-                SELECT ID AS Id, CODE AS Code, NAME AS Name, DESCRIPTION AS Description,
-                       CAN_VIEW_ALL_IN_SCOPE AS CanViewAllInScope,
-                       CAN_DELETE_ANY_IN_SCOPE AS CanDeleteAnyInScope,
-                       SHOW_DEBUG_TABS AS ShowDebugTabs,
-                       IS_ACTIVE AS IsActive
-                FROM ROLE ORDER BY ID ASC
+                SELECT
+                    r.ID AS Id,
+                    UPPER(TRIM(r.NAME)) AS Code,
+                    r.NAME AS Name,
+                    NVL(MAX(ra.SCOPETYPE), 4) AS ScopeType,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.READTT    ELSE 0 END), 0) AS CanViewAllInScope,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.DELETETT  ELSE 0 END), 0) AS CanDeleteAnyInScope,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) IN ('ROTA_FIELD_RECORD', 'ROTA_FIBER') THEN ra.APPROVAL ELSE 0 END), 0) AS CanChangeRecordStatus,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.EXECUTETT ELSE 0 END), 0) AS CanEditLocation,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.UPDATETT  ELSE 0 END), 0) AS CanEditSavedLocation,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.READTT    ELSE 0 END), 0) AS CanAccessFiber,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.EXECUTETT ELSE 0 END), 0) AS CanEditFiberLocation,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.UPDATETT  ELSE 0 END), 0) AS CanEditSavedFiberLocation,
+                    NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_DEBUG_TABS'   THEN ra.READTT    ELSE 0 END), 0) AS ShowDebugTabs,
+                    1 AS IsActive
+                FROM WEB_REPORT.TTROLE r
+                LEFT JOIN WEB_REPORT.TTRESOURCEACTION ra ON ra.ROLEID = r.ID AND ra.APPLICATIONID = 89999
+                LEFT JOIN WEB_REPORT.TTRESOURCE res ON res.ID = ra.RESOURCEID AND res.RESOURCETYPEID = 1
+                WHERE r.ID >= 89900
+                   OR EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = r.ID AND x.APPLICATIONID = 89999)
+                GROUP BY r.ID, r.NAME
+                ORDER BY r.ID ASC
                 """, cancellationToken: ct))).ToList();
 
+            // 3. Corporate User <-> Role <-> Scope from WEB_REPORT.TTUSERROLE + GISMASTER.USER_DEFINITIONS
             snap.UserRoleScopes = (await conn.QueryAsync<UserRoleScopeDto>(new CommandDefinition("""
-                SELECT ID AS Id, USERNAME AS Username, ROLE_ID AS RoleId,
-                       ORG_UNIT_ID AS OrgUnitId, IS_ACTIVE AS IsActive
-                FROM USER_ROLE_SCOPE ORDER BY USERNAME ASC, ID ASC
+                SELECT
+                    (ur.USERID * 1000000 + ur.ROLEID) AS Id,
+                    ur.USERID                         AS UserId,
+                    TRIM(u.IDENTITY)                  AS Username,
+                    TRIM(u.NAME || ' ' || u.SURNAME)  AS DisplayName,
+                    ur.ROLEID                         AS RoleId,
+                    NVL(ur.SCOPETYPE, 4)              AS ScopeType,
+                    NVL(ur.SUBID, 0)                  AS OrgUnitId,
+                    CASE WHEN NVL(u.ACC_STATE, 0) = 0 THEN 1 ELSE 0 END AS IsActive
+                FROM WEB_REPORT.TTUSERROLE ur
+                INNER JOIN GISMASTER.USER_DEFINITIONS u ON u.ID = ur.USERID
+                WHERE ur.ROLEID >= 89900
+                   OR EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = ur.ROLEID AND x.APPLICATIONID = 89999)
+                ORDER BY u.IDENTITY ASC, ur.ROLEID ASC
                 """, cancellationToken: ct))).ToList();
 
+            // 4. Task Role Access from TASK_DEFINITION + WEB_REPORT.TTRESOURCE (RESOURCETYPEID=2) + TTRESOURCEACTION (89999)
             snap.TaskRoleAccess = (await conn.QueryAsync<TaskRoleAccessDto>(new CommandDefinition("""
-                SELECT TASK_ID AS TaskId, ROLE_ID AS RoleId, ORG_UNIT_ID AS OrgUnitId,
-                       CAN_CREATE AS CanCreate, CAN_VIEW AS CanView
-                FROM TASK_ROLE_ACCESS ORDER BY ROLE_ID ASC, TASK_ID ASC
+                SELECT
+                    td.ID                       AS TaskId,
+                    ra.ROLEID                   AS RoleId,
+                    NULL                        AS OrgUnitId,
+                    MAX(NVL(ra.INSERTT, 0))     AS CanCreate,
+                    MAX(NVL(ra.READTT, 0))      AS CanView,
+                    MAX(NVL(ra.EXECUTETT, 0))   AS CanEditLocation
+                FROM TASK_DEFINITION td
+                INNER JOIN WEB_REPORT.TTRESOURCE res
+                    ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE) AND res.RESOURCETYPEID = 2
+                INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
+                    ON ra.RESOURCEID = res.ID AND ra.APPLICATIONID = 89999
+                WHERE td.IS_ACTIVE = 1
+                GROUP BY td.ID, ra.ROLEID
+                ORDER BY ra.ROLEID ASC, td.ID ASC
                 """, cancellationToken: ct))).ToList();
 
             var allTasks = (await conn.QueryAsync<TaskDefinitionDto>(new CommandDefinition("""
@@ -1761,7 +1872,7 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                        NVL(tt.ICON_CODE, CASE WHEN UPPER(tt.CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END) AS TaskTypeIconCode,
                        t.CODE AS Code, t.NAME AS Name, t.DESCRIPTION AS Description,
                        t.MIN_PHOTO_COUNT AS MinPhotoCount, t.SHOW_AMOUNT_COST AS ShowAmountCost,
-                       t.SORT_ORDER AS SortOrder, 1 AS CanCreate, 1 AS CanView
+                       t.SORT_ORDER AS SortOrder, 1 AS CanCreate, 1 AS CanView, 1 AS CanEditLocation
                 FROM TASK_DEFINITION t
                 INNER JOIN TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID
                 WHERE t.IS_ACTIVE = 1
@@ -1787,15 +1898,22 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         }
         catch (OracleException ex) when (ex.Number is 942 or 904) { }
 
+        // 5. Corporate Users with ROTA roles from GISMASTER.USER_DEFINITIONS
         try
         {
             snap.UserConfigs = (await conn.QueryAsync<UserConfigDto>(new CommandDefinition("""
-                SELECT USERNAME AS Username,
-                       NVL(IS_ACTIVE, 1) AS IsActive,
-                       DISPLAY_NAME AS DisplayName,
-                       SHOW_DEBUG_TABS AS ShowDebugTabs,
-                       NOTES AS Notes
-                FROM USER_CONFIG ORDER BY USERNAME ASC
+                SELECT DISTINCT
+                    u.ID AS UserId,
+                    TRIM(u.IDENTITY) AS Username,
+                    CASE WHEN NVL(u.ACC_STATE, 0) = 0 THEN 1 ELSE 0 END AS IsActive,
+                    TRIM(u.NAME || ' ' || u.SURNAME) AS DisplayName,
+                    0 AS ShowDebugTabs,
+                    TRIM(NVL(u.DEPARTMENT, '') || CASE WHEN u.DEGREE IS NOT NULL THEN ' • ' || u.DEGREE ELSE '' END) AS Notes
+                FROM GISMASTER.USER_DEFINITIONS u
+                INNER JOIN WEB_REPORT.TTUSERROLE ur ON ur.USERID = u.ID
+                WHERE ur.ROLEID >= 89900
+                   OR EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = ur.ROLEID AND x.APPLICATIONID = 89999)
+                ORDER BY Username ASC
                 """, cancellationToken: ct))).ToList();
         }
         catch (OracleException ex) when (ex.Number is 942 or 904) { }
@@ -1854,66 +1972,153 @@ public sealed partial class OracleFieldRepository : IFieldRepository
 
     public async Task UpsertRoleAsync(RoleDto role, CancellationToken ct = default)
     {
-        const string sql = """
-            MERGE INTO ROLE t
-            USING (SELECT :Id AS ID FROM DUAL) s
-            ON (t.ID = s.ID)
-            WHEN MATCHED THEN
-                UPDATE SET CODE = :Code, NAME = :Name, DESCRIPTION = :Description,
-                           CAN_VIEW_ALL_IN_SCOPE = :CanViewAllInScope,
-                           CAN_DELETE_ANY_IN_SCOPE = :CanDeleteAnyInScope,
-                           SHOW_DEBUG_TABS = :ShowDebugTabs,
-                           IS_ACTIVE = :IsActive
-            WHEN NOT MATCHED THEN
-                INSERT (ID, CODE, NAME, DESCRIPTION, CAN_VIEW_ALL_IN_SCOPE, CAN_DELETE_ANY_IN_SCOPE, SHOW_DEBUG_TABS, IS_ACTIVE)
-                VALUES (:Id, :Code, :Name, :Description, :CanViewAllInScope, :CanDeleteAnyInScope, :ShowDebugTabs, :IsActive)
-            """;
         await using var conn = CreateConnection();
-        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        var roleId = role.Id > 0 ? role.Id : 89901;
+        var roleName = string.IsNullOrWhiteSpace(role.Name) ? role.Code : role.Name.Trim();
+        var scopeType = role.ScopeType is 1 or 2 or 3 or 4 or 5 ? role.ScopeType : 4;
+
+        // 1. Upsert into WEB_REPORT.TTROLE
+        await conn.ExecuteAsync(new CommandDefinition("""
+            MERGE INTO WEB_REPORT.TTROLE t
+            USING (SELECT :Id AS ID, :Name AS NAME FROM DUAL) s
+            ON (t.ID = s.ID)
+            WHEN MATCHED THEN UPDATE SET t.NAME = s.NAME
+            WHEN NOT MATCHED THEN INSERT (ID, NAME) VALUES (s.ID, s.NAME)
+            """, new { Id = roleId, Name = roleName }, transaction: tx, cancellationToken: ct));
+
+        // 2. Replace module-level TTRESOURCEACTION rows (89901=Field, 89902=Fiber, 89903=Debug) for APPLICATIONID=89999
+        await conn.ExecuteAsync(new CommandDefinition("""
+            DELETE FROM WEB_REPORT.TTRESOURCEACTION
+            WHERE ROLEID = :RoleId
+              AND APPLICATIONID = 89999
+              AND RESOURCEID IN (89901, 89902, 89903)
+            """, new { RoleId = roleId }, transaction: tx, cancellationToken: ct));
+
+        const string insAction = """
+            INSERT INTO WEB_REPORT.TTRESOURCEACTION
+                (ROLEID, RESOURCEID, READTT, INSERTT, EXECUTETT, EXPORT, APPROVAL, PRM1, PRM2, PRM3, UPDATETT, DELETETT, SCOPETYPE, APPLICATIONID)
+            VALUES
+                (:RoleId, :ResourceId, :ReadTt, :InsertTt, :ExecuteTt, 0, :Approval, 0, 0, 0, :UpdateTt, :DeleteTt, :ScopeType, 89999)
+            """;
+
+        // ROTA_FIELD_RECORD (89901)
+        await conn.ExecuteAsync(new CommandDefinition(insAction, new
         {
-            role.Id, role.Code, role.Name, role.Description,
-            CanViewAllInScope = role.CanViewAllInScope ? 1 : 0,
-            CanDeleteAnyInScope = role.CanDeleteAnyInScope ? 1 : 0,
-            ShowDebugTabs = role.ShowDebugTabs ? 1 : 0,
-            IsActive = role.IsActive ? 1 : 0
-        }, cancellationToken: ct));
+            RoleId = roleId,
+            ResourceId = 89901,
+            ReadTt = role.CanViewAllInScope ? 1 : 0,
+            InsertTt = 1,
+            ExecuteTt = role.CanEditLocation ? 1 : 0,
+            Approval = role.CanChangeRecordStatus ? 1 : 0,
+            UpdateTt = role.CanEditSavedLocation ? 1 : 0,
+            DeleteTt = role.CanDeleteAnyInScope ? 1 : 0,
+            ScopeType = scopeType
+        }, transaction: tx, cancellationToken: ct));
+
+        // ROTA_FIBER (89902)
+        if (role.CanAccessFiber || role.CanEditFiberLocation || role.CanEditSavedFiberLocation)
+        {
+            await conn.ExecuteAsync(new CommandDefinition(insAction, new
+            {
+                RoleId = roleId,
+                ResourceId = 89902,
+                ReadTt = role.CanAccessFiber ? 1 : 0,
+                InsertTt = role.CanAccessFiber ? 1 : 0,
+                ExecuteTt = role.CanEditFiberLocation ? 1 : 0,
+                Approval = role.CanChangeRecordStatus ? 1 : 0,
+                UpdateTt = role.CanEditSavedFiberLocation ? 1 : 0,
+                DeleteTt = role.CanDeleteAnyInScope ? 1 : 0,
+                ScopeType = scopeType
+            }, transaction: tx, cancellationToken: ct));
+        }
+
+        // ROTA_DEBUG_TABS (89903)
+        if (role.ShowDebugTabs)
+        {
+            await conn.ExecuteAsync(new CommandDefinition(insAction, new
+            {
+                RoleId = roleId,
+                ResourceId = 89903,
+                ReadTt = 1,
+                InsertTt = 0,
+                ExecuteTt = 0,
+                Approval = 0,
+                UpdateTt = 0,
+                DeleteTt = 0,
+                ScopeType = scopeType
+            }, transaction: tx, cancellationToken: ct));
+        }
+
+        await tx.CommitAsync(ct);
     }
 
     public async Task UpsertUserRoleScopeAsync(UserRoleScopeDto scope, CancellationToken ct = default)
     {
         await using var conn = CreateConnection();
-        if (scope.Id > 0)
+        var userId = scope.UserId;
+        if (userId <= 0 && !string.IsNullOrWhiteSpace(scope.Username))
         {
-            const string upd = """
-                UPDATE USER_ROLE_SCOPE
-                SET USERNAME = :Username, ROLE_ID = :RoleId, ORG_UNIT_ID = :OrgUnitId, IS_ACTIVE = :IsActive
-                WHERE ID = :Id
-                """;
-            var n = await conn.ExecuteAsync(new CommandDefinition(upd, new
-            {
-                scope.Id, scope.Username, scope.RoleId, scope.OrgUnitId,
-                IsActive = scope.IsActive ? 1 : 0
-            }, cancellationToken: ct));
-            if (n > 0) return;
+            var found = await conn.QueryFirstOrDefaultAsync<long?>(new CommandDefinition(
+                "SELECT ID FROM GISMASTER.USER_DEFINITIONS WHERE UPPER(TRIM(IDENTITY)) = UPPER(TRIM(:Identity)) FETCH FIRST 1 ROWS ONLY",
+                new { Identity = scope.Username }, cancellationToken: ct));
+            if (!found.HasValue)
+                throw new InvalidOperationException($"Sicil '{scope.Username}' GISMASTER.USER_DEFINITIONS tablosunda bulunamadı.");
+            userId = found.Value;
         }
-        const string ins = """
-            MERGE INTO USER_ROLE_SCOPE t
-            USING (SELECT :Username AS USERNAME, :RoleId AS ROLE_ID, :OrgUnitId AS ORG_UNIT_ID FROM DUAL) s
-            ON (UPPER(t.USERNAME) = UPPER(s.USERNAME) AND t.ROLE_ID = s.ROLE_ID AND t.ORG_UNIT_ID = s.ORG_UNIT_ID)
-            WHEN MATCHED THEN UPDATE SET IS_ACTIVE = :IsActive
-            WHEN NOT MATCHED THEN INSERT (USERNAME, ROLE_ID, ORG_UNIT_ID, IS_ACTIVE) VALUES (:Username, :RoleId, :OrgUnitId, :IsActive)
+
+        var scopeType = scope.ScopeType is 1 or 2 or 3 or 4 or 5 ? scope.ScopeType : 4;
+        var subId = scopeType == 4 ? 0 : scope.OrgUnitId;
+
+        const string mergeSql = """
+            MERGE INTO WEB_REPORT.TTUSERROLE t
+            USING (SELECT :UserId AS USERID, :RoleId AS ROLEID, :SubId AS SUBID, :ScopeType AS SCOPETYPE FROM DUAL) s
+            ON (t.USERID = s.USERID AND t.ROLEID = s.ROLEID)
+            WHEN MATCHED THEN UPDATE SET t.SUBID = s.SUBID, t.SCOPETYPE = s.SCOPETYPE
+            WHEN NOT MATCHED THEN INSERT (USERID, ROLEID, SUBID, SCOPETYPE) VALUES (s.USERID, s.ROLEID, s.SUBID, s.SCOPETYPE)
             """;
-        await conn.ExecuteAsync(new CommandDefinition(ins, new
+        await conn.ExecuteAsync(new CommandDefinition(mergeSql, new
         {
-            scope.Username, scope.RoleId, scope.OrgUnitId,
-            IsActive = scope.IsActive ? 1 : 0
+            UserId = userId,
+            RoleId = scope.RoleId,
+            SubId = subId,
+            ScopeType = scopeType
         }, cancellationToken: ct));
     }
 
     public async Task DeleteUserRoleScopeAsync(long id, CancellationToken ct = default)
     {
+        // Composite ID encoded by GetAdminSnapshotAsync as (USERID * 1_000_000 + ROLEID)
+        var userId = id / 1_000_000L;
+        var roleId = id % 1_000_000L;
         await using var conn = CreateConnection();
-        await conn.ExecuteAsync(new CommandDefinition("DELETE FROM USER_ROLE_SCOPE WHERE ID = :Id", new { Id = id }, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM WEB_REPORT.TTUSERROLE WHERE USERID = :UserId AND ROLEID = :RoleId",
+            new { UserId = userId, RoleId = roleId }, cancellationToken: ct));
+    }
+
+    public async Task<List<UserConfigDto>> SearchCorporateUsersAsync(string query, CancellationToken ct = default)
+    {
+        var q = (query ?? string.Empty).Trim();
+        await using var conn = CreateConnection();
+        const string sql = """
+            SELECT
+                u.ID AS UserId,
+                TRIM(u.IDENTITY) AS Username,
+                CASE WHEN NVL(u.ACC_STATE, 0) = 0 THEN 1 ELSE 0 END AS IsActive,
+                TRIM(u.NAME || ' ' || u.SURNAME) AS DisplayName,
+                0 AS ShowDebugTabs,
+                TRIM(NVL(u.DEPARTMENT, '') || CASE WHEN u.DEGREE IS NOT NULL THEN ' • ' || u.DEGREE ELSE '' END) AS Notes
+            FROM GISMASTER.USER_DEFINITIONS u
+            WHERE (:Query IS NULL OR UPPER(u.IDENTITY) LIKE '%' || UPPER(:Query) || '%'
+                   OR UPPER(u.NAME || ' ' || u.SURNAME) LIKE '%' || UPPER(:Query) || '%')
+            ORDER BY u.IDENTITY ASC
+            FETCH FIRST 50 ROWS ONLY
+            """;
+        return (await conn.QueryAsync<UserConfigDto>(new CommandDefinition(
+            sql, new { Query = string.IsNullOrWhiteSpace(q) ? null : q }, cancellationToken: ct))).ToList();
     }
 
     public async Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default)
@@ -2080,6 +2285,19 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             }, transaction: tx, cancellationToken: ct));
         }
 
+        // Auto-register/sync task into WEB_REPORT.TTRESOURCE (RESOURCETYPEID = 2) so corporate RBAC can assign it
+        var resId = 89910 + (task.Id % 1000);
+        await conn.ExecuteAsync(new CommandDefinition("""
+            MERGE INTO WEB_REPORT.TTRESOURCE t
+            USING (SELECT :Code AS NAME_IN_APP, 2 AS RESOURCETYPEID FROM DUAL) s
+            ON (UPPER(t.NAME_IN_APP) = UPPER(s.NAME_IN_APP) AND t.RESOURCETYPEID = s.RESOURCETYPEID)
+            WHEN MATCHED THEN
+                UPDATE SET t.NAME = :Name, t.DESCRIPTION = SUBSTR('ROTA Görev: ' || :Code, 1, 100)
+            WHEN NOT MATCHED THEN
+                INSERT (ID, NAME, DESCRIPTION, RESOURCETYPEID, RESOURCEORDER, NAME_IN_APP)
+                VALUES (:ResId, :Name, SUBSTR('ROTA Görev: ' || :Code, 1, 100), 2, :SortOrder, :Code)
+            """, new { ResId = resId, task.Code, task.Name, task.SortOrder }, transaction: tx, cancellationToken: ct));
+
         await tx.CommitAsync(ct);
     }
 
@@ -2089,25 +2307,56 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         await conn.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
 
-        await conn.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM TASK_ROLE_ACCESS WHERE ROLE_ID = :RoleId",
-            new { RoleId = roleId }, transaction: tx, cancellationToken: ct));
+        // Remove existing task-level (RESOURCETYPEID = 2) actions for this role under APPLICATIONID = 89999
+        await conn.ExecuteAsync(new CommandDefinition("""
+            DELETE FROM WEB_REPORT.TTRESOURCEACTION
+            WHERE ROLEID = :RoleId
+              AND APPLICATIONID = 89999
+              AND RESOURCEID IN (SELECT ID FROM WEB_REPORT.TTRESOURCE WHERE RESOURCETYPEID = 2)
+            """, new { RoleId = roleId }, transaction: tx, cancellationToken: ct));
 
-        const string ins = """
-            INSERT INTO TASK_ROLE_ACCESS (TASK_ID, ROLE_ID, ORG_UNIT_ID, CAN_CREATE, CAN_VIEW)
-            VALUES (:TaskId, :RoleId, :OrgUnitId, :CanCreate, :CanView)
-            """;
+        var roleScopeType = await conn.QueryFirstOrDefaultAsync<int?>(new CommandDefinition(
+            "SELECT MAX(SCOPETYPE) FROM WEB_REPORT.TTRESOURCEACTION WHERE ROLEID = :RoleId AND APPLICATIONID = 89999",
+            new { RoleId = roleId }, transaction: tx, cancellationToken: ct)) ?? 4;
+
         foreach (var e in entries)
         {
-            await conn.ExecuteAsync(new CommandDefinition(ins, new
+            if (!e.CanCreate && !e.CanView && !e.CanEditLocation) continue;
+
+            var taskRow = await conn.QueryFirstOrDefaultAsync<(string Code, string Name)?>(new CommandDefinition(
+                "SELECT CODE AS Code, NAME AS Name FROM TASK_DEFINITION WHERE ID = :TaskId",
+                new { e.TaskId }, transaction: tx, cancellationToken: ct));
+            if (taskRow is null) continue;
+
+            var resourceId = await conn.QueryFirstOrDefaultAsync<long?>(new CommandDefinition(
+                "SELECT ID FROM WEB_REPORT.TTRESOURCE WHERE UPPER(NAME_IN_APP) = UPPER(:Code) AND RESOURCETYPEID = 2 FETCH FIRST 1 ROWS ONLY",
+                new { taskRow.Value.Code }, transaction: tx, cancellationToken: ct));
+
+            if (!resourceId.HasValue)
             {
-                e.TaskId,
+                resourceId = 89910 + (e.TaskId % 1000);
+                await conn.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO WEB_REPORT.TTRESOURCE (ID, NAME, DESCRIPTION, RESOURCETYPEID, RESOURCEORDER, NAME_IN_APP)
+                    VALUES (:Id, :Name, SUBSTR('ROTA Görev: ' || :Code, 1, 100), 2, 100, :Code)
+                    """, new { Id = resourceId.Value, taskRow.Value.Name, taskRow.Value.Code }, transaction: tx, cancellationToken: ct));
+            }
+
+            await conn.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO WEB_REPORT.TTRESOURCEACTION
+                    (ROLEID, RESOURCEID, READTT, INSERTT, EXECUTETT, EXPORT, APPROVAL, PRM1, PRM2, PRM3, UPDATETT, DELETETT, SCOPETYPE, APPLICATIONID)
+                VALUES
+                    (:RoleId, :ResourceId, :ReadTt, :InsertTt, :ExecuteTt, 0, 0, 0, 0, 0, 0, 0, :ScopeType, 89999)
+                """, new
+            {
                 RoleId = roleId,
-                e.OrgUnitId,
-                CanCreate = e.CanCreate ? 1 : 0,
-                CanView = e.CanView ? 1 : 0
+                ResourceId = resourceId.Value,
+                ReadTt = e.CanView ? 1 : 0,
+                InsertTt = e.CanCreate ? 1 : 0,
+                ExecuteTt = e.CanEditLocation ? 1 : 0,
+                ScopeType = roleScopeType
             }, transaction: tx, cancellationToken: ct));
         }
+
         await tx.CommitAsync(ct);
     }
 

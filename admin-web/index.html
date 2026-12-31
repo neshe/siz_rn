@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ROTA — Yönetim & Konfigürasyon Stüdyosu</title>
+  <script src="config.js"></script>
   <style>
     :root {
       --bg: #0b1120;
@@ -265,8 +266,11 @@
       </div>
     </div>
     <div class="topbar-right">
+      <span id="authUserPill" class="pill offline" style="display:none;"><span class="dot"></span><span id="authUserText"></span></span>
+      <button id="authLoginBtn" class="btn primary" onclick="startAdminLogin()">Giriş Yap</button>
+      <button id="authLogoutBtn" class="btn danger" style="display:none;" onclick="adminLogout()">Çıkış</button>
       <span id="connPill" class="pill offline"><span class="dot"></span><span>Bağlanıyor...</span></span>
-      <input id="apiBaseInput" class="api-input" title="Oracle .NET 10 API Adresi" />
+      <input id="apiBaseInput" class="api-input" style="display:none;" title="Oracle .NET 10 API Adresi" />
       <button class="btn" onclick="loadSnapshot()">Yenile</button>
       <button class="btn primary" onclick="openSqlExport()">SQL Dışa Aktar</button>
     </div>
@@ -339,7 +343,9 @@ const TABS = [
 ];
 
 // ==================== State ====================
-let apiBase = window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:5000';
+let apiBase = (window.ROTA_ADMIN_CONFIG && window.ROTA_ADMIN_CONFIG.apiBaseUrl)
+  ? window.ROTA_ADMIN_CONFIG.apiBaseUrl
+  : (window.location.protocol.startsWith('http') ? window.location.origin : 'https://cbstest.turktelekom.com.tr:30500');
 let isLiveApi = false;
 let activeTab = 'tasks';
 let state = {
@@ -451,13 +457,175 @@ function getDemoSnapshot() {
   };
 }
 
+// ==================== Admin Browser Auth (PKCE via InfoTrack.Auth) ====================
+const authBase = (window.ROTA_ADMIN_CONFIG && window.ROTA_ADMIN_CONFIG.authBaseUrl)
+  ? window.ROTA_ADMIN_CONFIG.authBaseUrl.replace(/\/+$/, '')
+  : 'https://cbstest.turktelekom.com.tr:30501';
+const adminClientId = (window.ROTA_ADMIN_CONFIG && window.ROTA_ADMIN_CONFIG.clientId) || 'rota-admin';
+const AUTH_STORAGE_KEY = 'rota_admin_auth_v1';
+const PKCE_STORAGE_KEY = 'rota_admin_pkce_v1';
+
+function getStoredAdminAuth() {
+  try { return JSON.parse(sessionStorage.getItem(AUTH_STORAGE_KEY) || 'null'); } catch { return null; }
+}
+function setStoredAdminAuth(obj) {
+  if (!obj) sessionStorage.removeItem(AUTH_STORAGE_KEY);
+  else sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(obj));
+  updateAuthUi();
+}
+function decodeJwtPayload(token) {
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(decodeURIComponent(escape(atob(part))));
+  } catch { return {}; }
+}
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function startAdminLogin() {
+  const verifierBytes = new Uint8Array(32);
+  crypto.getRandomValues(verifierBytes);
+  const verifier = base64Url(verifierBytes);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  const challenge = base64Url(new Uint8Array(digest));
+  const stateVal = base64Url(crypto.getRandomValues(new Uint8Array(12)));
+  const redirectUri = window.location.origin + window.location.pathname;
+  sessionStorage.setItem(PKCE_STORAGE_KEY, JSON.stringify({ verifier, state: stateVal, redirectUri }));
+
+  const params = new URLSearchParams({
+    client_id: adminClientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'openid profile offline_access rota_api',
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state: stateVal,
+    device_id: 'admin-web'
+  });
+  window.location.href = `${authBase}/connect/authorize?${params.toString()}`;
+}
+async function handleAuthCallbackIfPresent() {
+  const qs = new URLSearchParams(window.location.search);
+  const code = qs.get('code');
+  const stateParam = qs.get('state');
+  if (!code) return false;
+  const saved = (() => { try { return JSON.parse(sessionStorage.getItem(PKCE_STORAGE_KEY) || 'null'); } catch { return null; } })();
+  sessionStorage.removeItem(PKCE_STORAGE_KEY);
+  window.history.replaceState({}, document.title, window.location.origin + window.location.pathname);
+  if (!saved || (saved.state && saved.state !== stateParam)) {
+    showToast('Giriş doğrulaması başarısız (state uyuşmuyor). Tekrar deneyin.', true);
+    return false;
+  }
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: adminClientId,
+    code,
+    redirect_uri: saved.redirectUri,
+    code_verifier: saved.verifier
+  });
+  const resp = await fetch(`${authBase}/connect/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  });
+  if (!resp.ok) {
+    showToast(`Oturum açılamadı (HTTP ${resp.status}).`, true);
+    return false;
+  }
+  const data = await resp.json();
+  const claims = decodeJwtPayload(data.access_token || '');
+  setStoredAdminAuth({
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token || null,
+    expiresAt: Date.now() + ((data.expires_in || 1800) * 1000) - 30000,
+    username: claims.name || claims.sub || 'Admin',
+    role: claims.role || ''
+  });
+  showToast(`${claims.name || 'Kullanıcı'} olarak giriş yapıldı.`);
+  return true;
+}
+async function refreshAdminTokenIfNeeded() {
+  const auth = getStoredAdminAuth();
+  if (!auth || !auth.accessToken) return null;
+  if (Date.now() < (auth.expiresAt || 0)) return auth.accessToken;
+  if (!auth.refreshToken) { setStoredAdminAuth(null); return null; }
+  try {
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      client_id: adminClientId,
+      refresh_token: auth.refreshToken
+    });
+    const resp = await fetch(`${authBase}/connect/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    });
+    if (!resp.ok) { setStoredAdminAuth(null); return null; }
+    const data = await resp.json();
+    const claims = decodeJwtPayload(data.access_token || '');
+    const next = {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || auth.refreshToken,
+      expiresAt: Date.now() + ((data.expires_in || 1800) * 1000) - 30000,
+      username: claims.name || auth.username,
+      role: claims.role || auth.role
+    };
+    setStoredAdminAuth(next);
+    return next.accessToken;
+  } catch {
+    return auth.accessToken;
+  }
+}
+async function adminLogout() {
+  const auth = getStoredAdminAuth();
+  if (auth && auth.accessToken) {
+    try {
+      await fetch(`${authBase}/connect/revoke-session`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${auth.accessToken}` }
+      });
+    } catch {}
+  }
+  setStoredAdminAuth(null);
+  showToast('Oturum kapatıldı.');
+  loadSnapshot();
+}
+function updateAuthUi() {
+  const auth = getStoredAdminAuth();
+  const pill = document.getElementById('authUserPill');
+  const txt = document.getElementById('authUserText');
+  const loginBtn = document.getElementById('authLoginBtn');
+  const logoutBtn = document.getElementById('authLogoutBtn');
+  if (!pill) return;
+  if (auth && auth.accessToken) {
+    pill.style.display = 'inline-flex';
+    pill.className = 'pill live';
+    txt.textContent = `${auth.username}${auth.role ? ' • ' + auth.role : ''}`;
+    loginBtn.style.display = 'none';
+    logoutBtn.style.display = 'inline-flex';
+  } else {
+    pill.style.display = 'none';
+    loginBtn.style.display = 'inline-flex';
+    logoutBtn.style.display = 'none';
+  }
+}
+
 // ==================== API Helpers ====================
 async function apiFetch(path, opts={}) {
   const url = apiBase.replace(/\/+$/,'') + path;
+  const token = await refreshAdminTokenIfNeeded();
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : { 'X-Test-Username':'TEST_USER' };
   const res = await fetch(url, {
-    headers: { 'Content-Type':'application/json', 'X-Test-Username':'TEST_USER', ...(opts.headers||{}) },
+    headers: { 'Content-Type':'application/json', ...authHeaders, ...(opts.headers||{}) },
     ...opts
   });
+  if (res.status === 401) {
+    setStoredAdminAuth(null);
+    throw new Error('HTTP 401: Lütfen sağ üstten Giriş Yap butonuna tıklayın.');
+  }
+  if (res.status === 403) {
+    throw new Error('HTTP 403: Bu panel için ROTA_ADMIN rolü gereklidir.');
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -475,7 +643,16 @@ async function loadSnapshot() {
     isLiveApi = false;
     state = getDemoSnapshot();
     pill.className = 'pill offline';
-    pill.innerHTML = '<span class="dot"></span><span>Çevrimdışı / Demo Mod</span>';
+    const msg = String(e && e.message || '');
+    if (msg.includes('401')) {
+      pill.innerHTML = '<span class="dot"></span><span>Giriş Gerekli (401)</span>';
+      showToast('Canlı API için sağ üstteki "Giriş Yap" ile oturum açın.', true);
+    } else if (msg.includes('403')) {
+      pill.innerHTML = '<span class="dot"></span><span>Yetkisiz (ROTA_ADMIN Gerekli)</span>';
+      showToast('Bu kullanıcı ROTA_ADMIN yetkisine sahip değil (403).', true);
+    } else {
+      pill.innerHTML = '<span class="dot"></span><span>Çevrimdışı / Demo Mod</span>';
+    }
   }
   if (!selectedTaskId && state.tasks.length) selectedTaskId = state.tasks[0].id;
   if (!selectedTaskTypeId && state.taskTypes.length) selectedTaskTypeId = state.taskTypes[0].id;
@@ -894,44 +1071,53 @@ function renderRolesTab() {
   const assignedTasks = state.tasks.filter(t => assignedIds.has(t.id));
 
   return `<div class="info-banner">
-    <strong>Roller, Görev Yetkileri ve Görünürlük Kuralı (3 Şartın Kesişimi — VE / AND):</strong>
-    Bir kullanıcının başka kullanıcıların kayıtlarını haritada görebilmesi için şu 3 koşulun <strong>aynı anda</strong> sağlanması gerekir <em>(her kullanıcı kendi kayıtlarını daima görür)</em>:
-    <strong>(1)</strong> Rolde <code>CAN_VIEW_ALL_IN_SCOPE = 1</code> olmalı (<code>0</code> ise — ör. <code>saha.gizli</code> — yalnızca kendi kayıtlarını görür);
-    <strong>(2)</strong> İlgili görevde <strong>Gör (<code>CAN_VIEW = 1</code>)</strong> yetkisi bulunmalı;
-    <strong>(3)</strong> Kaydın <code>ORG_UNIT_ID</code> değeri kullanıcının kendi konum birimi veya <strong>alt hiyerarşisinde</strong> (<code>GENEL → BOLGE → IL → MUDURLUK</code>) yer almalıdır.
-    <br/><em>Örnek:</em> <code>il.ankara</code> (<code>IL=101</code>) kayıt eklerse <code>bolge.icanadolu</code> (<code>BOLGE=10</code>) ve <code>TEST_USER</code> (<code>GENEL=1</code>) bu kaydı görür; ancak <code>TEST_USER</code> (<code>GENEL=1</code>) kayıt eklediğinde <code>1</code> birimi <code>10</code> biriminin üstünde kaldığı için <code>bolge.icanadolu</code> bu kaydı görmez. <strong>Gör = true</strong> yalnızca hiyerarşi kapsamı içinde geçerlidir.
+    <strong>Kurumsal Rol &amp; Yetki Matrisi (<code>WEB_REPORT.TTROLE</code> + <code>TTRESOURCEACTION</code> • <code>APPLICATIONID = 89999</code>):</strong>
+    Modül yetkileri (<code>RESOURCETYPEID = 1</code>) ve görev yetkileri (<code>RESOURCETYPEID = 2</code>) doğrudan kurumsal tablolara yazılır.
+    <strong>Konum Düzelt</strong> yetkisi hem modül (Harita / Fiber) hem de görev bazında <code>EXECUTETT = 1</code> ile yönetilir.
   </div>
   <div class="grid-2">
     <div class="panel">
-      <div class="panel-title"><span>Roller (${state.roles.length})</span><button class="btn sm primary" onclick="createNewRole()">+ Yeni Rol</button></div>
+      <div class="panel-title"><span>ROTA Rolleri — TTROLE (${state.roles.length})</span><button class="btn sm primary" onclick="createNewRole()">+ Yeni Rol</button></div>
       ${state.roles.map(r => `
         <div class="list-item ${role && r.id===role.id?'selected':''}" onclick="selectedRoleId=${r.id};selectedAvailTaskIds.clear();selectedAssignedTaskIds.clear();render()">
           <div style="flex:1;">
-            <div style="font-size:13px;font-weight:700;">${esc(r.name)} <span class="badge">${esc(r.code)}</span></div>
+            <div style="font-size:13px;font-weight:700;">${esc(r.name)} <span class="badge">#${r.id}</span></div>
             <div style="font-size:10.5px;color:var(--muted);">
-              ${r.canViewAllInScope?'Kapsam Görünür':'Sadece Kendi'} • ${r.canDeleteAnyInScope?'Admin Silme':'Sahibi Siler'} • ${r.showDebugTabs?'Debug Açık':'Debug Kapalı'}
+              ${r.canViewAllInScope?'Kapsam Gör':'Sadece Kendi'} • ${r.canEditLocation?'Harita Konum✓':'Harita Konum✕'}${r.canEditSavedLocation?' (Kayıtlı✓)':''} • ${r.canAccessFiber?'Fiber✓':'Fiber✕'}${r.canEditFiberLocation?' (Konum✓)':''}${r.canEditSavedFiberLocation?' (Kayıtlı✓)':''} • ${r.showDebugTabs?'Debug✓':'Debug✕'}
             </div>
           </div>
         </div>
       `).join('')}
 
       ${role ? `
-        <div class="panel-title" style="margin-top:14px;"><span>Rol Ayarları</span><button class="btn sm success" onclick="saveRole(${role.id})">Rolü Kaydet</button></div>
+        <div class="panel-title" style="margin-top:14px;"><span>Rol &amp; Modül Yetkileri (TTRESOURCEACTION)</span><button class="btn sm success" onclick="saveRole(${role.id})">Rolü Kaydet</button></div>
         <div class="row">
-          <div class="field"><label>Rol Adı</label><input class="input" value="${esc(role.name)}" oninput="patchRole(${role.id},'name',this.value)" /></div>
-          <div class="field"><label>Kod</label><input class="input" value="${esc(role.code)}" oninput="patchRole(${role.id},'code',this.value.toUpperCase())" /></div>
+          <div class="field"><label>Rol Adı (TTROLE.NAME)</label><input class="input" value="${esc(role.name)}" oninput="patchRole(${role.id},'name',this.value)" /></div>
+          <div class="field"><label>Varsayılan Kapsam (SCOPETYPE)</label>
+            <select onchange="patchRole(${role.id},'scopeType',Number(this.value))">
+              <option value="4" ${(role.scopeType||4)===4?'selected':''}>4 — Türkiye (Genel)</option>
+              <option value="3" ${role.scopeType===3?'selected':''}>3 — Bölge</option>
+              <option value="2" ${role.scopeType===2?'selected':''}>2 — İl</option>
+              <option value="5" ${role.scopeType===5?'selected':''}>5 — Telekom Müdürlüğü</option>
+            </select>
+          </div>
         </div>
-        <div class="field"><label>Açıklama</label><input class="input" value="${esc(role.description||'')}" oninput="patchRole(${role.id},'description',this.value)" /></div>
-        <label class="switch-row"><span>Kapsamdaki Tüm Kayıtları Gör (CAN_VIEW_ALL_IN_SCOPE)</span><input type="checkbox" ${role.canViewAllInScope?'checked':''} onchange="patchRole(${role.id},'canViewAllInScope',this.checked)" /></label>
-        <label class="switch-row"><span>Kapsamdaki Her Kaydı Silebilir (CAN_DELETE_ANY_IN_SCOPE)</span><input type="checkbox" ${role.canDeleteAnyInScope?'checked':''} onchange="patchRole(${role.id},'canDeleteAnyInScope',this.checked)" /></label>
-        <label class="switch-row"><span>GNSS &amp; Ağ Debug Sekmeleri (SHOW_DEBUG_TABS)</span><input type="checkbox" ${role.showDebugTabs?'checked':''} onchange="patchRole(${role.id},'showDebugTabs',this.checked)" /></label>
+        <label class="switch-row"><span>Kapsamdaki Tüm Kayıtları Gör (ROTA_FIELD_RECORD.READTT)</span><input type="checkbox" ${role.canViewAllInScope?'checked':''} onchange="patchRole(${role.id},'canViewAllInScope',this.checked)" /></label>
+        <label class="switch-row"><span>Kapsamdaki Her Kaydı Sil (ROTA_FIELD_RECORD.DELETETT)</span><input type="checkbox" ${role.canDeleteAnyInScope?'checked':''} onchange="patchRole(${role.id},'canDeleteAnyInScope',this.checked)" /></label>
+        <label class="switch-row"><span><strong>Kayıt Durumu Değiştirme — Harita &amp; Fiber (APPROVAL)</strong></span><input type="checkbox" ${role.canChangeRecordStatus?'checked':''} onchange="patchRole(${role.id},'canChangeRecordStatus',this.checked)" /></label>
+        <label class="switch-row"><span><strong>Harita Konum Düzelt — Yeni Kayıt (ROTA_FIELD_RECORD.EXECUTETT)</strong></span><input type="checkbox" ${role.canEditLocation?'checked':''} onchange="patchRole(${role.id},'canEditLocation',this.checked)" /></label>
+        <label class="switch-row"><span>Harita Kayıtlı Konum Düzenle (ROTA_FIELD_RECORD.UPDATETT)</span><input type="checkbox" ${role.canEditSavedLocation?'checked':''} onchange="patchRole(${role.id},'canEditSavedLocation',this.checked)" /></label>
+        <label class="switch-row"><span>Fiber Sekmesi Erişimi (ROTA_FIBER.READTT)</span><input type="checkbox" ${role.canAccessFiber?'checked':''} onchange="patchRole(${role.id},'canAccessFiber',this.checked)" /></label>
+        <label class="switch-row"><span><strong>Fiber Konum Düzelt — Yeni Kayıt (ROTA_FIBER.EXECUTETT)</strong></span><input type="checkbox" ${role.canEditFiberLocation?'checked':''} onchange="patchRole(${role.id},'canEditFiberLocation',this.checked)" /></label>
+        <label class="switch-row"><span>Fiber Kayıtlı Konum Düzenle (ROTA_FIBER.UPDATETT)</span><input type="checkbox" ${role.canEditSavedFiberLocation?'checked':''} onchange="patchRole(${role.id},'canEditSavedFiberLocation',this.checked)" /></label>
+        <label class="switch-row"><span>GNSS &amp; Ağ Test Sekmeleri (ROTA_DEBUG_TABS.READTT)</span><input type="checkbox" ${role.showDebugTabs?'checked':''} onchange="patchRole(${role.id},'showDebugTabs',this.checked)" /></label>
       ` : ''}
     </div>
 
     <div class="panel">
       ${role ? `
         <div class="panel-title">
-          <span>"${esc(role.name)}" Rolüne Görev Atama (Select-Move / Sürükle-Bırak)</span>
+          <span>"${esc(role.name)}" Rolüne Görev Atama (TTRESOURCE Tip=2)</span>
           <button class="btn success" onclick="saveRoleTaskAccess(${role.id})">Görev Yetkilerini Kaydet</button>
         </div>
         <div class="dual-wrap">
@@ -963,9 +1149,10 @@ function renderRolesTab() {
                 onclick="toggleSet(selectedAssignedTaskIds,${t.id});render()">
                 <div style="flex:1;">
                   <div style="font-size:12px;font-weight:700;">${esc(t.name)}</div>
-                  <div style="display:flex;gap:10px;margin-top:4px;font-size:11px;color:var(--muted);" onclick="event.stopPropagation()">
-                    <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" ${entry.canCreate?'checked':''} onchange="patchRoleAccess(${role.id},${t.id},'canCreate',this.checked)" /> Oluştur</label>
-                    <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" ${entry.canView?'checked':''} onchange="patchRoleAccess(${role.id},${t.id},'canView',this.checked)" /> Gör</label>
+                  <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:4px;font-size:11px;color:var(--muted);" onclick="event.stopPropagation()">
+                    <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" ${entry.canCreate?'checked':''} onchange="patchRoleAccess(${role.id},${t.id},'canCreate',this.checked)" /> Oluştur (INSERTT)</label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" ${entry.canView?'checked':''} onchange="patchRoleAccess(${role.id},${t.id},'canView',this.checked)" /> Gör (READTT)</label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;color:#fb923c;font-weight:700;"><input type="checkbox" ${entry.canEditLocation?'checked':''} onchange="patchRoleAccess(${role.id},${t.id},'canEditLocation',this.checked)" /> Konum Düzelt (EXECUTETT)</label>
                   </div>
                 </div>
               </div>`;
@@ -978,14 +1165,14 @@ function renderRolesTab() {
 }
 function toggleSet(s, id) { if (s.has(id)) s.delete(id); else s.add(id); }
 function createNewRole() {
-  const maxId = state.roles.reduce((m,r)=>Math.max(m,r.id), 0);
-  const r = { id:maxId+1, code:'ROLE_'+(maxId+1), name:'Yeni Rol', description:'', canViewAllInScope:true, canDeleteAnyInScope:false, showDebugTabs:false, isActive:true };
+  const maxId = state.roles.reduce((m,r)=>Math.max(m,r.id), 89906);
+  const r = { id:maxId+1, code:'ROTA_ROL_'+(maxId+1), name:'ROTA_ROL_'+(maxId+1), description:'', scopeType:4, canViewAllInScope:true, canDeleteAnyInScope:false, canChangeRecordStatus:false, canEditLocation:false, canEditSavedLocation:false, canAccessFiber:false, canEditFiberLocation:false, canEditSavedFiberLocation:false, showDebugTabs:false, isActive:true };
   state.roles.push(r);
   selectedRoleId = r.id;
   render();
 }
 function patchRole(id, k, v) { const r = state.roles.find(x=>x.id===id); if (r) r[k] = v; }
-function saveRole(id) { const r = state.roles.find(x=>x.id===id); if (r) saveToApi('/api/v1/admin/roles', r, `"${r.name}" rolü kaydedildi.`); }
+function saveRole(id) { const r = state.roles.find(x=>x.id===id); if (r) saveToApi('/api/v1/admin/roles', r, `"${r.name}" rolü WEB_REPORT.TTROLE & TTRESOURCEACTION tablosuna kaydedildi.`); }
 function patchRoleAccess(roleId, taskId, k, v) {
   const e = state.taskRoleAccess.find(a => a.roleId===roleId && a.taskId===taskId);
   if (e) e[k] = v;
@@ -996,7 +1183,7 @@ function moveRoleTasks(action) {
   if (action === 'ADD_SELECTED') {
     selectedAvailTaskIds.forEach(tId => {
       if (!state.taskRoleAccess.some(a => a.roleId===rId && a.taskId===tId))
-        state.taskRoleAccess.push({ taskId:tId, roleId:rId, orgUnitId:null, canCreate:true, canView:true });
+        state.taskRoleAccess.push({ taskId:tId, roleId:rId, orgUnitId:null, canCreate:true, canView:true, canEditLocation:false });
     });
     selectedAvailTaskIds.clear();
   } else if (action === 'REMOVE_SELECTED') {
@@ -1005,7 +1192,7 @@ function moveRoleTasks(action) {
   } else if (action === 'ADD_ALL') {
     state.tasks.forEach(t => {
       if (!state.taskRoleAccess.some(a => a.roleId===rId && a.taskId===t.id))
-        state.taskRoleAccess.push({ taskId:t.id, roleId:rId, orgUnitId:null, canCreate:true, canView:true });
+        state.taskRoleAccess.push({ taskId:t.id, roleId:rId, orgUnitId:null, canCreate:true, canView:true, canEditLocation:false });
     });
   } else if (action === 'REMOVE_ALL') {
     state.taskRoleAccess = state.taskRoleAccess.filter(a => a.roleId !== rId);
@@ -1017,7 +1204,7 @@ function onDropRoleTask(ev, dir) {
   if (!dragPayload || dragPayload.kind !== 'ROLE_TASK') return;
   const rId = selectedRoleId;
   if (dir === 'ADD' && !state.taskRoleAccess.some(a => a.roleId===rId && a.taskId===dragPayload.taskId)) {
-    state.taskRoleAccess.push({ taskId:dragPayload.taskId, roleId:rId, orgUnitId:null, canCreate:true, canView:true });
+    state.taskRoleAccess.push({ taskId:dragPayload.taskId, roleId:rId, orgUnitId:null, canCreate:true, canView:true, canEditLocation:false });
   } else if (dir === 'REMOVE') {
     state.taskRoleAccess = state.taskRoleAccess.filter(a => !(a.roleId===rId && a.taskId===dragPayload.taskId));
   }
@@ -1026,159 +1213,136 @@ function onDropRoleTask(ev, dir) {
 }
 function saveRoleTaskAccess(roleId) {
   const entries = state.taskRoleAccess.filter(a => a.roleId === roleId);
-  saveToApi(`/api/v1/admin/roles/${roleId}/task-access`, entries, `Rol görev yetkileri (${entries.length} görev) kaydedildi.`);
+  saveToApi(`/api/v1/admin/roles/${roleId}/task-access`, entries, `Rol görev yetkileri (${entries.length} görev) TTRESOURCEACTION tablosuna kaydedildi.`);
 }
 
-// ==================== TAB 4: Users & Org Unit Hierarchy (Drag-Drop Parent) ====================
-function renderUsersOrgsTab() {
-  const org = state.orgUnits.find(o => o.id === selectedOrgId) || state.orgUnits[0] || null;
-  if (org) selectedOrgId = org.id;
+// ==================== TAB 4: Corporate Users (GISMASTER.USER_DEFINITIONS) & Scope (WEB_REPORT.TTUSERROLE) ====================
+let corpUserSearchQuery = '';
+let corpUserSearchResults = null;
+let selectedAssignScopeType = 4;
 
-  function renderOrgBranch(parentId, depth=0) {
-    return state.orgUnits.filter(o => (o.parentId ?? null) === parentId).map(o => `
-      <div class="list-item ${org && o.id===org.id?'selected':''}" style="margin-left:${depth*18}px;"
-        draggable="true"
-        ondragstart="dragPayload={kind:'ORG',id:${o.id}}"
-        ondragover="event.preventDefault();this.classList.add('drag-over')"
-        ondragleave="this.classList.remove('drag-over')"
-        ondrop="onDropOrg(event,${o.id})"
-        onclick="selectedOrgId=${o.id};render()">
-        <span class="drag-handle">⋮⋮</span>
-        <div style="flex:1;">
-          <strong style="font-size:12.5px;">${esc(o.name)}</strong>
-          <span class="badge" style="margin-left:6px;">${o.scopeType}</span>
-          <div style="font-size:10.5px;color:var(--muted);">ID: ${o.id} • <code>${esc(o.code)}</code></div>
-        </div>
-      </div>
-      ${renderOrgBranch(o.id, depth+1)}
-    `).join('');
-  }
+function scopeTypeLabel(st) {
+  if (st === 4) return 'Türkiye (Genel)';
+  if (st === 3) return 'Bölge';
+  if (st === 2) return 'İl';
+  if (st === 5) return 'Müdürlük';
+  if (st === 1) return 'Santral';
+  return 'Kapsam #' + st;
+}
+
+function getSubOptionsForScopeType(st) {
+  if (st === 4) return [{ id: 0, name: '0 — Tüm Türkiye' }];
+  const wanted = st === 3 ? 'BOLGE' : st === 2 ? 'IL' : st === 5 ? 'MUDURLUK' : 'GENEL';
+  return state.orgUnits.filter(o => o.scopeType === wanted);
+}
+
+function renderUsersOrgsTab() {
+  const usersToShow = corpUserSearchResults !== null ? corpUserSearchResults : state.userConfigs;
+  const subOpts = getSubOptionsForScopeType(selectedAssignScopeType);
 
   return `<div class="info-banner">
-    <strong>Konum Birimleri (<code>ORG_UNIT</code>) ve Kullanıcı Atamaları (<code>USER_ROLE_SCOPE</code>):</strong>
-    Konum hiyerarşisi yukarıdan aşağıya <code>GENEL → BOLGE → IL → MUDURLUK</code> şeklinde çalışır ve Oracle <code>CONNECT BY</code> sorgusu ile her kullanıcının kendi birimi + tüm alt birimleri hesaplanır.
-    Sol ağaçta herhangi bir birimi başka bir birimin üzerine <strong>sürükleyip bırakarak</strong> üst birimini (<code>PARENT_ID</code>) anında değiştirebilirsiniz.
-    Sağ bölümde bir kullanıcıya rol ve konum atandığında, o kullanıcının eklediği tüm yeni saha kayıtları otomatik olarak atandığı <code>ORG_UNIT_ID</code> ile damgalanır.
+    <strong>Kurumsal Kullanıcı &amp; Kapsam Yönetimi (<code>GISMASTER.USER_DEFINITIONS</code> + <code>WEB_REPORT.TTUSERROLE</code>):</strong>
+    Kullanıcılar ve aktif/pasif durumları (<code>ACC_STATE = 0</code>) doğrudan <code>GISMASTER.USER_DEFINITIONS</code> tablosundan okunur.
+    Bölge / İl / Telekom Müdürlüğü kapsamları <code>GISMASTER.CITY_ATTRIBUTES</code> ve <code>WEB_REPORT.MUDURLUK_LISTE</code> üzerinden seçilip <code>WEB_REPORT.TTUSERROLE (SCOPETYPE, SUBID)</code> tablosuna kaydedilir.
   </div>
   <div class="grid-equal">
     <div class="panel">
-      <div class="panel-title"><span>Konum Birimleri (Üst Birim Değiştirmek İçin Sürükleyip Bırakın)</span><button class="btn sm primary" onclick="createNewOrg()">+ Yeni Birim</button></div>
-      <div style="max-height:360px;overflow-y:auto;">${renderOrgBranch(null, 0)}</div>
-      ${org ? `
-        <div class="panel-title" style="margin-top:14px;"><span>Seçili Konum Birimi</span><button class="btn sm success" onclick="saveOrg(${org.id})">Birimi Kaydet</button></div>
-        <div class="row">
-          <div class="field"><label>Ad (NAME)</label><input class="input" value="${esc(org.name)}" oninput="patchOrg(${org.id},'name',this.value)" /></div>
-          <div class="field"><label>Kod (CODE)</label><input class="input" value="${esc(org.code)}" oninput="patchOrg(${org.id},'code',this.value.toUpperCase())" /></div>
-        </div>
-        <div class="row">
-          <div class="field"><label>Kapsam Türü</label>
-            <select onchange="patchOrg(${org.id},'scopeType',this.value)">
-              ${['GENEL','BOLGE','IL','MUDURLUK'].map(s=>`<option value="${s}" ${org.scopeType===s?'selected':''}>${s}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field"><label>Üst Birim (PARENT_ID)</label>
-            <select onchange="patchOrg(${org.id},'parentId',this.value?Number(this.value):null)">
-              <option value="">Yok (Kök)</option>
-              ${state.orgUnits.filter(x=>x.id!==org.id).map(x=>`<option value="${x.id}" ${org.parentId===x.id?'selected':''}>${esc(x.name)} (${x.scopeType})</option>`).join('')}
-            </select>
-          </div>
-        </div>
-      ` : ''}
+      <div class="panel-title"><span>Kurumsal Kullanıcı Ara (GISMASTER.USER_DEFINITIONS)</span></div>
+      <div class="row" style="margin-bottom:10px;">
+        <input id="corpUserSearchInput" class="input" value="${esc(corpUserSearchQuery)}" placeholder="Sicil veya Ad Soyad ara (ör. 184575)..." onkeydown="if(event.key==='Enter')searchCorporateUsers()" />
+        <button class="btn primary" style="flex:0 0 auto;" onclick="searchCorporateUsers()">Ara</button>
+      </div>
+      <div style="max-height:460px;overflow-y:auto;">
+        ${usersToShow.length === 0 ? `<div style="font-size:12px;color:var(--muted);padding:12px;">Kullanıcı bulunamadı.</div>` : usersToShow.map(u => {
+          const active = u.isActive !== false;
+          return `<div class="list-item">
+            <div style="flex:1;">
+              <strong style="font-size:13px;">${esc(u.username)}</strong>
+              ${u.displayName ? `<span style="font-size:12px;color:var(--text);margin-left:6px;">${esc(u.displayName)}</span>` : ''}
+              <span class="badge ${active ? '' : 'req'}" style="margin-left:6px;">${active ? 'AKTİF (0)' : 'PASİF'}</span>
+              ${u.notes ? `<div style="font-size:10.5px;color:var(--muted);margin-top:2px;">${esc(u.notes)}</div>` : ''}
+            </div>
+            <button class="btn sm primary" onclick="pickUserForScope('${esc(u.username)}', ${u.userId||0})">Rol Ata</button>
+          </div>`;
+        }).join('')}
+      </div>
     </div>
 
     <div class="panel">
-      <div class="panel-title"><span>Kullanıcı ↔ Rol &amp; Konum Atamaları (USER_ROLE_SCOPE)</span></div>
-      <div class="row" style="margin-bottom:10px;">
-        <input id="newScopeUser" class="input" placeholder="Kullanıcı adı (ör. ahmet.yilmaz)" />
-        <select id="newScopeRole">${state.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
-        <select id="newScopeOrg">${state.orgUnits.map(o=>`<option value="${o.id}">${esc(o.name)} (${o.scopeType})</option>`).join('')}</select>
-        <button class="btn primary" style="flex:0 0 auto;" onclick="addUserScope()">Ata</button>
+      <div class="panel-title"><span>Kullanıcı ↔ Rol &amp; Kapsam Atamaları (WEB_REPORT.TTUSERROLE)</span></div>
+      <div class="row" style="margin-bottom:8px;">
+        <div class="field"><label>Sicil (IDENTITY)</label><input id="newScopeUser" class="input" placeholder="Örn: 184575" /></div>
+        <div class="field"><label>ROTA Rolü (TTROLE)</label>
+          <select id="newScopeRole">${state.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
+        </div>
       </div>
-      ${state.userRoleScopes.map(s => {
-        const r = state.roles.find(x=>x.id===s.roleId);
-        const o = state.orgUnits.find(x=>x.id===s.orgUnitId);
-        return `<div class="list-item">
-          <div style="flex:1;">
-            <strong style="font-size:13px;">${esc(s.username)}</strong>
-            <div style="font-size:11px;color:var(--muted);">${esc(r?r.name:'Rol #'+s.roleId)} • ${esc(o?o.name:'Birim #'+s.orgUnitId)}</div>
-          </div>
-          <button class="btn sm danger" onclick="deleteUserScope(${s.id})">Kaldır</button>
-        </div>`;
-      }).join('')}
+      <div class="row" style="margin-bottom:10px;align-items:flex-end;">
+        <div class="field"><label>Kapsam Tipi (SCOPETYPE)</label>
+          <select id="newScopeType" onchange="selectedAssignScopeType=Number(this.value);render()">
+            <option value="4" ${selectedAssignScopeType===4?'selected':''}>4 — Türkiye (SUBID=0)</option>
+            <option value="3" ${selectedAssignScopeType===3?'selected':''}>3 — Bölge (COUNTY_ID)</option>
+            <option value="2" ${selectedAssignScopeType===2?'selected':''}>2 — İl (CITY_ID)</option>
+            <option value="5" ${selectedAssignScopeType===5?'selected':''}>5 — Telekom Müdürlüğü (MUDURLUK_ID)</option>
+          </select>
+        </div>
+        <div class="field"><label>Bölge / İl / Müdürlük (SUBID)</label>
+          <select id="newScopeOrg">${subOpts.map(o=>`<option value="${o.id}">${esc(o.name)} (#${o.id})</option>`).join('')}</select>
+        </div>
+        <button class="btn primary" style="flex:0 0 auto;height:38px;" onclick="addUserScope()">Ata / Güncelle</button>
+      </div>
 
-      <div class="panel-title" style="margin-top:20px;"><span>Kullanıcı Aktif / Pasif &amp; Debug Durumu (USER_CONFIG)</span></div>
-      <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">
-        Pasif yapılan kullanıcı AD şifresi doğru olsa dahi ROTA'ya giriş yapamaz ve mevcut tüm oturumları anında iptal edilir.
+      <div style="max-height:360px;overflow-y:auto;">
+        ${state.userRoleScopes.map(s => {
+          const r = state.roles.find(x=>x.id===s.roleId);
+          const wantedType = s.scopeType === 3 ? 'BOLGE' : s.scopeType === 2 ? 'IL' : s.scopeType === 5 ? 'MUDURLUK' : 'GENEL';
+          const o = state.orgUnits.find(x=>x.scopeType===wantedType && x.id===s.orgUnitId);
+          return `<div class="list-item">
+            <div style="flex:1;">
+              <strong style="font-size:13px;">${esc(s.username)}</strong>
+              ${s.displayName ? `<span style="font-size:11.5px;color:var(--muted);margin-left:6px;">${esc(s.displayName)}</span>` : ''}
+              <span class="badge ${s.isActive!==false?'':'req'}" style="margin-left:6px;">${s.isActive!==false?'AKTİF':'PASİF'}</span>
+              <div style="font-size:11px;color:var(--muted);margin-top:2px;">
+                ${esc(r?r.name:'Rol #'+s.roleId)} • <strong>${scopeTypeLabel(s.scopeType||4)}</strong>: ${esc(o?o.name:(s.orgUnitId===0?'Tüm Türkiye':'SUBID #'+s.orgUnitId))}
+              </div>
+            </div>
+            <button class="btn sm danger" onclick="deleteUserScope(${s.id})">Kaldır</button>
+          </div>`;
+        }).join('')}
       </div>
-      <div class="row" style="margin-bottom:10px;align-items:center;">
-        <input id="ucUser" class="input" placeholder="Sicil / Kullanıcı (ör. 184844)" />
-        <input id="ucName" class="input" placeholder="Ad Soyad (opsiyonel)" />
-        <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;"><input id="ucActive" type="checkbox" checked /> Aktif</label>
-        <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;"><input id="ucDebug" type="checkbox" /> Debug</label>
-        <button class="btn primary" style="flex:0 0 auto;" onclick="saveUserConfigForm()">Kaydet</button>
-      </div>
-      ${state.userConfigs.map(u => {
-        const active = u.isActive !== false;
-        return `<div class="list-item">
-          <div style="flex:1;">
-            <strong style="font-size:13px;">${esc(u.username)}</strong>
-            ${u.displayName ? `<span style="font-size:11.5px;color:var(--muted);margin-left:6px;">${esc(u.displayName)}</span>` : ''}
-            <span class="badge ${active ? '' : 'req'}" style="margin-left:6px;">${active ? 'AKTİF' : 'PASİF'}</span>
-            ${u.showDebugTabs ? `<span class="badge cond" style="margin-left:4px;">DEBUG</span>` : ''}
-          </div>
-          <button class="btn sm ${active ? 'danger' : 'success'}" onclick="toggleUserActive('${esc(u.username)}')">${active ? 'Pasif Yap' : 'Aktif Yap'}</button>
-        </div>`;
-      }).join('')}
     </div>
   </div>`;
 }
-function createNewOrg() {
-  const maxId = state.orgUnits.reduce((m,o)=>Math.max(m,o.id), 1000);
-  const o = { id:maxId+1, parentId:selectedOrgId||1, scopeType:'MUDURLUK', code:'ORG_'+(maxId+1), name:'Yeni Konum Birimi', isActive:true };
-  state.orgUnits.push(o);
-  selectedOrgId = o.id;
-  render();
+async function searchCorporateUsers() {
+  corpUserSearchQuery = (document.getElementById('corpUserSearchInput')?.value || '').trim();
+  if (!isLiveApi) {
+    corpUserSearchResults = state.userConfigs.filter(u => !corpUserSearchQuery || u.username.includes(corpUserSearchQuery));
+    render();
+    return;
+  }
+  try {
+    corpUserSearchResults = await apiFetch('/api/v1/admin/users/search?q=' + encodeURIComponent(corpUserSearchQuery));
+    render();
+  } catch (e) {
+    showToast('Kullanıcı arama hatası: ' + e.message, true);
+  }
 }
-function patchOrg(id,k,v) { const o = state.orgUnits.find(x=>x.id===id); if (o) o[k]=v; }
-function onDropOrg(ev, newParentId) {
-  ev.preventDefault();
-  if (!dragPayload || dragPayload.kind !== 'ORG' || dragPayload.id === newParentId) return;
-  const o = state.orgUnits.find(x=>x.id===dragPayload.id);
-  if (o) { o.parentId = newParentId; saveOrg(o.id); }
-  dragPayload = null;
+function pickUserForScope(username) {
+  const el = document.getElementById('newScopeUser');
+  if (el) { el.value = username; el.focus(); }
 }
-function saveOrg(id) { const o = state.orgUnits.find(x=>x.id===id); if (o) saveToApi('/api/v1/admin/org-units', o, `"${o.name}" konum birimi kaydedildi.`); }
-function addUserScope() {
+async function addUserScope() {
   const username = document.getElementById('newScopeUser').value.trim();
   const roleId = Number(document.getElementById('newScopeRole').value);
-  const orgUnitId = Number(document.getElementById('newScopeOrg').value);
-  if (!username) return;
-  const scope = { id:0, username, roleId, orgUnitId, isActive:true };
-  state.userRoleScopes.push({ ...scope, id: Date.now() });
-  saveToApi('/api/v1/admin/user-scopes', scope, `"${username}" kullanıcısına yetki atandı.`);
+  const scopeType = Number(document.getElementById('newScopeType').value);
+  const orgUnitId = scopeType === 4 ? 0 : Number(document.getElementById('newScopeOrg').value);
+  if (!username) { showToast('Lütfen bir sicil numarası girin veya sol listeden seçin.', true); return; }
+  const scope = { id:0, userId:0, username, roleId, scopeType, orgUnitId, isActive:true };
+  await saveToApi('/api/v1/admin/user-scopes', scope, `"${username}" kullanıcısına kurumsal rol & kapsam atandı.`);
+  if (isLiveApi) loadSnapshot();
 }
 function deleteUserScope(id) {
   state.userRoleScopes = state.userRoleScopes.filter(x => x.id !== id);
-  saveToApi(`/api/v1/admin/user-scopes/${id}`, null, 'Kullanıcı rol ataması kaldırıldı.', 'DELETE');
-}
-function saveUserConfigForm() {
-  const username = document.getElementById('ucUser').value.trim();
-  const displayName = document.getElementById('ucName').value.trim() || null;
-  const isActive = document.getElementById('ucActive').checked;
-  const showDebugTabs = document.getElementById('ucDebug').checked;
-  if (!username) return;
-  const cfg = { username, isActive, displayName, showDebugTabs, notes: isActive ? 'Aktif' : 'Admin tarafından pasif yapıldı' };
-  const idx = state.userConfigs.findIndex(x => x.username.toLowerCase() === username.toLowerCase());
-  if (idx >= 0) state.userConfigs[idx] = cfg; else state.userConfigs.push(cfg);
-  saveToApi('/api/v1/admin/user-configs', cfg, `"${username}" kullanıcısı ${isActive ? 'AKTİF' : 'PASİF (oturumlar iptal edildi)'} olarak kaydedildi.`);
-}
-function toggleUserActive(username) {
-  const existing = state.userConfigs.find(x => x.username.toLowerCase() === username.toLowerCase());
-  if (!existing) return;
-  const updated = { ...existing, isActive: existing.isActive === false };
-  const idx = state.userConfigs.findIndex(x => x.username.toLowerCase() === username.toLowerCase());
-  if (idx >= 0) state.userConfigs[idx] = updated;
-  saveToApi('/api/v1/admin/user-configs', updated, `"${username}" ${updated.isActive ? 'AKTİF' : 'PASİF (oturumlar iptal edildi)'} yapıldı.`);
+  saveToApi(`/api/v1/admin/user-scopes/${id}`, null, 'Kullanıcı rol ataması WEB_REPORT.TTUSERROLE tablosundan kaldırıldı.', 'DELETE');
 }
 
 // ==================== TAB 5: Cascading Dropdown Tree ====================
@@ -1429,7 +1593,8 @@ function downloadSql() {
 
 // ==================== Init ====================
 document.getElementById('apiBaseInput').value = apiBase;
-loadSnapshot();
+updateAuthUi();
+handleAuthCallbackIfPresent().finally(() => loadSnapshot());
 </script>
 </body>
 </html>

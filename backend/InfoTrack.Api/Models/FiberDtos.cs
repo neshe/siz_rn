@@ -170,6 +170,9 @@ public sealed class FiberEnclosureBundleDto
     public long? OrgUnitId { get; set; }
     public string Username { get; set; } = string.Empty;
     public string? Notes { get; set; }
+    public string RecordStatus { get; set; } = "ACIK";
+    public string? RecordStatusName { get; set; }
+    public string? RecordStatusColor { get; set; }
     public DateTimeOffset CapturedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<FiberCassetteDto> Cassettes { get; set; } = [];
@@ -195,6 +198,9 @@ public sealed class FiberEnclosureSummaryDto
     public double? Longitude { get; set; }
     public long? OrgUnitId { get; set; }
     public string Username { get; set; } = string.Empty;
+    public string RecordStatus { get; set; } = "ACIK";
+    public string? RecordStatusName { get; set; }
+    public string? RecordStatusColor { get; set; }
     public int CassetteCount { get; set; }
     public int CableCount { get; set; }
     public int SpliceCount { get; set; }

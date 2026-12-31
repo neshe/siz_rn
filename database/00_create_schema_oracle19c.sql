@@ -58,6 +58,26 @@ BEGIN
     TO ' || c_app_user;
 
     DBMS_OUTPUT.PUT_LINE('Granted privileges to ' || c_app_user || '.');
+
+    -- 3. Grant direct SELECT on corporate user/role/geo tables to ROTA schema
+    --    (required for Definer's Rights compilation of ROTA.PKG_FIELD_TRACK)
+    FOR g IN (
+        SELECT 'GISMASTER.USER_DEFINITIONS'  AS tbl FROM DUAL UNION ALL
+        SELECT 'GISMASTER.CITY_ATTRIBUTES'          FROM DUAL UNION ALL
+        SELECT 'WEB_REPORT.TTROLE'                  FROM DUAL UNION ALL
+        SELECT 'WEB_REPORT.TTUSERROLE'              FROM DUAL UNION ALL
+        SELECT 'WEB_REPORT.TTRESOURCE'              FROM DUAL UNION ALL
+        SELECT 'WEB_REPORT.TTRESOURCEACTION'        FROM DUAL UNION ALL
+        SELECT 'WEB_REPORT.MUDURLUK_LISTE'          FROM DUAL
+    ) LOOP
+        BEGIN
+            EXECUTE IMMEDIATE 'GRANT SELECT ON ' || g.tbl || ' TO ' || c_target_schema;
+        EXCEPTION
+            WHEN OTHERS THEN
+                DBMS_OUTPUT.PUT_LINE('Note: Skipped grant on ' || g.tbl || ' (' || SQLERRM || ')');
+        END;
+    END LOOP;
+
     DBMS_OUTPUT.PUT_LINE('Next step: connect as ' || c_app_user || ' and run database/00_deploy_final_schema.sql');
 END;
 /

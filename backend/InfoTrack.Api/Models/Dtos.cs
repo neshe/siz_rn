@@ -162,6 +162,7 @@ public sealed class TaskDefinitionDto
     public int SortOrder { get; set; }
     public bool CanCreate { get; set; } = true;
     public bool CanView { get; set; } = true;
+    public bool CanEditLocation { get; set; } = false;
     public List<TaskFieldDto> Fields { get; set; } = [];
 }
 
@@ -177,6 +178,10 @@ public sealed class UserAccessProfileDto
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
     public bool CanAccessFiber { get; set; } = false;
+    public bool CanEditLocation { get; set; } = false;
+    public bool CanEditFiberLocation { get; set; } = false;
+    public bool CanEditSavedLocation { get; set; } = false;
+    public bool CanEditSavedFiberLocation { get; set; } = false;
     public List<long> AllowedOrgUnitIds { get; set; } = [];
     public List<long> AllowedViewTaskIds { get; set; } = [];
 }
@@ -437,10 +442,15 @@ public sealed class RoleDto
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public int ScopeType { get; set; } = 4; // 4:Turkiye, 3:Bolge, 2:Il, 5:Mudurluk
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
     public bool CanAccessFiber { get; set; } = false;
+    public bool CanEditLocation { get; set; } = false;
+    public bool CanEditFiberLocation { get; set; } = false;
+    public bool CanEditSavedLocation { get; set; } = false;
+    public bool CanEditSavedFiberLocation { get; set; } = false;
     public bool ShowDebugTabs { get; set; } = false;
     public bool IsActive { get; set; } = true;
 }
@@ -448,14 +458,18 @@ public sealed class RoleDto
 public sealed class UserRoleScopeDto
 {
     public long Id { get; set; }
+    public long UserId { get; set; }
     public string Username { get; set; } = string.Empty;
+    public string? DisplayName { get; set; }
     public long RoleId { get; set; }
-    public long OrgUnitId { get; set; }
+    public int ScopeType { get; set; } = 4; // 4:Turkiye, 3:Bolge, 2:Il, 5:Mudurluk
+    public long OrgUnitId { get; set; } // SUBID (0, COUNTY_ID, CITY_ID, or MUDURLUK_ID)
     public bool IsActive { get; set; } = true;
 }
 
 public sealed class UserConfigDto
 {
+    public long UserId { get; set; }
     public string Username { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
     public string? DisplayName { get; set; }
@@ -470,6 +484,7 @@ public sealed class TaskRoleAccessDto
     public long? OrgUnitId { get; set; }
     public bool CanCreate { get; set; } = true;
     public bool CanView { get; set; } = true;
+    public bool CanEditLocation { get; set; } = false;
 }
 
 public sealed class AdminSnapshotDto

@@ -1,11 +1,8 @@
 using OpenIddict.Abstractions;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
-namespace InfoTrack.Api.Auth;
+namespace InfoTrack.Auth;
 
-/// <summary>
-/// Ensures the public PKCE mobile client ('rota-mobile') and 'rota_api' scope exist in OpenIddict on startup.
-/// </summary>
 public sealed class OpenIddictSeeder(
     IServiceProvider serviceProvider,
     IConfiguration configuration,
@@ -81,10 +78,66 @@ public sealed class OpenIddictSeeder(
                 await appManager.CreateAsync(descriptor, cancellationToken);
                 logger.LogInformation("Registered OpenIddict PKCE mobile client '{ClientId}'.", clientId);
             }
+
+            // Register standalone Admin Web Portal PKCE client ('rota-admin')
+            const string adminClientId = "rota-admin";
+            var adminRedirectUris = configuration.GetSection("Auth:OpenIddict:AdminRedirectUris").Get<string[]>()
+                ?? [
+                    "http://localhost:8088/",
+                    "http://localhost:8088/index.html",
+                    "https://cbstest.turktelekom.com.tr:30502/",
+                    "https://cbstest.turktelekom.com.tr:30502/index.html",
+                ];
+
+            var existingAdmin = await appManager.FindByClientIdAsync(adminClientId, cancellationToken);
+            var adminDescriptor = new OpenIddictApplicationDescriptor
+            {
+                ClientId = adminClientId,
+                ClientType = ClientTypes.Public,
+                ConsentType = ConsentTypes.Implicit,
+                DisplayName = "ROTA Admin Web Portal",
+                Permissions =
+                {
+                    Permissions.Endpoints.Authorization,
+                    Permissions.Endpoints.Token,
+                    Permissions.Endpoints.Revocation,
+                    Permissions.Endpoints.EndSession,
+                    Permissions.GrantTypes.AuthorizationCode,
+                    Permissions.GrantTypes.RefreshToken,
+                    Permissions.ResponseTypes.Code,
+                    Permissions.Scopes.Profile,
+                    Permissions.Scopes.Roles,
+                    Permissions.Prefixes.Scope + Scopes.OfflineAccess,
+                    Permissions.Prefixes.Scope + "rota_api",
+                },
+                Requirements =
+                {
+                    Requirements.Features.ProofKeyForCodeExchange
+                }
+            };
+            foreach (var u in adminRedirectUris)
+            {
+                if (Uri.TryCreate(u, UriKind.Absolute, out var parsed))
+                {
+                    adminDescriptor.RedirectUris.Add(parsed);
+                    adminDescriptor.PostLogoutRedirectUris.Add(parsed);
+                }
+            }
+
+            if (existingAdmin is null)
+            {
+                await appManager.CreateAsync(adminDescriptor, cancellationToken);
+                logger.LogInformation("Registered OpenIddict PKCE admin web client '{ClientId}'.", adminClientId);
+            }
+            else
+            {
+                await appManager.UpdateAsync(existingAdmin, adminDescriptor, cancellationToken);
+                logger.LogInformation("Updated OpenIddict PKCE admin web client '{ClientId}' redirect URIs.", adminClientId);
+            }
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "OpenIddictSeeder skipped (run database/20_migration_openiddict_and_security.sql on Oracle to create OpenIddict tables).");
+            logger.LogWarning(ex, "OpenIddictSeeder skipped (ensure OPENIDDICT_* tables exist in Oracle).");
         }
     }
 

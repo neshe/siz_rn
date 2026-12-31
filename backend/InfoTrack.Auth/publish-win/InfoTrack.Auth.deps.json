@@ -1,0 +1,992 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0/win-x64",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {},
+    ".NETCoreApp,Version=v10.0/win-x64": {
+      "InfoTrack.Auth/1.0.0": {
+        "dependencies": {
+          "Dapper": "2.1.66",
+          "Microsoft.Bcl.Cryptography": "11.0.1",
+          "Microsoft.EntityFrameworkCore.InMemory": "10.0.15",
+          "OpenIddict.AspNetCore": "7.10.1",
+          "OpenIddict.EntityFrameworkCore": "7.10.1",
+          "Oracle.EntityFrameworkCore": "10.23.26400",
+          "Oracle.ManagedDataAccess.Core": "23.26.400",
+          "System.DirectoryServices.Protocols": "10.0.0",
+          "System.Security.Cryptography.Pkcs": "11.0.1"
+        },
+        "runtime": {
+          "InfoTrack.Auth.dll": {}
+        }
+      },
+      "Dapper/2.1.66": {
+        "runtime": {
+          "lib/net8.0/Dapper.dll": {
+            "assemblyVersion": "2.0.0.0",
+            "fileVersion": "2.1.66.48463"
+          }
+        }
+      },
+      "Microsoft.Bcl.Cryptography/11.0.1": {
+        "runtime": {
+          "lib/net10.0/Microsoft.Bcl.Cryptography.dll": {
+            "assemblyVersion": "11.0.0.1",
+            "fileVersion": "11.0.126.57004"
+          }
+        }
+      },
+      "Microsoft.EntityFrameworkCore/10.0.15": {
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Abstractions": "10.0.15"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.EntityFrameworkCore.dll": {
+            "assemblyVersion": "10.0.15.0",
+            "fileVersion": "10.0.1526.53008"
+          }
+        }
+      },
+      "Microsoft.EntityFrameworkCore.Abstractions/10.0.15": {
+        "runtime": {
+          "lib/net10.0/Microsoft.EntityFrameworkCore.Abstractions.dll": {
+            "assemblyVersion": "10.0.15.0",
+            "fileVersion": "10.0.1526.53008"
+          }
+        }
+      },
+      "Microsoft.EntityFrameworkCore.InMemory/10.0.15": {
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "10.0.15"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.EntityFrameworkCore.InMemory.dll": {
+            "assemblyVersion": "10.0.15.0",
+            "fileVersion": "10.0.1526.53008"
+          }
+        }
+      },
+      "Microsoft.EntityFrameworkCore.Relational/10.0.15": {
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "10.0.15"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.EntityFrameworkCore.Relational.dll": {
+            "assemblyVersion": "10.0.15.0",
+            "fileVersion": "10.0.1526.53008"
+          }
+        }
+      },
+      "Microsoft.Extensions.AmbientMetadata.Application/10.11.0": {
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.AmbientMetadata.Application.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.Compliance.Abstractions/10.11.0": {
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.Compliance.Abstractions.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.DependencyInjection.AutoActivation/10.11.0": {
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.DependencyInjection.AutoActivation.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.Diagnostics.ExceptionSummarization/10.11.0": {
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.Diagnostics.ExceptionSummarization.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.Http.Diagnostics/10.11.0": {
+        "dependencies": {
+          "Microsoft.Extensions.Telemetry": "10.11.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.Http.Diagnostics.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.Http.Polly/10.0.15": {
+        "dependencies": {
+          "Polly": "7.2.4",
+          "Polly.Extensions.Http": "3.0.0"
+        },
+        "runtime": {
+          "lib/netstandard2.0/Microsoft.Extensions.Http.Polly.dll": {
+            "assemblyVersion": "10.0.15.0",
+            "fileVersion": "10.0.1526.53008"
+          }
+        }
+      },
+      "Microsoft.Extensions.Http.Resilience/10.11.0": {
+        "dependencies": {
+          "Microsoft.Extensions.Http.Diagnostics": "10.11.0",
+          "Microsoft.Extensions.Resilience": "10.11.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.Http.Resilience.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.Resilience/10.11.0": {
+        "dependencies": {
+          "Microsoft.Extensions.Diagnostics.ExceptionSummarization": "10.11.0",
+          "Microsoft.Extensions.Telemetry.Abstractions": "10.11.0",
+          "Polly.Extensions": "8.4.2",
+          "Polly.RateLimiting": "8.4.2"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.Resilience.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.Telemetry/10.11.0": {
+        "dependencies": {
+          "Microsoft.Extensions.AmbientMetadata.Application": "10.11.0",
+          "Microsoft.Extensions.DependencyInjection.AutoActivation": "10.11.0",
+          "Microsoft.Extensions.Telemetry.Abstractions": "10.11.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.Telemetry.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.Extensions.Telemetry.Abstractions/10.11.0": {
+        "dependencies": {
+          "Microsoft.Extensions.Compliance.Abstractions": "10.11.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.Extensions.Telemetry.Abstractions.dll": {
+            "assemblyVersion": "10.11.0.0",
+            "fileVersion": "10.1100.26.51307"
+          }
+        }
+      },
+      "Microsoft.IdentityModel.Abstractions/8.23.0": {
+        "runtime": {
+          "lib/net10.0/Microsoft.IdentityModel.Abstractions.dll": {
+            "assemblyVersion": "8.23.0.0",
+            "fileVersion": "8.23.0.26257"
+          }
+        }
+      },
+      "Microsoft.IdentityModel.JsonWebTokens/8.23.0": {
+        "dependencies": {
+          "Microsoft.IdentityModel.Tokens": "8.23.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.IdentityModel.JsonWebTokens.dll": {
+            "assemblyVersion": "8.23.0.0",
+            "fileVersion": "8.23.0.26257"
+          }
+        }
+      },
+      "Microsoft.IdentityModel.Logging/8.23.0": {
+        "dependencies": {
+          "Microsoft.IdentityModel.Abstractions": "8.23.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.IdentityModel.Logging.dll": {
+            "assemblyVersion": "8.23.0.0",
+            "fileVersion": "8.23.0.26257"
+          }
+        }
+      },
+      "Microsoft.IdentityModel.Protocols/8.23.0": {
+        "dependencies": {
+          "Microsoft.IdentityModel.Tokens": "8.23.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.IdentityModel.Protocols.dll": {
+            "assemblyVersion": "8.23.0.0",
+            "fileVersion": "8.23.0.26257"
+          }
+        }
+      },
+      "Microsoft.IdentityModel.Tokens/8.23.0": {
+        "dependencies": {
+          "Microsoft.Bcl.Cryptography": "11.0.1",
+          "Microsoft.IdentityModel.Logging": "8.23.0"
+        },
+        "runtime": {
+          "lib/net10.0/Microsoft.IdentityModel.Tokens.dll": {
+            "assemblyVersion": "8.23.0.0",
+            "fileVersion": "8.23.0.26257"
+          }
+        }
+      },
+      "OpenIddict/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Abstractions": "7.10.1",
+          "OpenIddict.Client": "7.10.1",
+          "OpenIddict.Client.SystemIntegration": "7.10.1",
+          "OpenIddict.Client.SystemNetHttp": "7.10.1",
+          "OpenIddict.Client.WebIntegration": "7.10.1",
+          "OpenIddict.Core": "7.10.1",
+          "OpenIddict.Server": "7.10.1",
+          "OpenIddict.Validation": "7.10.1",
+          "OpenIddict.Validation.ServerIntegration": "7.10.1",
+          "OpenIddict.Validation.SystemNetHttp": "7.10.1"
+        }
+      },
+      "OpenIddict.Abstractions/7.10.1": {
+        "dependencies": {
+          "Microsoft.IdentityModel.Tokens": "8.23.0"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Abstractions.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.AspNetCore/7.10.1": {
+        "dependencies": {
+          "OpenIddict": "7.10.1",
+          "OpenIddict.Client.AspNetCore": "7.10.1",
+          "OpenIddict.Client.DataProtection": "7.10.1",
+          "OpenIddict.Server.AspNetCore": "7.10.1",
+          "OpenIddict.Server.DataProtection": "7.10.1",
+          "OpenIddict.Validation.AspNetCore": "7.10.1",
+          "OpenIddict.Validation.DataProtection": "7.10.1"
+        }
+      },
+      "OpenIddict.Client/7.10.1": {
+        "dependencies": {
+          "Microsoft.IdentityModel.JsonWebTokens": "8.23.0",
+          "Microsoft.IdentityModel.Protocols": "8.23.0",
+          "OpenIddict.Abstractions": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Client.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Client.AspNetCore/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Client": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Client.AspNetCore.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Client.DataProtection/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Client": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Client.DataProtection.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Client.SystemIntegration/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Client": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Client.SystemIntegration.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Client.SystemNetHttp/7.10.1": {
+        "dependencies": {
+          "Microsoft.Extensions.Http.Polly": "10.0.15",
+          "Microsoft.Extensions.Http.Resilience": "10.11.0",
+          "OpenIddict.Client": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Client.SystemNetHttp.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Client.WebIntegration/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Client": "7.10.1",
+          "OpenIddict.Client.SystemNetHttp": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Client.WebIntegration.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Core/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Abstractions": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Core.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.EntityFrameworkCore/7.10.1": {
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "10.0.15",
+          "OpenIddict.Core": "7.10.1",
+          "OpenIddict.EntityFrameworkCore.Models": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.EntityFrameworkCore.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.EntityFrameworkCore.Models/7.10.1": {
+        "runtime": {
+          "lib/net10.0/OpenIddict.EntityFrameworkCore.Models.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Server/7.10.1": {
+        "dependencies": {
+          "Microsoft.IdentityModel.JsonWebTokens": "8.23.0",
+          "OpenIddict.Abstractions": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Server.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Server.AspNetCore/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Server": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Server.AspNetCore.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Server.DataProtection/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Server": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Server.DataProtection.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Validation/7.10.1": {
+        "dependencies": {
+          "Microsoft.IdentityModel.JsonWebTokens": "8.23.0",
+          "Microsoft.IdentityModel.Protocols": "8.23.0",
+          "OpenIddict.Abstractions": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Validation.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Validation.AspNetCore/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Validation": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Validation.AspNetCore.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Validation.DataProtection/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Validation": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Validation.DataProtection.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Validation.ServerIntegration/7.10.1": {
+        "dependencies": {
+          "OpenIddict.Server": "7.10.1",
+          "OpenIddict.Validation": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Validation.ServerIntegration.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "OpenIddict.Validation.SystemNetHttp/7.10.1": {
+        "dependencies": {
+          "Microsoft.Extensions.Http.Polly": "10.0.15",
+          "Microsoft.Extensions.Http.Resilience": "10.11.0",
+          "OpenIddict.Validation": "7.10.1"
+        },
+        "runtime": {
+          "lib/net10.0/OpenIddict.Validation.SystemNetHttp.dll": {
+            "assemblyVersion": "7.10.1.0",
+            "fileVersion": "7.1000.126.60365"
+          }
+        }
+      },
+      "Oracle.EntityFrameworkCore/10.23.26400": {
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "10.0.15",
+          "Oracle.ManagedDataAccess.Core": "23.26.400"
+        },
+        "runtime": {
+          "lib/net10.0/Oracle.EntityFrameworkCore.dll": {
+            "assemblyVersion": "10.0.23.1",
+            "fileVersion": "10.0.23.1"
+          }
+        }
+      },
+      "Oracle.ManagedDataAccess.Core/23.26.400": {
+        "dependencies": {
+          "System.Diagnostics.PerformanceCounter": "8.0.0",
+          "System.DirectoryServices.Protocols": "10.0.0",
+          "System.Security.Cryptography.Pkcs": "11.0.1"
+        },
+        "runtime": {
+          "lib/net8.0/Oracle.ManagedDataAccess.dll": {
+            "assemblyVersion": "23.1.0.0",
+            "fileVersion": "0.0.0.0"
+          }
+        }
+      },
+      "Polly/7.2.4": {
+        "runtime": {
+          "lib/netstandard2.0/Polly.dll": {
+            "assemblyVersion": "7.0.0.0",
+            "fileVersion": "7.2.4.982"
+          }
+        }
+      },
+      "Polly.Core/8.4.2": {
+        "runtime": {
+          "lib/net8.0/Polly.Core.dll": {
+            "assemblyVersion": "8.0.0.0",
+            "fileVersion": "8.4.2.3950"
+          }
+        }
+      },
+      "Polly.Extensions/8.4.2": {
+        "dependencies": {
+          "Polly.Core": "8.4.2"
+        },
+        "runtime": {
+          "lib/net8.0/Polly.Extensions.dll": {
+            "assemblyVersion": "8.0.0.0",
+            "fileVersion": "8.4.2.3950"
+          }
+        }
+      },
+      "Polly.Extensions.Http/3.0.0": {
+        "dependencies": {
+          "Polly": "7.2.4"
+        },
+        "runtime": {
+          "lib/netstandard2.0/Polly.Extensions.Http.dll": {
+            "assemblyVersion": "3.0.0.0",
+            "fileVersion": "3.0.0.0"
+          }
+        }
+      },
+      "Polly.RateLimiting/8.4.2": {
+        "dependencies": {
+          "Polly.Core": "8.4.2"
+        },
+        "runtime": {
+          "lib/net8.0/Polly.RateLimiting.dll": {
+            "assemblyVersion": "8.0.0.0",
+            "fileVersion": "8.4.2.3950"
+          }
+        }
+      },
+      "System.Configuration.ConfigurationManager/8.0.0": {
+        "dependencies": {
+          "System.Security.Cryptography.ProtectedData": "8.0.0"
+        },
+        "runtime": {
+          "lib/net8.0/System.Configuration.ConfigurationManager.dll": {
+            "assemblyVersion": "8.0.0.0",
+            "fileVersion": "8.0.23.53103"
+          }
+        }
+      },
+      "System.Diagnostics.PerformanceCounter/8.0.0": {
+        "dependencies": {
+          "System.Configuration.ConfigurationManager": "8.0.0"
+        },
+        "runtime": {
+          "runtimes/win/lib/net8.0/System.Diagnostics.PerformanceCounter.dll": {
+            "assemblyVersion": "8.0.0.0",
+            "fileVersion": "8.0.23.53103"
+          }
+        }
+      },
+      "System.DirectoryServices.Protocols/10.0.0": {
+        "runtime": {
+          "runtimes/win/lib/net10.0/System.DirectoryServices.Protocols.dll": {
+            "assemblyVersion": "10.0.0.0",
+            "fileVersion": "10.0.25.52411"
+          }
+        }
+      },
+      "System.Formats.Asn1/11.0.1": {
+        "runtime": {
+          "lib/net10.0/System.Formats.Asn1.dll": {
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.126.57004"
+          }
+        }
+      },
+      "System.Security.Cryptography.Pkcs/11.0.1": {
+        "dependencies": {
+          "System.Formats.Asn1": "11.0.1"
+        },
+        "runtime": {
+          "runtimes/win/lib/net10.0/System.Security.Cryptography.Pkcs.dll": {
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.126.57004"
+          }
+        }
+      },
+      "System.Security.Cryptography.ProtectedData/8.0.0": {
+        "runtime": {
+          "lib/net8.0/System.Security.Cryptography.ProtectedData.dll": {
+            "assemblyVersion": "8.0.0.0",
+            "fileVersion": "8.0.23.53103"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "InfoTrack.Auth/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "Dapper/2.1.66": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-/q77jUgDOS+bzkmk3Vy9SiWMaetTw+NOoPAV0xPBsGVAyljd5S6P+4RUW7R3ZUGGr9lDRyPKgAMj2UAOwvqZYw==",
+      "path": "dapper/2.1.66",
+      "hashPath": "dapper.2.1.66.nupkg.sha512"
+    },
+    "Microsoft.Bcl.Cryptography/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-FC0dFwWQH1P+oaCaHLT0pBYqzkHxEK0O7Ad1faVKx480/BFVw1t3a7q5pmWPVH/DqOsV8F+G+/BViy4oisbTAg==",
+      "path": "microsoft.bcl.cryptography/11.0.1",
+      "hashPath": "microsoft.bcl.cryptography.11.0.1.nupkg.sha512"
+    },
+    "Microsoft.EntityFrameworkCore/10.0.15": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-cp0ocqFrk6SXPy5xAI4gf2RlTk7jO4LcybDGWKp5F5zjPKyn2fEulElXIrCWreQFe8/4u01xoVhscrabhOOnhw==",
+      "path": "microsoft.entityframeworkcore/10.0.15",
+      "hashPath": "microsoft.entityframeworkcore.10.0.15.nupkg.sha512"
+    },
+    "Microsoft.EntityFrameworkCore.Abstractions/10.0.15": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-aLHlTnngp1CcWF5gWbqNwcfROjINCaQVKoySCFpl8O/EQaCdvtW+miv9KoSpKDtWIN+W7lZ8yr4KnbK3hp9oYQ==",
+      "path": "microsoft.entityframeworkcore.abstractions/10.0.15",
+      "hashPath": "microsoft.entityframeworkcore.abstractions.10.0.15.nupkg.sha512"
+    },
+    "Microsoft.EntityFrameworkCore.InMemory/10.0.15": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-gUn1xV1AR+dum+f4unK4G48rkScxxt9TSkYsu6B2NWPCMJJjo0nMD64z9Xb5Cd7L+SVBtdrwaexao6PhS+704w==",
+      "path": "microsoft.entityframeworkcore.inmemory/10.0.15",
+      "hashPath": "microsoft.entityframeworkcore.inmemory.10.0.15.nupkg.sha512"
+    },
+    "Microsoft.EntityFrameworkCore.Relational/10.0.15": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-8rEj7IN4+cW1fXkENqCsHeqDrty3izIvWIw6YlXA3sYLPpie1S1MMAWrF3/QjPSI9AWL3sXT6tQqBeNeX6QWEw==",
+      "path": "microsoft.entityframeworkcore.relational/10.0.15",
+      "hashPath": "microsoft.entityframeworkcore.relational.10.0.15.nupkg.sha512"
+    },
+    "Microsoft.Extensions.AmbientMetadata.Application/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-aMCm7C6CexZT8W/p8zRp4BoxSnqRs3MmkBF7FvPIXC92b7vqs2SL0J+mVJi5W2Mk9Vb4ZRFWe9sdzFew6zUl1w==",
+      "path": "microsoft.extensions.ambientmetadata.application/10.11.0",
+      "hashPath": "microsoft.extensions.ambientmetadata.application.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Compliance.Abstractions/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-2mjAb3Sm5k6uNeI+IyXpggYMpfdDDGgZSwUm9QQsm5QgZboJWbm2eU+6wNMrlfFEao11yq6JS1zXI7SVQQ0NuQ==",
+      "path": "microsoft.extensions.compliance.abstractions/10.11.0",
+      "hashPath": "microsoft.extensions.compliance.abstractions.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.DependencyInjection.AutoActivation/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-h/sovspxVmT2DTIbWORMG0Gi3zVcPQzNl3kbwtpo0LoUXYbe2+66wQqZYwaF2ZWKN8HDdHv5yoc7d0DbDBBlnA==",
+      "path": "microsoft.extensions.dependencyinjection.autoactivation/10.11.0",
+      "hashPath": "microsoft.extensions.dependencyinjection.autoactivation.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Diagnostics.ExceptionSummarization/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-Dp/FaAPo3U9h3HsWT1dcdRRV//rm+MQF5iKpY/WxL5swwV+wZNE5eyJZ0kgy9Upl/kHz4ejpiLMloxDIuJaoJQ==",
+      "path": "microsoft.extensions.diagnostics.exceptionsummarization/10.11.0",
+      "hashPath": "microsoft.extensions.diagnostics.exceptionsummarization.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Http.Diagnostics/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-iFcxcuMF/21LO+tDqDyzYVvokJUH03cNalmOJhmjyQSMV3dR4JAgcUBTV1iVH/yruC8wG2RNjvW0xcUgYqmrGg==",
+      "path": "microsoft.extensions.http.diagnostics/10.11.0",
+      "hashPath": "microsoft.extensions.http.diagnostics.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Http.Polly/10.0.15": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-Wk/uPCoGVJPtZE2gZDxfJ634OmPRU7eCIeWajnL4PkCuO2vr5iB0D5WqBDRIyXu5QX9Iy5FUqeAZzNNwrWjY3A==",
+      "path": "microsoft.extensions.http.polly/10.0.15",
+      "hashPath": "microsoft.extensions.http.polly.10.0.15.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Http.Resilience/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-6/YEoPCcQLzExm4x4FH5c38JffbhkMaTtXsrDmYNozt9KRtdXK3TsDeuKSBZJno+41oIDGBONb2up0zCsuEERw==",
+      "path": "microsoft.extensions.http.resilience/10.11.0",
+      "hashPath": "microsoft.extensions.http.resilience.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Resilience/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-GbN7R2BOoZf3F7aK02nz9kWf6ttbvVzpw1orGG30VmrKTmRV6pasQOCfF2fjKXyHIMC/lAiBEYHCKjgf0OiGvQ==",
+      "path": "microsoft.extensions.resilience/10.11.0",
+      "hashPath": "microsoft.extensions.resilience.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Telemetry/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-2meCfABvkLPtEBBwGzItIGnhrex1AEn2N+dHvxB5UoozeX/xTtBuUz5BRdjNI5oNgd5T31kC69WWw3BHDc9iZA==",
+      "path": "microsoft.extensions.telemetry/10.11.0",
+      "hashPath": "microsoft.extensions.telemetry.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.Extensions.Telemetry.Abstractions/10.11.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-FzcHRan/C2g5X5KD0kPlL4tTROFRpM8sqcXfOIi6FGLsw/d2yoOYMbLJ5hyb8N5QgOVW7e1TdwEN4zVUfcwfdw==",
+      "path": "microsoft.extensions.telemetry.abstractions/10.11.0",
+      "hashPath": "microsoft.extensions.telemetry.abstractions.10.11.0.nupkg.sha512"
+    },
+    "Microsoft.IdentityModel.Abstractions/8.23.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-JjiBkKj12OKvuWr+kB5sQwb7fmWW5bi03Mq/rd2Fu/7YwZ1RWQO9KhI9lBxki4o1VvY0wzqny8c7nwx1uuZzVg==",
+      "path": "microsoft.identitymodel.abstractions/8.23.0",
+      "hashPath": "microsoft.identitymodel.abstractions.8.23.0.nupkg.sha512"
+    },
+    "Microsoft.IdentityModel.JsonWebTokens/8.23.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-ePEm+mv5iswzckE3mygh52uFUeQpVlHa1B10nS4jpEyNV5tL1mLgRS9U5sMaRlhsPRsZ1DJP0+FhxSrOIfMGIg==",
+      "path": "microsoft.identitymodel.jsonwebtokens/8.23.0",
+      "hashPath": "microsoft.identitymodel.jsonwebtokens.8.23.0.nupkg.sha512"
+    },
+    "Microsoft.IdentityModel.Logging/8.23.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-wSXXOoV4b4hhRcC492jyNBZkO0LWrcWtWP5Cl5ujrON3vTMlufXDT39gTZfBhFAZCV2XJtNU6DLHMDR6E9YpUg==",
+      "path": "microsoft.identitymodel.logging/8.23.0",
+      "hashPath": "microsoft.identitymodel.logging.8.23.0.nupkg.sha512"
+    },
+    "Microsoft.IdentityModel.Protocols/8.23.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-wQxyMdH/9Q25/kF7B56YgyqEaUBXJEQ5IY0TEKNH3oAPewNxVOl0ENuaKu0sazR0kw4owQDDSF+AvWcEFEvo2g==",
+      "path": "microsoft.identitymodel.protocols/8.23.0",
+      "hashPath": "microsoft.identitymodel.protocols.8.23.0.nupkg.sha512"
+    },
+    "Microsoft.IdentityModel.Tokens/8.23.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-PUowLq8gqICt+oepHWmKBOJmnVmWoQ5dOVn2CgwFMBZZOAEMHgCQLWs8ONYdsjAyjhDHaFy+AAx0OMG/oV06Zw==",
+      "path": "microsoft.identitymodel.tokens/8.23.0",
+      "hashPath": "microsoft.identitymodel.tokens.8.23.0.nupkg.sha512"
+    },
+    "OpenIddict/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-Uocl00tHnF0ncMhzxmR9H6SzvuvObQS5sikLmupcmZd7sa86iKA/EWuJiiVNlDsWUvTwm1lcUXbI7ZEwr/IrOg==",
+      "path": "openiddict/7.10.1",
+      "hashPath": "openiddict.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Abstractions/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-h5vLGAAuIt6J3z11zn+tv4/7zaUeYLa0IjqpKllf1uDwqcHfk8Qcg0qnxC2qtmaLHSZNUFXyQxAeP1nq7oTxYA==",
+      "path": "openiddict.abstractions/7.10.1",
+      "hashPath": "openiddict.abstractions.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.AspNetCore/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-DH/eINPOd7BCEctfyIHjvkUBJ4hYvyk+82A905j02zqmkEJcSNHxc/PRrAo/F6d6tYAT3OFoFQZZVDQh3jtEVQ==",
+      "path": "openiddict.aspnetcore/7.10.1",
+      "hashPath": "openiddict.aspnetcore.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Client/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-TQm7gWdyDN6nmPIYRmxZXe9x1Qo79by2U5QwfXeJ5xDackhPhvRCf3MXmfsXJLSkFkUezVPE9WBScKvfz2GNfw==",
+      "path": "openiddict.client/7.10.1",
+      "hashPath": "openiddict.client.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Client.AspNetCore/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-WEL1YNCD1WIZhxzSzvE52mQEyhpkhbQ+lCFYPbLqzv3Kq30JkEtVbkh+2MVT24cjCYJTGvZ02bNCLIAhzbTEog==",
+      "path": "openiddict.client.aspnetcore/7.10.1",
+      "hashPath": "openiddict.client.aspnetcore.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Client.DataProtection/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-nddZCEzl66DEmSi8m1MLBzea+JeJhm3USD3zz7uoubajUEzY54oPhIOSFI3W+uuGtBHpgW+H5iVYpe5c3NepQw==",
+      "path": "openiddict.client.dataprotection/7.10.1",
+      "hashPath": "openiddict.client.dataprotection.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Client.SystemIntegration/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-SWDI1UAKaJiIKBbcMILRFoTMfLfxugHe0Z8nanQL4FuRfD8g869Pc1G5IOPfAfW7jsGsLqxwpHQ6Q16lSZ4fWQ==",
+      "path": "openiddict.client.systemintegration/7.10.1",
+      "hashPath": "openiddict.client.systemintegration.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Client.SystemNetHttp/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-24poVV0HU4I2g0nLrDAZpqyQiVGoOHDJeE+Q9xOhfeuEpdWihare4yERsmmhInTFFarP6tfJuv/tV/Zg7YZL2A==",
+      "path": "openiddict.client.systemnethttp/7.10.1",
+      "hashPath": "openiddict.client.systemnethttp.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Client.WebIntegration/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-gY+Xp3opLFlZWwtOEqx4TZb0W8Um7d2LGSJzaGj+Upd+hYkCbkF9Vk+3IryQkTODOUJMCpWPdv97TgsZTfFqow==",
+      "path": "openiddict.client.webintegration/7.10.1",
+      "hashPath": "openiddict.client.webintegration.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Core/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-HW/2ZrTz9zj5/WoD+8nuyWLu5kSG4Gd8SZHrcteyfllQ/3J1f3GF2t3g5DQYgdFhfyT19KPT6bDj8K8HZBRINg==",
+      "path": "openiddict.core/7.10.1",
+      "hashPath": "openiddict.core.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.EntityFrameworkCore/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-xKNW3AT87QKBcUIENN/1uhmJ7Her/XSmn2sRmVACJMg0As7z+Geg9mNIrlzkQtO9iEhsHNPNXxupfgbp+HMm2w==",
+      "path": "openiddict.entityframeworkcore/7.10.1",
+      "hashPath": "openiddict.entityframeworkcore.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.EntityFrameworkCore.Models/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-XO0oAj4UUxLun35OGd7ZaXhiTeFaYbVAUXZNWEp7qBzn1Gki/mId4ZeI0py3pbzESaNDg4Xue/CI9O5IAuCSNg==",
+      "path": "openiddict.entityframeworkcore.models/7.10.1",
+      "hashPath": "openiddict.entityframeworkcore.models.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Server/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-ozjuxw4eAsLiK4pWRtsUZjlg2pzfLLUZViKA/a5qOZiSY60lnPXxSatn5OWGotCzPXaWycDo0DL2BrCgaBICvQ==",
+      "path": "openiddict.server/7.10.1",
+      "hashPath": "openiddict.server.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Server.AspNetCore/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-9St6xX50vrXW1ru0GhU59XpPMHxyKr+YhXn2o61i7qqmbBxJVrqxBLZoAr6jhNWPD74DjI2q7WApzPmW300ZTw==",
+      "path": "openiddict.server.aspnetcore/7.10.1",
+      "hashPath": "openiddict.server.aspnetcore.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Server.DataProtection/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-dJu0JHS44LEZDJ5WdkpSMidZ/eKP2qkRxo+Tg+5baCkaucDJeNlxkpizRxeQAsfBsMTsF1ZgQ2H9yq/biYQokQ==",
+      "path": "openiddict.server.dataprotection/7.10.1",
+      "hashPath": "openiddict.server.dataprotection.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Validation/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-6jPzrd+OQ4BG6btUNKWXSIrvYYvi4IWZK1aEEJSn7tv6E58x8gIgiNVBMDvHwoRcRa+a429dJoX7k2yamfq8yQ==",
+      "path": "openiddict.validation/7.10.1",
+      "hashPath": "openiddict.validation.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Validation.AspNetCore/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-a7l7o0m2TN3yP2krqEgcb09Ab9igXDyst6qD+4vMLZ/jTfVQ0z+ExbSUCo6oTkfzD5lf6yEHYlQ5YZ/KxR/YuA==",
+      "path": "openiddict.validation.aspnetcore/7.10.1",
+      "hashPath": "openiddict.validation.aspnetcore.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Validation.DataProtection/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-N1hABQOt7zo1ixkUROuYxBQ0S5WwryGIW/Rs9XxTaPPWgoIDKg4FOglIBVcQMbx0MdPnYlR1WxIiQ7ArhollIg==",
+      "path": "openiddict.validation.dataprotection/7.10.1",
+      "hashPath": "openiddict.validation.dataprotection.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Validation.ServerIntegration/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-D0FXTyvyPRsA1KqY7cNWIldQQsZo12os2WyqjbzoC0y53H+ngD/++f7teOegI8RZTy3IaO28KVBPk5r3UtWhLg==",
+      "path": "openiddict.validation.serverintegration/7.10.1",
+      "hashPath": "openiddict.validation.serverintegration.7.10.1.nupkg.sha512"
+    },
+    "OpenIddict.Validation.SystemNetHttp/7.10.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-cAiUYjkZkKAoiFLjzaGQ0PQoo78iiC+hmhV4ciprsMk0vo0RtRXX4bxLZoeHi4GNBGJNQaPiTrktBp5dY8WGrg==",
+      "path": "openiddict.validation.systemnethttp/7.10.1",
+      "hashPath": "openiddict.validation.systemnethttp.7.10.1.nupkg.sha512"
+    },
+    "Oracle.EntityFrameworkCore/10.23.26400": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-+z9CM9suO5B2t88nysbW3Ge3f8xx+rpLycH6p0DgvUKq0c9qITc8lQsLjOqVoGGyH+R2wok1nxiAFN0qYANp4w==",
+      "path": "oracle.entityframeworkcore/10.23.26400",
+      "hashPath": "oracle.entityframeworkcore.10.23.26400.nupkg.sha512"
+    },
+    "Oracle.ManagedDataAccess.Core/23.26.400": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-PWVJunbl2LVcdFBluW5R3678MvrTLlTrQBdXe9wR4YCauISa4zCceJ7fLHVFFiGog8/ZPxo2cY4adpVQCJf+YQ==",
+      "path": "oracle.manageddataaccess.core/23.26.400",
+      "hashPath": "oracle.manageddataaccess.core.23.26.400.nupkg.sha512"
+    },
+    "Polly/7.2.4": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-bw00Ck5sh6ekduDE3mnCo1ohzuad946uslCDEENu3091+6UKnBuKLo4e+yaNcCzXxOZCXWY2gV4a35+K1d4LDA==",
+      "path": "polly/7.2.4",
+      "hashPath": "polly.7.2.4.nupkg.sha512"
+    },
+    "Polly.Core/8.4.2": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-BpE2I6HBYYA5tF0Vn4eoQOGYTYIK1BlF5EXVgkWGn3mqUUjbXAr13J6fZVbp7Q3epRR8yshacBMlsHMhpOiV3g==",
+      "path": "polly.core/8.4.2",
+      "hashPath": "polly.core.8.4.2.nupkg.sha512"
+    },
+    "Polly.Extensions/8.4.2": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-GZ9vRVmR0jV2JtZavt+pGUsQ1O1cuRKG7R7VOZI6ZDy9y6RNPvRvXK1tuS4ffUrv8L0FTea59oEuQzgS0R7zSA==",
+      "path": "polly.extensions/8.4.2",
+      "hashPath": "polly.extensions.8.4.2.nupkg.sha512"
+    },
+    "Polly.Extensions.Http/3.0.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-drrG+hB3pYFY7w1c3BD+lSGYvH2oIclH8GRSehgfyP5kjnFnHKQuuBhuHLv+PWyFuaTDyk/vfRpnxOzd11+J8g==",
+      "path": "polly.extensions.http/3.0.0",
+      "hashPath": "polly.extensions.http.3.0.0.nupkg.sha512"
+    },
+    "Polly.RateLimiting/8.4.2": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-ehTImQ/eUyO07VYW2WvwSmU9rRH200SKJ/3jku9rOkyWE0A2JxNFmAVms8dSn49QLSjmjFRRSgfNyOgr/2PSmA==",
+      "path": "polly.ratelimiting/8.4.2",
+      "hashPath": "polly.ratelimiting.8.4.2.nupkg.sha512"
+    },
+    "System.Configuration.ConfigurationManager/8.0.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-JlYi9XVvIREURRUlGMr1F6vOFLk7YSY4p1vHo4kX3tQ0AGrjqlRWHDi66ImHhy6qwXBG3BJ6Y1QlYQ+Qz6Xgww==",
+      "path": "system.configuration.configurationmanager/8.0.0",
+      "hashPath": "system.configuration.configurationmanager.8.0.0.nupkg.sha512"
+    },
+    "System.Diagnostics.PerformanceCounter/8.0.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-lX6DXxtJqVGWw7N/QmVoiCyVQ+Q/Xp+jVXPr3gLK1jJExSn1qmAjJQeb8gnOYeeBTG3E3PmG1nu92eYj/TEjpg==",
+      "path": "system.diagnostics.performancecounter/8.0.0",
+      "hashPath": "system.diagnostics.performancecounter.8.0.0.nupkg.sha512"
+    },
+    "System.DirectoryServices.Protocols/10.0.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-XYQT4aM4S5uo0EM0j5ASsqBVgcz8cTf64rdHAzTo/5zaAnbWn6VeE2gzFxRj089kq82s7Zxd9jCMqfhhcYILew==",
+      "path": "system.directoryservices.protocols/10.0.0",
+      "hashPath": "system.directoryservices.protocols.10.0.0.nupkg.sha512"
+    },
+    "System.Formats.Asn1/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-rzqaW4lgIbNIgsoVRWzJPvICIabDiX119h35j0kF8EQBAo0ef6N4tB/CpA6QlKj2SYg14u6A5n7VszXGkrc9oA==",
+      "path": "system.formats.asn1/11.0.1",
+      "hashPath": "system.formats.asn1.11.0.1.nupkg.sha512"
+    },
+    "System.Security.Cryptography.Pkcs/11.0.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-pu6aHz21xMGM7cj2YAMthvPKVogTCHBC97q0Zi7CdyBCJAw+/zLA9AEz/vrPF9FgptmSAXTjsinx1Lh+ABVTWw==",
+      "path": "system.security.cryptography.pkcs/11.0.1",
+      "hashPath": "system.security.cryptography.pkcs.11.0.1.nupkg.sha512"
+    },
+    "System.Security.Cryptography.ProtectedData/8.0.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-+TUFINV2q2ifyXauQXRwy4CiBhqvDEDZeVJU7qfxya4aRYOKzVBpN+4acx25VcPB9ywUN6C0n8drWl110PhZEg==",
+      "path": "system.security.cryptography.protecteddata/8.0.0",
+      "hashPath": "system.security.cryptography.protecteddata.8.0.0.nupkg.sha512"
+    }
+  }
+}

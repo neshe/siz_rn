@@ -253,6 +253,7 @@ export class InfoTrackApiClient {
           sortOrder: Number(t.sortOrder ?? 0),
           canCreate: Boolean(t.canCreate ?? true),
           canView: Boolean(t.canView ?? true),
+          canEditLocation: Boolean(t.canEditLocation ?? false),
           fields: Array.isArray(t.fields)
             ? t.fields.map((f: any) => ({
                 id: Number(f.id),
@@ -361,6 +362,10 @@ export class InfoTrackApiClient {
           canDeleteAnyInScope: Boolean(json.userAccess.canDeleteAnyInScope ?? false),
           canChangeRecordStatus: Boolean(json.userAccess.canChangeRecordStatus ?? false),
           canAccessFiber: Boolean(json.userAccess.canAccessFiber ?? false),
+          canEditLocation: Boolean(json.userAccess.canEditLocation ?? false),
+          canEditFiberLocation: Boolean(json.userAccess.canEditFiberLocation ?? false),
+          canEditSavedLocation: Boolean(json.userAccess.canEditSavedLocation ?? false),
+          canEditSavedFiberLocation: Boolean(json.userAccess.canEditSavedFiberLocation ?? false),
           allowedOrgUnitIds: Array.isArray(json.userAccess.allowedOrgUnitIds)
             ? json.userAccess.allowedOrgUnitIds.map(Number)
             : [],
@@ -990,6 +995,9 @@ export class InfoTrackApiClient {
       orgUnitId: b.orgUnitId == null ? null : Number(b.orgUnitId),
       username: String(b.username ?? ''),
       notes: b.notes ?? null,
+      recordStatus: b.recordStatus ? String(b.recordStatus) : 'ACIK',
+      recordStatusName: b.recordStatusName ?? null,
+      recordStatusColor: b.recordStatusColor ?? null,
       capturedAtMillis: b.capturedAt ? Date.parse(b.capturedAt) || Date.now() : Date.now(),
       updatedAtMillis: b.updatedAt ? Date.parse(b.updatedAt) || Date.now() : Date.now(),
       syncStatus: 'SYNCED',
@@ -1050,6 +1058,7 @@ export class InfoTrackApiClient {
       orgUnitId: bundle.orgUnitId,
       username: bundle.username,
       notes: bundle.notes ?? null,
+      recordStatus: bundle.recordStatus || 'ACIK',
       capturedAt: new Date(bundle.capturedAtMillis).toISOString(),
       updatedAt: new Date(bundle.updatedAtMillis).toISOString(),
       cassettes: bundle.cassettes,
@@ -1118,6 +1127,32 @@ export class InfoTrackApiClient {
     if (!res.ok) {
       const text = await res.text();
       throw new Error(`Silme hatası (HTTP ${res.status}): ${text}`);
+    }
+  }
+
+  async updateFiberStatus(
+    baseUrl: string,
+    bearerToken: string | null,
+    testUsername: string | null,
+    enclosureGuid: string,
+    recordStatus: string,
+    timeoutMs: number = 15000,
+  ): Promise<void> {
+    const res = await fetchWithTimeout(
+      `${trimBaseUrl(baseUrl)}/api/v1/fiber/enclosures/${encodeURIComponent(enclosureGuid)}/status`,
+      {
+        method: 'PATCH',
+        headers: {
+          ...getClientHeaders(bearerToken, testUsername),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ recordStatus }),
+      },
+      timeoutMs,
+    );
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Fiber durum güncelleme hatası (HTTP ${res.status}): ${text}`);
     }
   }
 }

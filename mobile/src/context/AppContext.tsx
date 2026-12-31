@@ -119,6 +119,7 @@ interface AppContextValue {
   ofdcHeightOptions: OfdcHeightOption[];
   ofdcShelfTypes: OfdcShelfType[];
   ofdcCapacityOptions: OfdcCapacityOption[];
+  fiberSyncTick: number;
   activeTask: TaskDefinition | null;
   userAccess: UserAccessProfile;
   appConfig: AppConfig;
@@ -208,6 +209,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [ofdcCapacityOptions, setOfdcCapacityOptions] = useState<OfdcCapacityOption[]>(
     DEFAULT_OFDC_CAPACITY_OPTIONS,
   );
+  const [fiberSyncTick, setFiberSyncTick] = useState(0);
   const [userAccess, setUserAccess] = useState<UserAccessProfile>(DEFAULT_USER_ACCESS);
   const [appConfig, setAppConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
   const installedAppVersion = getAppVersionLabel();
@@ -385,7 +387,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (cfg.authEnabled && !isAuthSessionValid(activeSession)) {
       if (activeSession.refreshToken) {
         const refreshRes = await oauthPkceService.refreshAccessToken(
-          cfg.apiBaseUrl,
+          cfg.authBaseUrl || cfg.apiBaseUrl,
           activeSession.refreshToken,
           activeSession.username,
         );
@@ -414,7 +416,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const pending = allPending.filter(
       (r) => (r.createdBy || activeUser).toUpperCase() === activeUser.toUpperCase(),
     );
-    if (pending.length === 0) {
+
+    // Also collect valid PENDING Fiber enclosures belonging to activeUser
+    const minFiberPhotos = Math.max(0, cfg.fiberMinPhotoCount ?? 0);
+    const allFiberEnclosures = await fiberStore.getEnclosures();
+    const pendingFiber = allFiberEnclosures.filter((enc) => {
+      if (enc.syncStatus === 'SYNCED') return false;
+      if ((enc.username || activeUser).toUpperCase() !== activeUser.toUpperCase()) return false;
+      if (!enc.name?.trim() || !enc.code?.trim()) return false;
+      if (enc.enclosureType === 'ODF') {
+        if (!enc.odfBlocks || enc.odfBlocks.length === 0) return false;
+        const hasValidShelf = enc.odfBlocks.some((b) => {
+          const st = (b.shelfType || 'OFSB').toUpperCase();
+          if (st === 'OFEB') return (b.cassetteCapacityTotal ?? 0) > 0;
+          if (st === 'OFBB') return b.portEnd >= b.portStart && b.portStart > 0;
+          return (b.portEnd >= b.portStart && b.portStart > 0) || (b.cassetteCapacityTotal ?? 0) > 0;
+        });
+        if (!hasValidShelf) return false;
+      }
+      if (minFiberPhotos > 0 && (enc.photos?.length ?? 0) < minFiberPhotos) return false;
+      return true;
+    });
+
+    if (pending.length === 0 && pendingFiber.length === 0) {
       if (force) {
         setStatusBanner('Tüm kayıtlar zaten senkronize edilmiş.');
       }
@@ -454,100 +478,179 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const startMs = Date.now();
-    setActiveProgressText(`${pending.length} kayıt sunucuya aktarılıyor...`);
+    let suspendedDueToSpeed = false;
     try {
-      const resp = await apiClient.uploadRecordsBatch(
-        cfg.apiBaseUrl,
-        activeSession.accessToken,
-        pending,
-        cfg.httpReadTimeoutMs,
-        activeUser,
-      );
-      const durationMs = Date.now() - startMs;
-      const syncedSet = new Set(resp.syncedGuids);
-      for (const guid of resp.syncedGuids) {
-        await localStore.updateRecordSyncStatus(guid, 'SYNCED', null);
-      }
+      if (pending.length > 0) {
+        setActiveProgressText(`${pending.length} kayıt sunucuya aktarılıyor...`);
+        const resp = await apiClient.uploadRecordsBatch(
+          cfg.apiBaseUrl,
+          activeSession.accessToken,
+          pending,
+          cfg.httpReadTimeoutMs,
+          activeUser,
+        );
+        const durationMs = Date.now() - startMs;
+        const syncedSet = new Set(resp.syncedGuids);
+        for (const guid of resp.syncedGuids) {
+          await localStore.updateRecordSyncStatus(guid, 'SYNCED', null);
+        }
 
-      // If FileUpload is enabled, upload each synced record's photos & measure real upload throughput
-      let uploadedPhotoCount = 0;
-      let failedPhotoCount = 0;
-      let lastPhotoError: string | null = null;
-      let suspendedDueToSpeed = false;
-      if (cfg.fileUploadEnabled && resp.syncedGuids.length > 0) {
-        outerPhotoLoop: for (const rec of pending) {
-          if (!syncedSet.has(rec.recordGuid)) continue;
-          for (const photo of rec.photos) {
-            if (!photo.localUri) continue;
-            try {
-              setActiveProgressText(`Fotoğraf yükleniyor (${uploadedPhotoCount + 1})...`);
-              const photoStartMs = Date.now();
-              await apiClient.uploadVerifiedPhoto(
-                cfg.apiBaseUrl,
-                activeSession.accessToken,
-                activeUser,
-                photo.photoGuid,
-                photo.localUri,
-                photo.fileName,
-                Math.max(30_000, cfg.httpReadTimeoutMs),
-              );
-              uploadedPhotoCount++;
+        // If FileUpload is enabled, upload each synced record's photos & measure real upload throughput
+        let uploadedPhotoCount = 0;
+        let failedPhotoCount = 0;
+        let lastPhotoError: string | null = null;
+        if (cfg.fileUploadEnabled && resp.syncedGuids.length > 0) {
+          outerPhotoLoop: for (const rec of pending) {
+            if (!syncedSet.has(rec.recordGuid)) continue;
+            for (const photo of rec.photos) {
+              if (!photo.localUri) continue;
+              try {
+                setActiveProgressText(`Fotoğraf yükleniyor (${uploadedPhotoCount + 1})...`);
+                const photoStartMs = Date.now();
+                await apiClient.uploadVerifiedPhoto(
+                  cfg.apiBaseUrl,
+                  activeSession.accessToken,
+                  activeUser,
+                  photo.photoGuid,
+                  photo.localUri,
+                  photo.fileName,
+                  Math.max(30_000, cfg.httpReadTimeoutMs),
+                );
+                uploadedPhotoCount++;
 
-              // Measure real upload speed (Kbps) for meaningful payloads (> 50 KB)
-              const photoElapsedMs = Math.max(50, Date.now() - photoStartMs);
-              if (!force && photo.fileSizeBytes > 50_000 && cfg.syncMinUpstreamKbps > 0) {
-                const measuredKbps = Math.round((photo.fileSizeBytes * 8) / photoElapsedMs);
-                if (measuredKbps < cfg.syncMinUpstreamKbps) {
+                // Measure real upload speed (Kbps) for meaningful payloads (> 50 KB)
+                const photoElapsedMs = Math.max(50, Date.now() - photoStartMs);
+                if (!force && photo.fileSizeBytes > 50_000 && cfg.syncMinUpstreamKbps > 0) {
+                  const measuredKbps = Math.round((photo.fileSizeBytes * 8) / photoElapsedMs);
+                  if (measuredKbps < cfg.syncMinUpstreamKbps) {
+                    suspendedDueToSpeed = true;
+                    scheduleCooldownSuspend(
+                      `Ölçülen yükleme hızı düşük (${measuredKbps} Kbps < ${cfg.syncMinUpstreamKbps} Kbps).`,
+                    );
+                    break outerPhotoLoop;
+                  }
+                }
+              } catch (photoErr: any) {
+                failedPhotoCount++;
+                lastPhotoError = photoErr?.message || 'Fotoğraf yüklenemedi.';
+                if (!force) {
                   suspendedDueToSpeed = true;
-                  scheduleCooldownSuspend(
-                    `Ölçülen yükleme hızı düşük (${measuredKbps} Kbps < ${cfg.syncMinUpstreamKbps} Kbps).`,
-                  );
+                  scheduleCooldownSuspend('Fotoğraf aktarımı sırasında bağlantı sorunu oluştu.');
                   break outerPhotoLoop;
                 }
-              }
-            } catch (photoErr: any) {
-              failedPhotoCount++;
-              lastPhotoError = photoErr?.message || 'Fotoğraf yüklenemedi.';
-              if (!force) {
-                suspendedDueToSpeed = true;
-                scheduleCooldownSuspend('Fotoğraf aktarımı sırasında bağlantı sorunu oluştu.');
-                break outerPhotoLoop;
               }
             }
           }
         }
+        const refreshed = await localStore.getAllFieldRecords();
+        setSavedRecords(refreshed);
+        if (suspendedDueToSpeed) {
+          // Notification already shown by scheduleCooldownSuspend
+        } else if (failedPhotoCount > 0) {
+          pushNotification(
+            `${resp.acceptedCount} kayıt aktarıldı; ${uploadedPhotoCount} fotoğraf yüklendi, ${failedPhotoCount} fotoğraf başarısız: ${lastPhotoError}`,
+            'warning',
+          );
+        } else if (cfg.fileUploadEnabled && uploadedPhotoCount > 0) {
+          pushNotification(
+            `${resp.acceptedCount} kayıt ve ${uploadedPhotoCount} fotoğraf sunucuya aktarıldı.`,
+            'success',
+          );
+        } else {
+          pushNotification(
+            `${resp.acceptedCount} kayıt sunucuya aktarıldı (fotoğraflar cihazda saklandı).`,
+            'success',
+          );
+        }
+        void telemetryManager.logOperational({
+          level: 'INFO',
+          category: 'HTTP_SYNC',
+          eventName: 'records_batch_synced',
+          message: `Synced ${resp.acceptedCount} record(s)`,
+          durationMs,
+          httpMethod: 'POST',
+          httpPath: '/api/v1/records/batch',
+          httpStatusCode: 200,
+          extras: { acceptedCount: resp.acceptedCount, forced: force },
+        });
       }
-      const refreshed = await localStore.getAllFieldRecords();
-      setSavedRecords(refreshed);
-      if (suspendedDueToSpeed) {
-        // Notification already shown by scheduleCooldownSuspend
-      } else if (failedPhotoCount > 0) {
-        pushNotification(
-          `${resp.acceptedCount} kayıt aktarıldı; ${uploadedPhotoCount} fotoğraf yüklendi, ${failedPhotoCount} fotoğraf başarısız: ${lastPhotoError}`,
-          'warning',
-        );
-      } else if (cfg.fileUploadEnabled && uploadedPhotoCount > 0) {
-        pushNotification(
-          `${resp.acceptedCount} kayıt ve ${uploadedPhotoCount} fotoğraf sunucuya aktarıldı.`,
-          'success',
-        );
-      } else {
-        pushNotification(
-          `${resp.acceptedCount} kayıt sunucuya aktarıldı (fotoğraflar cihazda saklandı).`,
-          'success',
-        );
+
+      // Background sync for valid pending Fiber enclosures
+      if (!suspendedDueToSpeed && pendingFiber.length > 0) {
+        let syncedFiberCount = 0;
+        let syncedFiberPhotos = 0;
+        fiberLoop: for (const enc of pendingFiber) {
+          setActiveProgressText(`Fiber kaydı aktarılıyor (${syncedFiberCount + 1}/${pendingFiber.length})...`);
+          try {
+            await apiClient.syncFiberEnclosureBundle(
+              cfg.apiBaseUrl,
+              activeSession.accessToken,
+              activeUser,
+              enc,
+              Math.max(20_000, cfg.httpReadTimeoutMs),
+            );
+            const updatedPhotos = [...(enc.photos ?? [])];
+            if (cfg.fileUploadEnabled && updatedPhotos.length > 0) {
+              for (let i = 0; i < updatedPhotos.length; i++) {
+                const ph = updatedPhotos[i];
+                if (!ph.localUri || !ph.localUri.startsWith('file://') || ph.uploadStatus === 'UPLOADED') continue;
+                try {
+                  const pStart = Date.now();
+                  await apiClient.uploadVerifiedPhoto(
+                    cfg.apiBaseUrl,
+                    activeSession.accessToken,
+                    activeUser,
+                    ph.photoGuid,
+                    ph.localUri,
+                    ph.fileName,
+                    Math.max(30_000, cfg.httpReadTimeoutMs),
+                  );
+                  updatedPhotos[i] = { ...ph, uploadStatus: 'UPLOADED' };
+                  syncedFiberPhotos++;
+                  const pElapsed = Math.max(50, Date.now() - pStart);
+                  if (!force && ph.fileSizeBytes > 50_000 && cfg.syncMinUpstreamKbps > 0) {
+                    const kbps = Math.round((ph.fileSizeBytes * 8) / pElapsed);
+                    if (kbps < cfg.syncMinUpstreamKbps) {
+                      suspendedDueToSpeed = true;
+                      scheduleCooldownSuspend(`Fiber fotoğraf yükleme hızı düşük (${kbps} Kbps).`);
+                      break;
+                    }
+                  }
+                } catch {
+                  if (!force) {
+                    suspendedDueToSpeed = true;
+                    scheduleCooldownSuspend('Fiber fotoğraf aktarımı sırasında bağlantı sorunu oluştu.');
+                    break;
+                  }
+                }
+              }
+            }
+            await fiberStore.saveEnclosure({
+              ...enc,
+              photos: updatedPhotos,
+              syncStatus: 'SYNCED',
+              updatedAtMillis: Date.now(),
+            });
+            syncedFiberCount++;
+            if (suspendedDueToSpeed) break fiberLoop;
+          } catch (fiberErr: any) {
+            if (!force) {
+              scheduleCooldownSuspend(`Fiber aktarımı başarısız (${formatFriendlyError(fiberErr, 'Sunucu erişim hatası')}).`);
+              break fiberLoop;
+            }
+          }
+        }
+        if (syncedFiberCount > 0) {
+          setFiberSyncTick((t) => t + 1);
+          pushNotification(
+            syncedFiberPhotos > 0
+              ? `${syncedFiberCount} fiber kaydı ve ${syncedFiberPhotos} fotoğraf otomatik aktarıldı.`
+              : `${syncedFiberCount} fiber kaydı sunucuya otomatik aktarıldı.`,
+            'success',
+          );
+        }
       }
-      void telemetryManager.logOperational({
-        level: 'INFO',
-        category: 'HTTP_SYNC',
-        eventName: 'records_batch_synced',
-        message: `Synced ${resp.acceptedCount} record(s)`,
-        durationMs,
-        httpMethod: 'POST',
-        httpPath: '/api/v1/records/batch',
-        httpStatusCode: 200,
-        extras: { acceptedCount: resp.acceptedCount, forced: force },
-      });
+
       void telemetryManager.flushQueuedTelemetry(networkRef.current);
     } catch (err: any) {
       const durationMs = Date.now() - startMs;
@@ -729,7 +832,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           autoLoggedIn = true;
         } else if (cfg.rememberMe && session.refreshToken) {
           const refreshRes = await oauthPkceService.refreshAccessToken(
-            cfg.apiBaseUrl,
+            cfg.authBaseUrl || cfg.apiBaseUrl,
             session.refreshToken,
             session.username,
           );
@@ -1654,7 +1757,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (activeSession.refreshToken) {
         const refreshRes = await oauthPkceService.refreshAccessToken(
-          cfg.apiBaseUrl,
+          cfg.authBaseUrl || cfg.apiBaseUrl,
           activeSession.refreshToken,
           activeSession.username,
         );
@@ -1905,11 +2008,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAppConfig(updatedCfg);
         await localStore.saveAppConfig(updatedCfg);
 
-        const res = await oauthPkceService.loginWithPkce(effectiveBaseUrl, getDeviceIdLabel());
+        const effectiveAuthUrl = configRef.current.authBaseUrl || effectiveBaseUrl;
+        const res = await oauthPkceService.loginWithPkce(effectiveAuthUrl, getDeviceIdLabel());
         if (!res.ok || !res.session) {
           if (!res.cancelled) {
             pushNotification(
-              res.error || 'Kurumsal Active Directory girişi tamamlanamadı.',
+              res.error || 'Kurumsal giriş tamamlanamadı.',
               'error',
             );
           }
@@ -1922,13 +2026,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setRemoteRecords([]);
         setIsLoggedIn(true);
         pushNotification(
-          `${res.session.username || 'Kullanıcı'} olarak güvenli OAuth 2.0 + PKCE oturumu açıldı.`,
+          `${res.session.username || 'Kullanıcı'} olarak güvenli oturum açıldı.`,
           'success',
         );
         await refreshFromOracleApi();
       } catch (err: any) {
         pushNotification(
-          `Kurumsal giriş hatası: ${formatFriendlyError(err, 'Active Directory sunucusuna bağlanılamadı.')}`,
+          `Kurumsal giriş hatası: ${formatFriendlyError(err, 'Giriş sunucusuna bağlanılamadı.')}`,
           'error',
         );
       } finally {
@@ -2004,7 +2108,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Best-effort server-side OpenIddict token & IT_AUTH_SESSION revocation
     if (sessionRef.current.accessToken) {
       await oauthPkceService.revokeSessionOnServer(
-        configRef.current.apiBaseUrl,
+        configRef.current.authBaseUrl || configRef.current.apiBaseUrl,
         sessionRef.current.accessToken,
       );
     }
@@ -2060,6 +2164,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ofdcHeightOptions,
       ofdcShelfTypes,
       ofdcCapacityOptions,
+      fiberSyncTick,
       activeTask,
       userAccess,
       appConfig,
@@ -2131,6 +2236,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ofdcHeightOptions,
       ofdcShelfTypes,
       ofdcCapacityOptions,
+      fiberSyncTick,
       activeTask,
       userAccess,
       appConfig,

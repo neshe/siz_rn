@@ -1,16 +1,13 @@
 using System.Diagnostics;
 using System.Security.Claims;
-using System.Text;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Threading.RateLimiting;
-using InfoTrack.Api.Auth;
 using InfoTrack.Api.Models;
 using InfoTrack.Api.Repositories;
 using InfoTrack.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using OpenIddict.Validation.AspNetCore;
 
 // Load optional .env file before WebApplication.CreateBuilder (does not override existing OS env vars)
 LoadDotEnvIfExists(
@@ -35,26 +32,7 @@ else
     builder.Services.AddScoped<IFieldRepository, OracleFieldRepository>();
 }
 
-// LDAP Authenticator selection:
-//   - "HttpCheckService" (Option B, recommended): calls internal Windows ldapcheckservice (/api/CheckUser) via HttpClient + Basic Auth
-//   - "DirectLdap": binds directly to AD via LDAPS (System.DirectoryServices.Protocols)
-var ldapProvider = builder.Configuration["Auth:Ldap:Provider"] ?? "HttpCheckService";
-if (ldapProvider.Equals("DirectLdap", StringComparison.OrdinalIgnoreCase))
-{
-    builder.Services.AddScoped<ILdapAuthService, LdapAuthService>();
-}
-else
-{
-    builder.Services.AddScoped<ILdapAuthService, HttpLdapCheckAuthService>();
-}
-builder.Services.AddScoped<HttpLdapCheckAuthService>();
-builder.Services.AddScoped<ISmsSender, LoggingSmsSender>();
-builder.Services.AddScoped<AuthWorkflowService>();
 builder.Services.AddScoped<PhotoVerificationService>();
-builder.Services.AddHttpClient("LdapCheck", client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(10);
-});
 builder.Services.AddHttpClient("FileUpload", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(120);
@@ -62,79 +40,10 @@ builder.Services.AddHttpClient("FileUpload", client =>
 builder.Services.AddSingleton<ApiLogBackgroundQueue>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ApiLogBackgroundQueue>());
 
-// OpenIddict EF Core DbContext (ONLY for OpenIddict's 4 OAuth/PKCE tables; business data stays Dapper + Oracle PL/SQL)
-var oracleConnStr = builder.Configuration["Database:OracleConnectionString"] ?? string.Empty;
-builder.Services.AddDbContext<OpenIddictDbContext>(options =>
-{
-    if (useInMemory || string.IsNullOrWhiteSpace(oracleConnStr))
-    {
-        options.UseInMemoryDatabase("SizOpenIddict");
-    }
-    else
-    {
-        options.UseOracle(oracleConnStr);
-    }
-    options.UseOpenIddict();
-});
-
-var accessTokenMinutes = builder.Configuration.GetValue("Auth:OpenIddict:AccessTokenMinutes", 30);
-var refreshTokenHours = builder.Configuration.GetValue("Auth:OpenIddict:RefreshTokenHours", 16);
-var allowHttpDev = builder.Configuration.GetValue("Auth:OpenIddict:AllowHttpDev", true);
-
-builder.Services.AddOpenIddict()
-    .AddCore(options =>
-    {
-        options.UseEntityFrameworkCore()
-            .UseDbContext<OpenIddictDbContext>();
-    })
-    .AddServer(options =>
-    {
-        options.SetAuthorizationEndpointUris("/connect/authorize")
-            .SetTokenEndpointUris("/connect/token");
-
-        options.AllowAuthorizationCodeFlow()
-            .RequireProofKeyForCodeExchange()
-            .AllowRefreshTokenFlow();
-
-        options.RegisterScopes("openid", "profile", "offline_access", "rota_api");
-        options.SetAccessTokenLifetime(TimeSpan.FromMinutes(Math.Clamp(accessTokenMinutes, 5, 240)));
-        options.SetRefreshTokenLifetime(TimeSpan.FromHours(Math.Clamp(refreshTokenHours, 1, 168)));
-
-        // Dev/Test ephemeral keys. For production load-balanced deployments, replace with AddEncryptionCertificate / AddSigningCertificate (X.509).
-        options.AddEphemeralEncryptionKey()
-            .AddEphemeralSigningKey();
-
-        var aspNetBuilder = options.UseAspNetCore()
-            .EnableAuthorizationEndpointPassthrough()
-            .EnableTokenEndpointPassthrough();
-
-        if (allowHttpDev)
-        {
-            aspNetBuilder.DisableTransportSecurityRequirement();
-        }
-    })
-    .AddValidation(options =>
-    {
-        options.UseLocalServer();
-        options.UseAspNetCore();
-    });
-
-builder.Services.AddHostedService<OpenIddictSeeder>();
-
-// Rate Limiting (brute-force & abuse protection)
+// Rate Limiting (sync & API abuse protection)
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-    options.AddPolicy("auth", httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 10,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0
-            }));
 
     options.AddPolicy("sync", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
@@ -147,24 +56,37 @@ builder.Services.AddRateLimiter(options =>
             }));
 });
 
-// Authentication: OpenIddict OAuth 2.0 + PKCE (primary) with legacy JWT Bearer support
-var jwtKey = builder.Configuration["Auth:JwtSigningKey"] ?? "CHANGE_THIS_TO_A_SECURE_32_BYTE_MINIMUM_SECRET_KEY_FOR_PROD!";
-var jwtIssuer = builder.Configuration["Auth:JwtIssuer"] ?? "InfoTrack.Api";
-var jwtAudience = builder.Configuration["Auth:JwtAudience"] ?? "InfoTrack.Android";
+// Pure JSON Resource Server JWT Validation (Option A: Public-only X.509 signing certificate from InfoTrack.Auth)
+// No private key, no HTML, no LDAP access in InfoTrack.Api.
+var authIssuer = (builder.Configuration["Auth:Issuer"] ?? "https://cbstest.turktelekom.com.tr:30501/").Trim();
+var publicCerConfigured = builder.Configuration["Auth:PublicSigningCerPath"] ?? "keys/signing-public.cer";
+var publicCerPath = Path.IsPathRooted(publicCerConfigured)
+    ? publicCerConfigured
+    : Path.Combine(builder.Environment.ContentRootPath, publicCerConfigured);
+
+SecurityKey? publicSigningKey = null;
+if (File.Exists(publicCerPath))
+{
+    var pubCert = X509CertificateLoader.LoadCertificateFromFile(publicCerPath);
+    publicSigningKey = new X509SecurityKey(pubCert);
+}
 
 builder.Services
-    .AddAuthentication(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme)
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
+            ValidIssuers = [authIssuer, authIssuer.TrimEnd('/'), authIssuer.TrimEnd('/') + "/"],
             ValidateAudience = true,
+            ValidAudiences = ["rota_api"],
             ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            ValidIssuer = jwtIssuer,
-            ValidAudience = jwtAudience,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            ValidateIssuerSigningKey = publicSigningKey is not null,
+            IssuerSigningKey = publicSigningKey,
+            NameClaimType = "name",
+            RoleClaimType = "role",
             ClockSkew = TimeSpan.FromMinutes(2)
         };
     });
@@ -174,12 +96,19 @@ var app = builder.Build();
 
 var startupLogger = app.Logger;
 startupLogger.LogInformation(
-    "[STARTUP] ROTA API initialized | Mode={Mode} | Schema={Schema} | AuthEnabled={AuthEnabled} | LdapProvider={LdapProvider} | FileUploadEnabled={FileUploadEnabled}",
+    "[STARTUP] ROTA Resource API (Pure JSON) initialized | Mode={Mode} | Schema={Schema} | AuthEnabled={AuthEnabled} | PublicCertLoaded={CertLoaded} ({CertPath}) | FileUploadEnabled={FileUploadEnabled}",
     useInMemory ? "InMemory" : "Oracle",
     string.IsNullOrWhiteSpace(builder.Configuration["Database:SchemaName"]) ? "(default)" : builder.Configuration["Database:SchemaName"],
     builder.Configuration.GetValue("Auth:Enabled", false),
-    ldapProvider,
+    publicSigningKey is not null,
+    publicCerPath,
     builder.Configuration.GetValue("FileUpload:Enabled", false));
+if (builder.Configuration.GetValue("Auth:Enabled", false) && publicSigningKey is null)
+{
+    startupLogger.LogWarning(
+        "[STARTUP] Auth:Enabled=true but public signing certificate was not found at '{CertPath}'. Copy keys/signing-public.cer from InfoTrack.Auth!",
+        publicCerPath);
+}
 
 if (app.Environment.IsDevelopment())
 {
@@ -274,13 +203,9 @@ app.Use(async (context, next) =>
     var authEnabled = app.Configuration.GetValue("Auth:Enabled", false);
     var path = context.Request.Path.Value ?? string.Empty;
 
-    var isPublicEndpoint = path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase)
-                        || path.StartsWith("/connect", StringComparison.OrdinalIgnoreCase)
-                        || path.StartsWith("/.well-known", StringComparison.OrdinalIgnoreCase)
+    var isPublicEndpoint = path.StartsWith("/api/v1/auth/status", StringComparison.OrdinalIgnoreCase)
                         || path.StartsWith("/health", StringComparison.OrdinalIgnoreCase)
-                        || path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase)
-                        || path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase)
-                        || path == "/";
+                        || path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase);
 
     if (!authEnabled)
     {
@@ -290,7 +215,7 @@ app.Use(async (context, next) =>
             var effectiveTestUser = !string.IsNullOrWhiteSpace(testUserHeader)
                 ? testUserHeader.Trim()
                 : "TEST_USER";
-            var claims = new[] { new Claim(ClaimTypes.Name, effectiveTestUser) };
+            var claims = new[] { new Claim("name", effectiveTestUser), new Claim(ClaimTypes.Name, effectiveTestUser) };
             context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestBypass"));
         }
         await next();
@@ -300,21 +225,23 @@ app.Use(async (context, next) =>
     if (!isPublicEndpoint && context.User.Identity?.IsAuthenticated != true)
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        await context.Response.WriteAsJsonAsync(new { error = "Kimlik doğrulama gerekli. Lütfen Active Directory (OAuth 2.0 + PKCE) ile giriş yapın." });
+        await context.Response.WriteAsJsonAsync(new { error = "Kimlik doğrulama gerekli. Lütfen tekrar giriş yapın." });
         return;
     }
 
-    // Lock /api/v1/admin/* strictly to ADMIN role when Auth:Enabled = true
+    // Lock /api/v1/admin/* strictly to ROTA_ADMIN / ADMIN role when Auth:Enabled = true
     if (path.StartsWith("/api/v1/admin", StringComparison.OrdinalIgnoreCase))
     {
         var isAdmin = context.User.IsInRole("ADMIN")
+                   || context.User.IsInRole("ROTA_ADMIN")
                    || context.User.Claims.Any(c =>
                         (c.Type == ClaimTypes.Role || c.Type == "role") &&
-                        string.Equals(c.Value, "ADMIN", StringComparison.OrdinalIgnoreCase));
+                        (string.Equals(c.Value, "ADMIN", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(c.Value, "ROTA_ADMIN", StringComparison.OrdinalIgnoreCase)));
         if (!isAdmin)
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            await context.Response.WriteAsJsonAsync(new { error = "Bu işlem için ADMIN rolü gereklidir." });
+            await context.Response.WriteAsJsonAsync(new { error = "Bu işlem için yönetici rolü gereklidir." });
             return;
         }
     }
@@ -323,64 +250,29 @@ app.Use(async (context, next) =>
 });
 
 app.UseAuthorization();
-app.UseDefaultFiles();
-app.UseStaticFiles();
 
-// OAuth 2.0 + PKCE (OpenIddict) endpoints: /connect/authorize, /connect/token, /api/v1/auth/logout
-app.MapOpenIddictAuthEndpoints();
-
-// Health check
+// Health check (Pure JSON Resource API — zero HTML/static files hosted here)
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "healthy",
+    service = "InfoTrack.Api",
     mode = useInMemory ? "in-memory-test" : "oracle",
     authEnabled = app.Configuration.GetValue("Auth:Enabled", false),
+    publicCertLoaded = publicSigningKey is not null,
     utc = DateTimeOffset.UtcNow
 }));
 
-// --- Auth Endpoints ---
-var authGroup = app.MapGroup("/api/v1/auth");
-
-authGroup.MapGet("/status", (IConfiguration cfg) =>
+// --- Auth Status Endpoint ---
+app.MapGet("/api/v1/auth/status", (IConfiguration cfg) =>
 {
     var enabled = cfg.GetValue("Auth:Enabled", false);
     var hours = cfg.GetValue("Auth:SessionValidityHours", 16);
-    var provider = cfg["Auth:Ldap:Provider"] ?? "HttpCheckService";
     return Results.Ok(new AuthStatusDto
     {
         AuthEnabled = enabled,
         SessionValidityHours = hours,
-        Message = enabled ? $"OAuth 2.0 + PKCE ({provider}) authentication is active." : "Authentication is disabled for testing."
+        Message = enabled ? "Authentication is active (InfoTrack.Auth)." : "Authentication is disabled for testing."
     });
-});
-
-authGroup.MapGet("/ldap-status", async (HttpLdapCheckAuthService ldapCheck, IConfiguration cfg, CancellationToken ct) =>
-{
-    var provider = cfg["Auth:Ldap:Provider"] ?? "HttpCheckService";
-    if (!provider.Equals("HttpCheckService", StringComparison.OrdinalIgnoreCase))
-        return Results.Ok(new { provider, message = "DirectLdap mode active." });
-
-    var (isUp, resp, err) = await ldapCheck.CheckServiceIsUpAsync(ct);
-    return Results.Ok(new
-    {
-        provider,
-        baseUrl = cfg["Auth:LdapCheck:BaseUrl"],
-        isUp,
-        response = resp,
-        error = err
-    });
-});
-
-authGroup.MapPost("/login", async (LdapLoginRequestDto req, AuthWorkflowService authSvc, CancellationToken ct) =>
-{
-    var (ok, resp, err) = await authSvc.StartLdapLoginAsync(req, ct);
-    return ok ? Results.Ok(resp) : Results.Unauthorized();
-});
-
-authGroup.MapPost("/verify-sms", async (VerifySmsRequestDto req, AuthWorkflowService authSvc, CancellationToken ct) =>
-{
-    var (ok, resp, err) = await authSvc.VerifySmsOtpAsync(req, ct);
-    return ok ? Results.Ok(resp) : Results.BadRequest(new { error = err });
 });
 
 // --- Data & Config Bootstrap Endpoints (loaded into Android local DB) ---
@@ -818,6 +710,20 @@ fiberApi.MapDelete("/enclosures/{enclosureGuid}", async (string enclosureGuid, H
     return Results.Ok(new { enclosureGuid, deleted });
 });
 
+fiberApi.MapPatch("/enclosures/{enclosureGuid}/status", async (string enclosureGuid, UpdateRecordStatusRequestDto req, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
+{
+    var username = http.User.Identity?.Name ?? "TEST_USER";
+    var result = await repo.UpdateFiberStatusAsync(enclosureGuid, username, req.RecordStatus, ct);
+    return result switch
+    {
+        "UPDATED" => Results.Ok(new { status = "UPDATED", enclosureGuid, recordStatus = req.RecordStatus }),
+        "NOT_FOUND" => Results.NotFound(new { error = "NOT_FOUND", message = "Fiber kaydı bulunamadı." }),
+        "INVALID_STATUS" => Results.BadRequest(new { error = "INVALID_STATUS", message = "Geçersiz kayıt durumu." }),
+        "FORBIDDEN" => Results.Json(new { error = "FORBIDDEN", message = "Bu fiber kaydının durumunu değiştirme yetkiniz yok." }, statusCode: StatusCodes.Status403Forbidden),
+        _ => Results.BadRequest(new { error = result })
+    };
+});
+
 // --- Admin Configuration Studio REST Endpoints (/api/v1/admin/*) ---
 var adminApi = api.MapGroup("/admin");
 
@@ -854,21 +760,21 @@ adminApi.MapDelete("/user-scopes/{id:long}", async (long id, IFieldRepository re
     return Results.Ok(new { deleted = id });
 });
 
+adminApi.MapGet("/users/search", async (string? q, IFieldRepository repo, CancellationToken ct) =>
+{
+    var users = await repo.SearchCorporateUsersAsync(q ?? string.Empty, ct);
+    return Results.Ok(users);
+});
+
 adminApi.MapPost("/user-configs", async (
     UserConfigDto userCfg,
     IFieldRepository repo,
-    OpenIddict.Abstractions.IOpenIddictTokenManager tokenManager,
     CancellationToken ct) =>
 {
     await repo.UpsertUserConfigAsync(userCfg, ct);
 
-    // If an admin sets a user to Passive (IsActive = false), immediately revoke all active tokens & sessions
     if (!userCfg.IsActive && !string.IsNullOrWhiteSpace(userCfg.Username))
     {
-        await foreach (var tok in tokenManager.FindBySubjectAsync(userCfg.Username.Trim(), ct))
-        {
-            await tokenManager.TryRevokeAsync(tok, ct);
-        }
         await repo.RevokeUserAuthSessionsAsync(userCfg.Username.Trim(), ct);
     }
 
