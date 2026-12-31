@@ -941,9 +941,12 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 r.CAPTURED_AT              AS CapturedAt,
                 r.SYNCED_AT                AS SyncedAtUtc,
                 NVL(r.STATUS, 'SUBMITTED') AS Status,
+                NVL(r.RECORD_STATUS, 'ACIK') AS RecordStatus,
                 (SELECT COUNT(*) FROM FIELD_PHOTO p WHERE p.RECORD_GUID = r.RECORD_GUID AND p.IS_DELETED = 0) AS PhotoCount
             FROM FIELD_RECORD r
+            LEFT JOIN RECORD_STATUS rs ON rs.CODE = NVL(r.RECORD_STATUS, 'ACIK')
             WHERE r.IS_DELETED = 0
+              AND NVL(rs.INCLUDE_IN_MOBILE_SYNC, 1) = 1
               AND r.LATITUDE IS NOT NULL
               AND r.LONGITUDE IS NOT NULL
               AND (:HasCenter = 0 OR (r.LATITUDE BETWEEN :MinLat AND :MaxLat AND r.LONGITUDE BETWEEN :MinLon AND :MaxLon))
@@ -1648,7 +1651,8 @@ public sealed partial class OracleFieldRepository : IFieldRepository
     {
         const string sql = """
             SELECT CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
-                   INCLUDE_IN_MOBILE_SYNC AS IncludeInMobileSync, SORT_ORDER AS SortOrder
+                   INCLUDE_IN_MOBILE_SYNC AS IncludeInMobileSync, SORT_ORDER AS SortOrder,
+                   NVL(IS_ACTIVE, 1) AS IsActive
             FROM RECORD_STATUS
             WHERE IS_ACTIVE = 1
             ORDER BY SORT_ORDER ASC, CODE ASC
@@ -1663,11 +1667,66 @@ public sealed partial class OracleFieldRepository : IFieldRepository
 
         return
         [
-            new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10 },
-            new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20 },
-            new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = true, SortOrder = 30 },
-            new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40 },
+            new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10, IsActive = true },
+            new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20, IsActive = true },
+            new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = false, SortOrder = 30, IsActive = true },
+            new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40, IsActive = true },
         ];
+    }
+
+    public async Task<List<RecordStatusDto>> GetAllRecordStatusesAsync(CancellationToken ct = default)
+    {
+        const string sql = """
+            SELECT CODE AS Code, NAME AS Name, COLOR_HEX AS ColorHex,
+                   INCLUDE_IN_MOBILE_SYNC AS IncludeInMobileSync, SORT_ORDER AS SortOrder,
+                   NVL(IS_ACTIVE, 1) AS IsActive
+            FROM RECORD_STATUS
+            ORDER BY SORT_ORDER ASC, CODE ASC
+            """;
+        try
+        {
+            await using var conn = CreateConnection();
+            var rows = (await conn.QueryAsync<RecordStatusDto>(new CommandDefinition(sql, cancellationToken: ct))).ToList();
+            if (rows.Count > 0) return rows;
+        }
+        catch (OracleException ex) when (ex.Number is 942 or 904) { }
+
+        return await GetRecordStatusesAsync(ct);
+    }
+
+    public async Task UpsertRecordStatusAsync(RecordStatusDto status, CancellationToken ct = default)
+    {
+        var code = string.IsNullOrWhiteSpace(status.Code)
+            ? throw new ArgumentException("Durum kodu (CODE) gereklidir.")
+            : status.Code.Trim().ToUpperInvariant();
+        var name = string.IsNullOrWhiteSpace(status.Name) ? code : status.Name.Trim();
+        var colorHex = string.IsNullOrWhiteSpace(status.ColorHex) ? "#0284C7" : status.ColorHex.Trim();
+
+        const string sql = """
+            MERGE INTO RECORD_STATUS t
+            USING (SELECT :Code AS CODE FROM DUAL) s
+            ON (UPPER(t.CODE) = UPPER(s.CODE))
+            WHEN MATCHED THEN
+                UPDATE SET
+                    t.NAME = :Name,
+                    t.COLOR_HEX = :ColorHex,
+                    t.INCLUDE_IN_MOBILE_SYNC = :IncludeInMobileSync,
+                    t.SORT_ORDER = :SortOrder,
+                    t.IS_ACTIVE = :IsActive
+            WHEN NOT MATCHED THEN
+                INSERT (CODE, NAME, COLOR_HEX, INCLUDE_IN_MOBILE_SYNC, SORT_ORDER, IS_ACTIVE)
+                VALUES (:Code, :Name, :ColorHex, :IncludeInMobileSync, :SortOrder, :IsActive)
+            """;
+        await using var conn = CreateConnection();
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            Code = code,
+            Name = name,
+            ColorHex = colorHex,
+            IncludeInMobileSync = status.IncludeInMobileSync ? 1 : 0,
+            SortOrder = status.SortOrder,
+            IsActive = status.IsActive ? 1 : 0
+        }, cancellationToken: ct));
     }
 
     public async Task<string> UpdateRecordStatusAsync(string recordGuid, string requestingUsername, string recordStatus, CancellationToken ct = default)
@@ -1755,7 +1814,8 @@ public sealed partial class OracleFieldRepository : IFieldRepository
         {
             Configs = await GetAppConfigEntriesAsync(ct),
             DropdownItems = await GetActiveDropdownItemsAsync(ct),
-            TaskTypes = await GetTaskTypesAsync(ct)
+            TaskTypes = await GetTaskTypesAsync(ct),
+            RecordStatuses = await GetAllRecordStatusesAsync(ct)
         };
 
         await using var conn = CreateConnection();

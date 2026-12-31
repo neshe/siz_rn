@@ -543,7 +543,7 @@ export const FiberSpliceScreen: React.FC = () => {
           // Skip individual bundle fetch failure
         }
       }
-      const merged = await fiberStore.mergeRemoteEnclosures(bundles);
+      const merged = await fiberStore.mergeRemoteEnclosures(bundles, { pruneMissingSynced: true });
       setEnclosures(merged);
       showStatusMessage(
         `Konumunuzdaki ${bundles.length} fiber ek / ODF kaydı getirildi (${appConfig.mapNearbyRadiusMeters}m).`,
@@ -1623,9 +1623,15 @@ export const FiberSpliceScreen: React.FC = () => {
                     },
                   ]}
                 >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
                     <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: st.colorHex }} />
-                    <Text style={{ color: colors.onSurface, fontWeight: '800', fontSize: 13 }}>{st.name}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.onSurface, fontWeight: '800', fontSize: 13 }}>{st.name}</Text>
+                      <Text style={{ color: colors.onSurfaceVariant, fontSize: 11 }}>
+                        {st.code}
+                        {!st.includeInMobileSync ? ' • Mobil listeden gizlenir' : ''}
+                      </Text>
+                    </View>
                   </View>
                   {isSelected ? <MaterialIcons name="check" size={18} color={st.colorHex} /> : null}
                 </TouchableOpacity>

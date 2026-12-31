@@ -118,12 +118,21 @@ export const fiberStore = {
   },
 
   /**
-   * Merges remote SYNCED bundles from Oracle without overwriting local PENDING unsynced edits.
+   * Merges remote SYNCED bundles from Oracle without overwriting local PENDING/FAILED unsynced edits.
+   * When pruneMissingSynced is true, previously cached SYNCED enclosures that are no longer returned
+   * by the server (e.g. deleted or excluded via RECORD_STATUS.INCLUDE_IN_MOBILE_SYNC = 0) are removed.
    */
-  async mergeRemoteEnclosures(remoteBundles: FiberEnclosureBundle[]): Promise<FiberEnclosureBundle[]> {
+  async mergeRemoteEnclosures(
+    remoteBundles: FiberEnclosureBundle[],
+    options?: { pruneMissingSynced?: boolean },
+  ): Promise<FiberEnclosureBundle[]> {
     const local = await this.getEnclosures();
+    const remoteGuids = new Set(remoteBundles.map((r) => r.enclosureGuid));
     const map = new Map<string, FiberEnclosureBundle>();
     for (const item of local) {
+      if (options?.pruneMissingSynced && item.syncStatus === 'SYNCED' && !remoteGuids.has(item.enclosureGuid)) {
+        continue;
+      }
       map.set(item.enclosureGuid, item);
     }
     for (const remote of remoteBundles) {

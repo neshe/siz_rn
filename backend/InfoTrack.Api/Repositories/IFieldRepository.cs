@@ -50,6 +50,8 @@ public interface IFieldRepository
     Task UpsertTaskWithFieldsAsync(TaskDefinitionDto task, CancellationToken ct = default);
     Task ReplaceTaskRoleAccessForRoleAsync(long roleId, List<TaskRoleAccessDto> entries, CancellationToken ct = default);
     Task UpsertDropdownItemAsync(DropdownItemDto item, CancellationToken ct = default);
+    Task<List<RecordStatusDto>> GetAllRecordStatusesAsync(CancellationToken ct = default);
+    Task UpsertRecordStatusAsync(RecordStatusDto status, CancellationToken ct = default);
 
     // Fiber Splice & ODF Tracking + DB-Configurable Color Standards
     Task<List<FiberColorStandardDto>> GetFiberColorStandardsAsync(CancellationToken ct = default);

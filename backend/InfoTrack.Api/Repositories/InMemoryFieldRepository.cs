@@ -202,14 +202,35 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     public Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default)
         => Task.FromResult(_taskTypes.OrderBy(t => t.SortOrder).ToList());
 
+    private readonly List<RecordStatusDto> _recordStatuses =
+    [
+        new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10 },
+        new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20 },
+        new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = false, SortOrder = 30 },
+        new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40 },
+    ];
+
+    private bool IsIncludedInMobileSync(string? statusCode)
+    {
+        var code = string.IsNullOrWhiteSpace(statusCode) ? "ACIK" : statusCode.Trim().ToUpperInvariant();
+        var match = _recordStatuses.FirstOrDefault(s => string.Equals(s.Code, code, StringComparison.OrdinalIgnoreCase));
+        return match?.IncludeInMobileSync ?? true;
+    }
+
     public Task<List<RecordStatusDto>> GetRecordStatusesAsync(CancellationToken ct = default)
-        => Task.FromResult(new List<RecordStatusDto>
-        {
-            new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10 },
-            new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20 },
-            new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = true, SortOrder = 30 },
-            new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40 },
-        });
+        => Task.FromResult(_recordStatuses.Where(s => s.IsActive).OrderBy(s => s.SortOrder).ToList());
+
+    public Task<List<RecordStatusDto>> GetAllRecordStatusesAsync(CancellationToken ct = default)
+        => Task.FromResult(_recordStatuses.OrderBy(s => s.SortOrder).ToList());
+
+    public Task UpsertRecordStatusAsync(RecordStatusDto status, CancellationToken ct = default)
+    {
+        var code = string.IsNullOrWhiteSpace(status.Code) ? "ACIK" : status.Code.Trim().ToUpperInvariant();
+        status.Code = code;
+        var idx = _recordStatuses.FindIndex(s => string.Equals(s.Code, code, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) _recordStatuses[idx] = status; else _recordStatuses.Add(status);
+        return Task.CompletedTask;
+    }
 
     public async Task<string> UpdateRecordStatusAsync(string recordGuid, string requestingUsername, string recordStatus, CancellationToken ct = default)
     {
@@ -250,7 +271,10 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     {
         var hasCenter = latitude.HasValue && longitude.HasValue && radiusMeters > 0;
         var list = _records.Values
-            .Where(v => !v.IsDeleted && v.Request.Latitude.HasValue && v.Request.Longitude.HasValue)
+            .Where(v => !v.IsDeleted
+                        && v.Request.Latitude.HasValue
+                        && v.Request.Longitude.HasValue
+                        && IsIncludedInMobileSync(v.Request.RecordStatus))
             .Select(v =>
             {
                 double? dist = null;
@@ -497,7 +521,9 @@ public sealed class InMemoryFieldRepository : IFieldRepository
             TaskTypes = _taskTypes.OrderBy(t => t.SortOrder).ToList(),
             Tasks = _tasks.OrderBy(t => t.SortOrder).ToList(),
             TaskRoleAccess = _taskRoleAccess.ToList(),
-            DropdownItems = _dropdowns.OrderBy(d => d.LevelNo).ThenBy(d => d.SortOrder).ToList()
+            DropdownItems = _dropdowns.OrderBy(d => d.LevelNo).ThenBy(d => d.SortOrder).ToList(),
+            FiberColorStandards = _fiberStandards.OrderBy(s => s.SortOrder).ToList(),
+            RecordStatuses = _recordStatuses.OrderBy(s => s.SortOrder).ToList()
         });
 
     public Task SaveAdminConfigsAsync(List<AppConfigEntryDto> configs, CancellationToken ct = default)
@@ -720,23 +746,33 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         double? radiusMeters = null,
         CancellationToken ct = default)
     {
-        var list = _fiberEnclosures.Values.Select(e => new FiberEnclosureSummaryDto
-        {
-            EnclosureGuid = e.EnclosureGuid,
-            Code = e.Code,
-            Name = e.Name,
-            EnclosureType = e.EnclosureType,
-            Latitude = e.Latitude,
-            Longitude = e.Longitude,
-            OrgUnitId = e.OrgUnitId,
-            Username = e.Username,
-            CassetteCount = e.Cassettes.Count,
-            CableCount = e.Cables.Count,
-            SpliceCount = e.Connections.Count(c => c.ConnType == "SPLICE"),
-            ParkedCount = e.Connections.Count(c => c.ConnType == "PARKED"),
-            PhotoCount = e.Photos.Count,
-            UpdatedAt = e.UpdatedAt
-        }).OrderByDescending(x => x.UpdatedAt).ToList();
+        var list = _fiberEnclosures.Values
+            .Where(e => IsIncludedInMobileSync(e.RecordStatus))
+            .Select(e =>
+            {
+                var code = string.IsNullOrWhiteSpace(e.RecordStatus) ? "ACIK" : e.RecordStatus.Trim().ToUpperInvariant();
+                var st = _recordStatuses.FirstOrDefault(s => string.Equals(s.Code, code, StringComparison.OrdinalIgnoreCase));
+                return new FiberEnclosureSummaryDto
+                {
+                    EnclosureGuid = e.EnclosureGuid,
+                    Code = e.Code,
+                    Name = e.Name,
+                    EnclosureType = e.EnclosureType,
+                    Latitude = e.Latitude,
+                    Longitude = e.Longitude,
+                    OrgUnitId = e.OrgUnitId,
+                    Username = e.Username,
+                    RecordStatus = code,
+                    RecordStatusName = st?.Name ?? code,
+                    RecordStatusColor = st?.ColorHex ?? "#2563EB",
+                    CassetteCount = e.Cassettes.Count,
+                    CableCount = e.Cables.Count,
+                    SpliceCount = e.Connections.Count(c => c.ConnType == "SPLICE"),
+                    ParkedCount = e.Connections.Count(c => c.ConnType == "PARKED"),
+                    PhotoCount = e.Photos.Count,
+                    UpdatedAt = e.UpdatedAt
+                };
+            }).OrderByDescending(x => x.UpdatedAt).ToList();
         return Task.FromResult(list);
     }
 

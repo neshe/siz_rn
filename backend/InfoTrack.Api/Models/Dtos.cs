@@ -108,6 +108,7 @@ public sealed class RecordStatusDto
     public string ColorHex { get; set; } = "#0284C7";
     public bool IncludeInMobileSync { get; set; } = true;
     public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
 }
 
 public sealed class UpdateRecordStatusRequestDto
@@ -499,4 +500,5 @@ public sealed class AdminSnapshotDto
     public List<TaskRoleAccessDto> TaskRoleAccess { get; set; } = [];
     public List<DropdownItemDto> DropdownItems { get; set; } = [];
     public List<FiberColorStandardDto> FiberColorStandards { get; set; } = [];
+    public List<RecordStatusDto> RecordStatuses { get; set; } = [];
 }

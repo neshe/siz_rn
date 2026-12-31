@@ -811,6 +811,14 @@ adminApi.MapPost("/fiber-color-standards", async (FiberColorStandardDto standard
     return Results.Ok(standard);
 });
 
+adminApi.MapPost("/record-statuses", async (RecordStatusDto status, IFieldRepository repo, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(status.Code))
+        return Results.BadRequest(new { error = "Durum kodu (code) gereklidir." });
+    await repo.UpsertRecordStatusAsync(status, ct);
+    return Results.Ok(status);
+});
+
 app.Run();
 
 static void LoadDotEnvIfExists(params string[] candidatePaths)

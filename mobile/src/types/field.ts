@@ -261,7 +261,7 @@ export interface RecordStatusDef {
 export const DEFAULT_RECORD_STATUSES: RecordStatusDef[] = [
   { code: 'ACIK', name: 'Açık', colorHex: '#0284C7', includeInMobileSync: true, sortOrder: 10 },
   { code: 'ISLEMDE', name: 'İşlemde', colorHex: '#F59E0B', includeInMobileSync: true, sortOrder: 20 },
-  { code: 'TAMAMLANDI', name: 'Tamamlandı', colorHex: '#10B981', includeInMobileSync: true, sortOrder: 30 },
+  { code: 'TAMAMLANDI', name: 'Tamamlandı', colorHex: '#10B981', includeInMobileSync: false, sortOrder: 30 },
   { code: 'IPTAL', name: 'İptal', colorHex: '#EF4444', includeInMobileSync: false, sortOrder: 40 },
 ];
 

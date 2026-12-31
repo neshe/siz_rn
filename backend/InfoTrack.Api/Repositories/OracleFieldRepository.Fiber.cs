@@ -276,6 +276,7 @@ public sealed partial class OracleFieldRepository
                 FROM FIBER_ENCLOSURE e
                 LEFT JOIN RECORD_STATUS rs ON rs.CODE = NVL(e.RECORD_STATUS, 'ACIK')
                 WHERE e.IS_DELETED = 0
+                  AND NVL(rs.INCLUDE_IN_MOBILE_SYNC, 1) = 1
                 ORDER BY e.UPDATED_AT DESC
                 """, cancellationToken: ct))).ToList();
 
