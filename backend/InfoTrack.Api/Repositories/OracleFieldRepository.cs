@@ -15,9 +15,11 @@ public sealed partial class OracleFieldRepository : IFieldRepository
 {
     private readonly string _connectionString;
     private readonly string? _schemaName;
+    private readonly ILogger<OracleFieldRepository>? _logger;
 
-    public OracleFieldRepository(IConfiguration configuration)
+    public OracleFieldRepository(IConfiguration configuration, ILogger<OracleFieldRepository>? logger = null)
     {
+        _logger = logger;
         _connectionString = configuration["Database:OracleConnectionString"]
             ?? throw new InvalidOperationException("Database:OracleConnectionString is not configured.");
         var rawSchema = configuration["Database:SchemaName"]?.Trim();
@@ -1513,8 +1515,15 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                         CanCreate = ReadInt(r, "CANCREATE", 1) == 1,
                         CanView = ReadInt(r, "CANVIEW", 1) == 1,
                         CanEditLocation = HasColumn(r, "CANEDITLOCATION") && ReadInt(r, "CANEDITLOCATION", 0) == 1,
+                        CanDrawOnPhoto = HasColumn(r, "CANDRAWONPHOTO") && ReadInt(r, "CANDRAWONPHOTO", 0) == 1,
                     });
                 }
+            }
+
+            // Hydrate ALLOW_PHOTO_ANNOTATION & ALLOW_GEOM_* directly if PKG_FIELD_TRACK.GET_BOOTSTRAP predates Migrations 33/34
+            if (tasks.Count > 0)
+            {
+                await HydrateTaskExtraFlagsAsync(conn, tasks, ct);
             }
 
             var fieldsByTask = new Dictionary<long, List<TaskFieldDto>>();
@@ -1645,6 +1654,58 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 return true;
         }
         return false;
+    }
+
+    private sealed class TaskPhotoFlagRow
+    {
+        public long Id { get; set; }
+        public int AllowPhoto { get; set; }
+    }
+
+    private sealed class TaskGeomFlagRow
+    {
+        public long Id { get; set; }
+        public int AllowPt { get; set; }
+        public int AllowLn { get; set; }
+        public int AllowPg { get; set; }
+    }
+
+    private static async Task HydrateTaskExtraFlagsAsync(
+        OracleConnection conn,
+        List<TaskDefinitionDto> tasks,
+        CancellationToken ct)
+    {
+        if (tasks.Count == 0) return;
+
+        try
+        {
+            var photoFlags = (await conn.QueryAsync<TaskPhotoFlagRow>(
+                new CommandDefinition("SELECT ID AS Id, NVL(ALLOW_PHOTO_ANNOTATION, 0) AS AllowPhoto FROM TASK_DEFINITION WHERE IS_ACTIVE = 1", cancellationToken: ct)))
+                .ToDictionary(x => x.Id, x => x.AllowPhoto == 1);
+            foreach (var t in tasks)
+            {
+                if (photoFlags.TryGetValue(t.Id, out var allow))
+                    t.CanDrawOnPhoto = allow;
+            }
+        }
+        catch (OracleException ex) when (ex.Number is 904 or 942) { }
+
+        try
+        {
+            var geomFlags = (await conn.QueryAsync<TaskGeomFlagRow>(
+                new CommandDefinition("SELECT ID AS Id, NVL(ALLOW_GEOM_POINT, 1) AS AllowPt, NVL(ALLOW_GEOM_LINESTRING, 0) AS AllowLn, NVL(ALLOW_GEOM_POLYGON, 0) AS AllowPg FROM TASK_DEFINITION WHERE IS_ACTIVE = 1", cancellationToken: ct)))
+                .ToDictionary(x => x.Id);
+            foreach (var t in tasks)
+            {
+                if (geomFlags.TryGetValue(t.Id, out var g))
+                {
+                    t.AllowGeomPoint = g.AllowPt == 1;
+                    t.AllowGeomLineString = g.AllowLn == 1;
+                    t.AllowGeomPolygon = g.AllowPg == 1;
+                }
+            }
+        }
+        catch (OracleException ex) when (ex.Number is 904 or 942) { }
     }
 
     public async Task<List<RecordStatusDto>> GetRecordStatusesAsync(CancellationToken ct = default)
@@ -1810,60 +1871,72 @@ public sealed partial class OracleFieldRepository : IFieldRepository
 
     public async Task<AdminSnapshotDto> GetAdminSnapshotAsync(CancellationToken ct = default)
     {
-        var snap = new AdminSnapshotDto
+        var snap = new AdminSnapshotDto();
+
+        async Task RunSection(string name, Func<Task> action)
         {
-            Configs = await GetAppConfigEntriesAsync(ct),
-            DropdownItems = await GetActiveDropdownItemsAsync(ct),
-            TaskTypes = await GetTaskTypesAsync(ct),
-            RecordStatuses = await GetAllRecordStatusesAsync(ct)
-        };
+            try { await action(); }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "[ADMIN_SNAPSHOT] Section '{Section}' failed: {Message}", name, ex.Message);
+            }
+        }
+
+        await RunSection("Configs", async () => snap.Configs = await GetAppConfigEntriesAsync(ct));
+        await RunSection("DropdownItems", async () => snap.DropdownItems = await GetActiveDropdownItemsAsync(ct));
+        await RunSection("TaskTypes", async () => snap.TaskTypes = await GetTaskTypesAsync(ct));
+        await RunSection("RecordStatuses", async () => snap.RecordStatuses = await GetAllRecordStatusesAsync(ct));
 
         await using var conn = CreateConnection();
-        try
+
+        // 1. Corporate Geographic Scope Hierarchy from GISMASTER.CITY_ATTRIBUTES + WEB_REPORT.MUDURLUK_LISTE
+        var orgUnits = new List<OrgUnitDto>
         {
-            // 1. Corporate Geographic Scope Hierarchy from GISMASTER.CITY_ATTRIBUTES + WEB_REPORT.MUDURLUK_LISTE
-            var orgUnits = new List<OrgUnitDto>
-            {
-                new() { Id = 0, ParentId = null, ScopeType = "GENEL", Code = "TR", Name = "Türkiye (Genel)", IsActive = true }
-            };
-            try
-            {
-                var bolgeler = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
-                    SELECT DISTINCT COUNTY_ID AS Id, 0 AS ParentId, 'BOLGE' AS ScopeType,
-                           'BOLGE_' || COUNTY_ID AS Code,
-                           NVL(MAX(COUNTY_NAME), 'Bölge #' || COUNTY_ID) AS Name, 1 AS IsActive
-                    FROM GISMASTER.CITY_ATTRIBUTES
-                    WHERE COUNTY_ID IS NOT NULL
-                    GROUP BY COUNTY_ID
-                    ORDER BY Name ASC
-                    """, cancellationToken: ct))).ToList();
-                orgUnits.AddRange(bolgeler);
+            new() { Id = 0, ParentId = null, ScopeType = "GENEL", Code = "TR", Name = "Türkiye (Genel)", IsActive = true }
+        };
+        await RunSection("OrgUnits.Bolgeler", async () =>
+        {
+            var bolgeler = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
+                SELECT DISTINCT COUNTY_ID AS Id, 0 AS ParentId, 'BOLGE' AS ScopeType,
+                       'BOLGE_' || COUNTY_ID AS Code,
+                       NVL(MAX(COUNTY_NAME), 'Bölge #' || COUNTY_ID) AS Name, 1 AS IsActive
+                FROM GISMASTER.CITY_ATTRIBUTES
+                WHERE COUNTY_ID IS NOT NULL
+                GROUP BY COUNTY_ID
+                ORDER BY Name ASC
+                """, cancellationToken: ct))).ToList();
+            orgUnits.AddRange(bolgeler);
+        });
+        await RunSection("OrgUnits.Iller", async () =>
+        {
+            var iller = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
+                SELECT CITY_ID AS Id, COUNTY_ID AS ParentId, 'IL' AS ScopeType,
+                       NVL(TO_CHAR(CITY_CODE), TO_CHAR(CITY_ID)) AS Code,
+                       NVL(CITY_NAME, 'İl #' || CITY_ID) AS Name, 1 AS IsActive
+                FROM GISMASTER.CITY_ATTRIBUTES
+                ORDER BY CITY_NAME ASC
+                """, cancellationToken: ct))).ToList();
+            orgUnits.AddRange(iller);
+        });
+        await RunSection("OrgUnits.Mudurlukler", async () =>
+        {
+            var mudurlukler = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
+                SELECT DISTINCT m.MUDURLUK_ID AS Id, ca.CITY_ID AS ParentId, 'MUDURLUK' AS ScopeType,
+                       'MUD_' || m.MUDURLUK_ID AS Code,
+                       NVL(m.MUDURLUK, 'Müdürlük #' || m.MUDURLUK_ID) || ' (' || NVL(m.IL, '') || ')' AS Name,
+                       1 AS IsActive
+                FROM WEB_REPORT.MUDURLUK_LISTE m
+                LEFT JOIN GISMASTER.CITY_ATTRIBUTES ca ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+                WHERE m.MUDURLUK_ID IS NOT NULL
+                ORDER BY Name ASC
+                """, cancellationToken: ct))).ToList();
+            orgUnits.AddRange(mudurlukler);
+        });
+        snap.OrgUnits = orgUnits;
 
-                var iller = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
-                    SELECT CITY_ID AS Id, COUNTY_ID AS ParentId, 'IL' AS ScopeType,
-                           NVL(TO_CHAR(CITY_CODE), TO_CHAR(CITY_ID)) AS Code,
-                           NVL(CITY_NAME, 'İl #' || CITY_ID) AS Name, 1 AS IsActive
-                    FROM GISMASTER.CITY_ATTRIBUTES
-                    ORDER BY CITY_NAME ASC
-                    """, cancellationToken: ct))).ToList();
-                orgUnits.AddRange(iller);
-
-                var mudurlukler = (await conn.QueryAsync<OrgUnitDto>(new CommandDefinition("""
-                    SELECT DISTINCT m.MUDURLUK_ID AS Id, ca.CITY_ID AS ParentId, 'MUDURLUK' AS ScopeType,
-                           'MUD_' || m.MUDURLUK_ID AS Code,
-                           NVL(m.MUDURLUK, 'Müdürlük #' || m.MUDURLUK_ID) || ' (' || NVL(m.IL, '') || ')' AS Name,
-                           1 AS IsActive
-                    FROM WEB_REPORT.MUDURLUK_LISTE m
-                    LEFT JOIN GISMASTER.CITY_ATTRIBUTES ca ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
-                    WHERE m.MUDURLUK_ID IS NOT NULL
-                    ORDER BY Name ASC
-                    """, cancellationToken: ct))).ToList();
-                orgUnits.AddRange(mudurlukler);
-            }
-            catch (OracleException ex) when (ex.Number is 942 or 904) { }
-            snap.OrgUnits = orgUnits;
-
-            // 2. Corporate Roles from WEB_REPORT.TTROLE + WEB_REPORT.TTRESOURCEACTION (APPLICATIONID = 89999)
+        // 2. Corporate Roles from WEB_REPORT.TTROLE + WEB_REPORT.TTRESOURCEACTION (APPLICATIONID = 89999)
+        await RunSection("Roles", async () =>
+        {
             snap.Roles = (await conn.QueryAsync<RoleDto>(new CommandDefinition("""
                 SELECT
                     r.ID AS Id,
@@ -1883,13 +1956,16 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 FROM WEB_REPORT.TTROLE r
                 LEFT JOIN WEB_REPORT.TTRESOURCEACTION ra ON ra.ROLEID = r.ID AND ra.APPLICATIONID = 89999
                 LEFT JOIN WEB_REPORT.TTRESOURCE res ON res.ID = ra.RESOURCEID AND res.RESOURCETYPEID = 1
-                WHERE r.ID >= 89900
-                   OR EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = r.ID AND x.APPLICATIONID = 89999)
+                WHERE EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = r.ID AND x.APPLICATIONID = 89999)
+                   OR UPPER(TRIM(r.NAME)) LIKE 'ROTA%'
                 GROUP BY r.ID, r.NAME
                 ORDER BY r.ID ASC
                 """, cancellationToken: ct))).ToList();
+        });
 
-            // 3. Corporate User <-> Role <-> Scope from WEB_REPORT.TTUSERROLE + GISMASTER.USER_DEFINITIONS
+        // 3. Corporate User <-> Role <-> Scope from WEB_REPORT.TTUSERROLE + GISMASTER.USER_DEFINITIONS
+        await RunSection("UserRoleScopes", async () =>
+        {
             snap.UserRoleScopes = (await conn.QueryAsync<UserRoleScopeDto>(new CommandDefinition("""
                 SELECT
                     (ur.USERID * 1000000 + ur.ROLEID) AS Id,
@@ -1902,17 +1978,21 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                     CASE WHEN NVL(u.ACC_STATE, 0) = 0 THEN 1 ELSE 0 END AS IsActive
                 FROM WEB_REPORT.TTUSERROLE ur
                 INNER JOIN GISMASTER.USER_DEFINITIONS u ON u.ID = ur.USERID
-                WHERE ur.ROLEID >= 89900
-                   OR EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = ur.ROLEID AND x.APPLICATIONID = 89999)
+                INNER JOIN WEB_REPORT.TTROLE r ON r.ID = ur.ROLEID
+                WHERE EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = ur.ROLEID AND x.APPLICATIONID = 89999)
+                   OR UPPER(TRIM(r.NAME)) LIKE 'ROTA%'
                 ORDER BY u.IDENTITY ASC, ur.ROLEID ASC
                 """, cancellationToken: ct))).ToList();
+        });
 
-            // 4. Task Role Access from TASK_DEFINITION + WEB_REPORT.TTRESOURCE (RESOURCETYPEID=2) + TTRESOURCEACTION (89999)
+        // 4. Task Role Access from TASK_DEFINITION + WEB_REPORT.TTRESOURCE (RESOURCETYPEID=2) + TTRESOURCEACTION (89999)
+        await RunSection("TaskRoleAccess", async () =>
+        {
             snap.TaskRoleAccess = (await conn.QueryAsync<TaskRoleAccessDto>(new CommandDefinition("""
                 SELECT
                     td.ID                       AS TaskId,
                     ra.ROLEID                   AS RoleId,
-                    NULL                        AS OrgUnitId,
+                    CAST(NULL AS NUMBER)        AS OrgUnitId,
                     MAX(NVL(ra.INSERTT, 0))     AS CanCreate,
                     MAX(NVL(ra.READTT, 0))      AS CanView,
                     MAX(NVL(ra.EXECUTETT, 0))   AS CanEditLocation
@@ -1925,7 +2005,10 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 GROUP BY td.ID, ra.ROLEID
                 ORDER BY ra.ROLEID ASC, td.ID ASC
                 """, cancellationToken: ct))).ToList();
+        });
 
+        await RunSection("Tasks", async () =>
+        {
             var allTasks = (await conn.QueryAsync<TaskDefinitionDto>(new CommandDefinition("""
                 SELECT t.ID AS Id, t.TASK_TYPE_ID AS TaskTypeId,
                        tt.CODE AS TaskTypeCode, tt.NAME AS TaskTypeName, tt.COLOR_HEX AS TaskTypeColorHex,
@@ -1938,6 +2021,8 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 WHERE t.IS_ACTIVE = 1
                 ORDER BY t.SORT_ORDER ASC, t.ID ASC
                 """, cancellationToken: ct))).ToList();
+
+            await HydrateTaskExtraFlagsAsync(conn, allTasks, ct);
 
             var allFields = (await conn.QueryAsync<TaskFieldDto>(new CommandDefinition("""
                 SELECT ID AS Id, TASK_ID AS TaskId, CODE AS Code, LABEL AS Label, FIELD_TYPE AS FieldType,
@@ -1955,30 +2040,15 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 if (byTask.TryGetValue(t.Id, out var fList)) t.Fields = fList;
             }
             snap.Tasks = allTasks;
-        }
-        catch (OracleException ex) when (ex.Number is 942 or 904) { }
+        });
 
-        // 5. Corporate Users with ROTA roles from GISMASTER.USER_DEFINITIONS
-        try
+        // 5. Do NOT dump GISMASTER.USER_DEFINITIONS in snapshot; users are queried on-demand via /admin/users/search
+        snap.UserConfigs = [];
+
+        await RunSection("FiberColorStandards", async () =>
         {
-            snap.UserConfigs = (await conn.QueryAsync<UserConfigDto>(new CommandDefinition("""
-                SELECT DISTINCT
-                    u.ID AS UserId,
-                    TRIM(u.IDENTITY) AS Username,
-                    CASE WHEN NVL(u.ACC_STATE, 0) = 0 THEN 1 ELSE 0 END AS IsActive,
-                    TRIM(u.NAME || ' ' || u.SURNAME) AS DisplayName,
-                    0 AS ShowDebugTabs,
-                    TRIM(NVL(u.DEPARTMENT, '') || CASE WHEN u.DEGREE IS NOT NULL THEN ' • ' || u.DEGREE ELSE '' END) AS Notes
-                FROM GISMASTER.USER_DEFINITIONS u
-                INNER JOIN WEB_REPORT.TTUSERROLE ur ON ur.USERID = u.ID
-                WHERE ur.ROLEID >= 89900
-                   OR EXISTS (SELECT 1 FROM WEB_REPORT.TTRESOURCEACTION x WHERE x.ROLEID = ur.ROLEID AND x.APPLICATIONID = 89999)
-                ORDER BY Username ASC
-                """, cancellationToken: ct))).ToList();
-        }
-        catch (OracleException ex) when (ex.Number is 942 or 904) { }
-
-        snap.FiberColorStandards = await GetFiberColorStandardsAsync(ct);
+            snap.FiberColorStandards = await GetFiberColorStandardsAsync(ct);
+        });
 
         return snap;
     }
@@ -2162,6 +2232,9 @@ public sealed partial class OracleFieldRepository : IFieldRepository
     public async Task<List<UserConfigDto>> SearchCorporateUsersAsync(string query, CancellationToken ct = default)
     {
         var q = (query ?? string.Empty).Trim();
+        if (q.Length < 2) return [];
+
+        var pattern = $"%{q.ToUpperInvariant()}%";
         await using var conn = CreateConnection();
         const string sql = """
             SELECT
@@ -2169,16 +2242,15 @@ public sealed partial class OracleFieldRepository : IFieldRepository
                 TRIM(u.IDENTITY) AS Username,
                 CASE WHEN NVL(u.ACC_STATE, 0) = 0 THEN 1 ELSE 0 END AS IsActive,
                 TRIM(u.NAME || ' ' || u.SURNAME) AS DisplayName,
-                0 AS ShowDebugTabs,
-                TRIM(NVL(u.DEPARTMENT, '') || CASE WHEN u.DEGREE IS NOT NULL THEN ' • ' || u.DEGREE ELSE '' END) AS Notes
+                0 AS ShowDebugTabs
             FROM GISMASTER.USER_DEFINITIONS u
-            WHERE (:Query IS NULL OR UPPER(u.IDENTITY) LIKE '%' || UPPER(:Query) || '%'
-                   OR UPPER(u.NAME || ' ' || u.SURNAME) LIKE '%' || UPPER(:Query) || '%')
+            WHERE UPPER(TRIM(u.IDENTITY)) LIKE :P1
+               OR UPPER(TRIM(u.NAME || ' ' || u.SURNAME)) LIKE :P2
             ORDER BY u.IDENTITY ASC
-            FETCH FIRST 50 ROWS ONLY
+            FETCH FIRST 25 ROWS ONLY
             """;
         return (await conn.QueryAsync<UserConfigDto>(new CommandDefinition(
-            sql, new { Query = string.IsNullOrWhiteSpace(q) ? null : q }, cancellationToken: ct))).ToList();
+            sql, new { P1 = pattern, P2 = pattern }, cancellationToken: ct))).ToList();
     }
 
     public async Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default)
@@ -2305,6 +2377,32 @@ public sealed partial class OracleFieldRepository : IFieldRepository
             ShowAmountCost = task.ShowAmountCost ? 1 : 0,
             task.SortOrder
         }, transaction: tx, cancellationToken: ct));
+
+        try
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "UPDATE TASK_DEFINITION SET ALLOW_PHOTO_ANNOTATION = :AllowPhoto WHERE ID = :Id",
+                new { AllowPhoto = task.CanDrawOnPhoto ? 1 : 0, task.Id },
+                transaction: tx,
+                cancellationToken: ct));
+        }
+        catch (OracleException ex) when (ex.Number == 904) { /* Migration 33 not yet applied */ }
+
+        try
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "UPDATE TASK_DEFINITION SET ALLOW_GEOM_POINT = :Pt, ALLOW_GEOM_LINESTRING = :Ln, ALLOW_GEOM_POLYGON = :Pg WHERE ID = :Id",
+                new
+                {
+                    Pt = task.AllowGeomPoint ? 1 : 0,
+                    Ln = task.AllowGeomLineString ? 1 : 0,
+                    Pg = task.AllowGeomPolygon ? 1 : 0,
+                    task.Id
+                },
+                transaction: tx,
+                cancellationToken: ct));
+        }
+        catch (OracleException ex) when (ex.Number == 904) { /* Migration 34 not yet applied */ }
 
         // Soft-deactivate fields removed from this task, then upsert parent fields first, then conditional children
         var keepIds = task.Fields.Select(f => f.Id).Where(id => id > 0).ToList();

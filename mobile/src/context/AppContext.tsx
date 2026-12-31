@@ -151,6 +151,7 @@ interface AppContextValue {
   selectTask: (taskId: number) => void;
   updateDynamicField: (fieldCode: string, value: string) => void;
   addCapturedPhoto: (photo: GeoPhotoRecord) => void;
+  updateDraftPhoto: (photoGuid: string, newUri: string, fileSizeBytes: number) => void;
   removeDraftPhoto: (photoGuid: string) => void;
   childrenForParent: (parentId: number | null) => DropdownItem[];
   selectDropdownAtLevel: (levelIndex: number, item: DropdownItem) => void;
@@ -161,6 +162,12 @@ interface AppContextValue {
   decrementAmount: () => void;
   updateEstimatedCost: (text: string) => void;
   setManualLocation: (lat: number, lon: number) => void;
+  setManualGeometry: (
+    geometryType: 'POINT' | 'LINESTRING' | 'POLYGON',
+    geometryWkt: string | null,
+    anchorLat: number,
+    anchorLon: number,
+  ) => void;
   clearManualLocation: () => void;
   clearDraft: () => void;
   saveCurrentFieldRecord: () => Promise<void>;
@@ -367,6 +374,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
     } catch (err: any) {
+      void telemetryManager.logOperational({
+        level: 'ERROR',
+        category: 'NEARBY_SYNC',
+        eventName: 'nearby_records_fetch_failed',
+        message: err?.message || 'Nearby records fetch failed',
+      });
       if (!silent) {
         pushNotification(
           formatFriendlyError(err, 'Yakın kayıtlar sunucudan alınamadı.'),
@@ -1017,6 +1030,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   }, []);
 
+  const updateDraftPhoto = useCallback((photoGuid: string, newUri: string, fileSizeBytes: number) => {
+    setDraft((prev) => {
+      const target = prev.photos.find((p) => p.photoGuid === photoGuid);
+      if (target && target.uri !== newUri) {
+        void deleteLocalPhoto(target.uri);
+      }
+      return {
+        ...prev,
+        photos: prev.photos.map((p) =>
+          p.photoGuid === photoGuid ? { ...p, uri: newUri, fileSizeBytes: fileSizeBytes || p.fileSizeBytes } : p,
+        ),
+      };
+    });
+    void telemetryManager.logAnalytics({
+      eventName: 'photo_annotated',
+      screenName: 'CAPTURE',
+      extras: { photoGuid, fileSizeBytes },
+    });
+  }, []);
+
   const removeDraftPhoto = useCallback((photoGuid: string) => {
     setDraft((prev) => {
       const target = prev.photos.find((p) => p.photoGuid === photoGuid);
@@ -1139,12 +1172,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         screenName: 'CAPTURE',
         extras: { dragDistanceMeters: Math.round(dragMeters * 10) / 10 },
       });
-      return { ...prev, manualLatitude: lat, manualLongitude: lon };
+      return {
+        ...prev,
+        manualLatitude: lat,
+        manualLongitude: lon,
+        manualGeometryType: 'POINT',
+        manualGeometryWkt: buildPointGeoJson(lon, lat),
+      };
     });
   }, []);
 
+  const setManualGeometry = useCallback(
+    (
+      geometryType: 'POINT' | 'LINESTRING' | 'POLYGON',
+      geometryWkt: string | null,
+      anchorLat: number,
+      anchorLon: number,
+    ) => {
+      void telemetryManager.logAnalytics({
+        eventName: 'geometry_drawn',
+        screenName: 'CAPTURE',
+        extras: { geometryType },
+      });
+      setDraft((prev) => ({
+        ...prev,
+        manualLatitude: anchorLat,
+        manualLongitude: anchorLon,
+        manualGeometryType: geometryType,
+        manualGeometryWkt: geometryWkt ?? buildPointGeoJson(anchorLon, anchorLat),
+      }));
+    },
+    [],
+  );
+
   const clearManualLocation = useCallback(() => {
-    setDraft((prev) => ({ ...prev, manualLatitude: null, manualLongitude: null }));
+    setDraft((prev) => ({
+      ...prev,
+      manualLatitude: null,
+      manualLongitude: null,
+      manualGeometryType: 'POINT',
+      manualGeometryWkt: null,
+    }));
   }, []);
 
   const activeTask = useMemo(
@@ -1319,8 +1387,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       amount: d.amount,
       estimatedCost: Number.isFinite(parsedCost) ? parsedCost : null,
       currencyCode: deepest?.currencyCode || 'USD',
-      geometryType: 'POINT',
-      geometryWkt: buildPointGeoJson(finalLon, finalLat),
+      geometryType: hasManual && d.manualGeometryType ? d.manualGeometryType : 'POINT',
+      geometryWkt:
+        hasManual && d.manualGeometryWkt
+          ? d.manualGeometryWkt
+          : buildPointGeoJson(finalLon, finalLat),
       latitude: finalLat,
       longitude: finalLon,
       altitudeMeters: primary?.altitudeMeters ?? loc.altitudeMeters,
@@ -1657,6 +1728,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? 'Kayıt cihazdan ve Oracle sunucusundan silindi.'
           : 'Kayıt cihazdan silindi.',
       );
+      void telemetryManager.logAnalytics({
+        eventName: 'field_record_deleted',
+        screenName: 'CAPTURE',
+        extras: { recordGuid: record.recordGuid, syncStatus: record.syncStatus },
+      });
     } finally {
       setIsBusy(false);
     }
@@ -1735,6 +1811,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev.map((r) => (r.recordGuid === record.recordGuid ? { ...r, recordStatus: clean } : r)),
         );
         const label = recordStatuses.find((s) => s.code === clean)?.name || clean;
+        void telemetryManager.logAnalytics({
+          eventName: 'record_status_updated',
+          screenName: 'CAPTURE',
+          extras: {
+            recordGuid: record.recordGuid,
+            fromStatus: record.recordStatus || 'ACIK',
+            toStatus: clean,
+            syncStatus: record.syncStatus,
+          },
+        });
         pushNotification(`Kayıt durumu "${label}" olarak güncellendi.`, 'success');
       } finally {
         setIsBusy(false);
@@ -2193,6 +2279,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectTask,
       updateDynamicField,
       addCapturedPhoto,
+      updateDraftPhoto,
       removeDraftPhoto,
       childrenForParent,
       selectDropdownAtLevel,
@@ -2203,6 +2290,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       decrementAmount,
       updateEstimatedCost,
       setManualLocation,
+      setManualGeometry,
       clearManualLocation,
       clearDraft,
       saveCurrentFieldRecord,
@@ -2265,6 +2353,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectTask,
       updateDynamicField,
       addCapturedPhoto,
+      updateDraftPhoto,
       removeDraftPhoto,
       childrenForParent,
       selectDropdownAtLevel,
@@ -2275,6 +2364,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       decrementAmount,
       updateEstimatedCost,
       setManualLocation,
+      setManualGeometry,
       clearManualLocation,
       clearDraft,
       saveCurrentFieldRecord,

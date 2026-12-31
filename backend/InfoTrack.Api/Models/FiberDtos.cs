@@ -166,6 +166,7 @@ public sealed class FiberEnclosureBundleDto
     public string? GlandLayoutJson { get; set; }
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
+    public string GeometryType { get; set; } = "POINT";
     public string? GeometryWkt { get; set; }
     public long? OrgUnitId { get; set; }
     public string Username { get; set; } = string.Empty;
@@ -196,6 +197,7 @@ public sealed class FiberEnclosureSummaryDto
     public string? RoomName { get; set; }
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
+    public string GeometryType { get; set; } = "POINT";
     public long? OrgUnitId { get; set; }
     public string Username { get; set; } = string.Empty;
     public string RecordStatus { get; set; } = "ACIK";

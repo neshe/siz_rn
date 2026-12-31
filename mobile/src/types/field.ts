@@ -129,7 +129,12 @@ export interface AppConfig {
   mapNearbyRadiusMeters: number;
   mapNearbyMaxRecords: number;
   mapNearbyDaysWindow: number;
+  maxManualLocationDistanceMeters: number;
   fiberMinPhotoCount: number;
+  fiberAllowPhotoAnnotation: boolean;
+  fiberAllowGeomPoint: boolean;
+  fiberAllowGeomLineString: boolean;
+  fiberAllowGeomPolygon: boolean;
   appMinRequiredVersion: string;
   appForceUpdate: boolean;
   appUpdateMessage: string;
@@ -188,7 +193,12 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   mapNearbyRadiusMeters: 5000,
   mapNearbyMaxRecords: 200,
   mapNearbyDaysWindow: 30,
+  maxManualLocationDistanceMeters: 250,
   fiberMinPhotoCount: 0,
+  fiberAllowPhotoAnnotation: false,
+  fiberAllowGeomPoint: true,
+  fiberAllowGeomLineString: false,
+  fiberAllowGeomPolygon: false,
   appMinRequiredVersion: '1.0.0',
   appForceUpdate: false,
   appUpdateMessage: 'Yeni ROTA sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
@@ -369,6 +379,10 @@ export interface TaskDefinition {
   canCreate: boolean;
   canView: boolean;
   canEditLocation?: boolean;
+  canDrawOnPhoto?: boolean;
+  allowGeomPoint?: boolean;
+  allowGeomLineString?: boolean;
+  allowGeomPolygon?: boolean;
   fields: TaskField[];
 }
 
@@ -528,6 +542,8 @@ export interface FieldCaptureDraftState {
   costAutoFilledFrom: string | null;
   manualLatitude: number | null;
   manualLongitude: number | null;
+  manualGeometryType?: GeometryType;
+  manualGeometryWkt?: string | null;
 }
 
 export interface LdapLoginResult {

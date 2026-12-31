@@ -20,8 +20,19 @@ import {
 import { CaptureLocationMap } from '../components/CaptureLocationMap';
 import { ActionButton, PillBadge, SectionCard } from '../components/CommonUI';
 import { DynamicTaskForm, isFieldVisible } from '../components/DynamicTaskForm';
+import { PhotoAnnotatorModal } from '../components/PhotoAnnotatorModal';
 import { getTaskIconDef } from '../constants/mapTaskIcons';
 import { useApp } from '../context/AppContext';
+import { telemetryManager } from '../telemetry/telemetryManager';
+import {
+  resolveDeviceAnchorLocation,
+  validateManualLocationDistance,
+} from '../utils/locationGuard';
+import {
+  buildShapeGeoJson,
+  computeGeometryMetrics,
+  LatLonPoint,
+} from '../utils/geometryUtils';
 import { useResponsive } from '../hooks/useResponsive';
 import { evaluateNetworkQuality } from '../sync/networkQualityEvaluator';
 import { SIGNAL_AMBER, SIGNAL_GREEN, SIGNAL_RED } from '../theme/palettes';
@@ -78,8 +89,10 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const {
     draft,
     locationState,
+    lastGoodBreadcrumb,
     networkState,
     appConfig,
+    showStatusMessage,
     taskTypes,
     tasks,
     recordStatuses,
@@ -91,6 +104,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     selectTask,
     updateDynamicField,
     childrenForParent,
+    updateDraftPhoto,
     removeDraftPhoto,
     selectDropdownAtLevel,
     clearDropdownFromLevel,
@@ -100,6 +114,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
     decrementAmount,
     updateEstimatedCost,
     setManualLocation,
+    setManualGeometry,
     clearManualLocation,
     saveCurrentFieldRecord,
     clearDraft,
@@ -115,6 +130,8 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>('NONE');
   const [editLocationMode, setEditLocationMode] = useState(false);
   const [pendingManual, setPendingManual] = useState<{ lat: number; lon: number } | null>(null);
+  const [drawMode, setDrawMode] = useState<'POINT' | 'LINESTRING' | 'POLYGON'>('POINT');
+  const [draftVertices, setDraftVertices] = useState<LatLonPoint[]>([]);
   const [selectedRecordGuid, setSelectedRecordGuid] = useState<string | null>(null);
   const [expandedRecordGuid, setExpandedRecordGuid] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -124,6 +141,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   const [showOtherDbLayer, setShowOtherDbLayer] = useState(true);
   const [showPendingLayer, setShowPendingLayer] = useState(true);
   const [previewPhoto, setPreviewPhoto] = useState<FieldPhotoEntity | null>(null);
+  const [annotatingPhoto, setAnnotatingPhoto] = useState<{ photoGuid: string; uri: string } | null>(null);
   const [taskModalVisible, setTaskModalVisible] = useState(false);
   const [showTaskDesc, setShowTaskDesc] = useState(false);
   const [listSearchOpen, setListSearchOpen] = useState(false);
@@ -224,6 +242,81 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
   }, [activeTask, draft.dynamicValues, draft.selectedChain]);
 
   const canSave = hasEnoughPhotos && missingRequiredField == null;
+
+  const deviceAnchor = useMemo(
+    () => resolveDeviceAnchorLocation(locationState, lastGoodBreadcrumb, appConfig),
+    [locationState, lastGoodBreadcrumb, appConfig],
+  );
+
+  const pendingManualCheck = useMemo(() => {
+    if (!pendingManual) return null;
+    return validateManualLocationDistance(
+      pendingManual.lat,
+      pendingManual.lon,
+      deviceAnchor,
+      appConfig.maxManualLocationDistanceMeters,
+    );
+  }, [pendingManual, deviceAnchor, appConfig.maxManualLocationDistanceMeters]);
+
+  const allowedGeometries = useMemo<('POINT' | 'LINESTRING' | 'POLYGON')[]>(() => {
+    const list: ('POINT' | 'LINESTRING' | 'POLYGON')[] = [];
+    if (activeTask?.allowGeomPoint !== false) list.push('POINT');
+    if (activeTask?.allowGeomLineString) list.push('LINESTRING');
+    if (activeTask?.allowGeomPolygon) list.push('POLYGON');
+    return list.length > 0 ? list : ['POINT'];
+  }, [activeTask]);
+
+  useEffect(() => {
+    if (!allowedGeometries.includes(drawMode)) {
+      setDrawMode(allowedGeometries[0]);
+      setDraftVertices([]);
+    }
+  }, [allowedGeometries, drawMode]);
+
+  const shapeMetrics = useMemo(
+    () => computeGeometryMetrics(drawMode, draftVertices),
+    [drawMode, draftVertices],
+  );
+
+  const canConfirmShape =
+    drawMode === 'POINT'
+      ? Boolean(pendingManual && (!pendingManualCheck || pendingManualCheck.ok))
+      : drawMode === 'LINESTRING'
+        ? draftVertices.length >= 2
+        : draftVertices.length >= 3;
+
+  const handleFieldManualPick = (lat: number, lon: number) => {
+    const check = validateManualLocationDistance(
+      lat,
+      lon,
+      deviceAnchor,
+      appConfig.maxManualLocationDistanceMeters,
+    );
+    if (!check.ok && check.errorMessage) {
+      showStatusMessage(check.errorMessage, 'warning');
+      void telemetryManager.logOperational({
+        level: 'WARN',
+        category: 'LOCATION_GUARD',
+        eventName: 'field_manual_location_limit_exceeded',
+        message: check.errorMessage,
+        extras: {
+          drawMode,
+          distanceMeters: check.distanceMeters,
+          maxDistanceMeters: check.maxDistanceMeters,
+          anchorSource: check.anchor?.source ?? 'NONE',
+        },
+      });
+      if (drawMode === 'POINT') {
+        setPendingManual({ lat, lon });
+      }
+      return;
+    }
+    if (drawMode === 'POINT') {
+      setPendingManual({ lat, lon });
+    } else {
+      setDraftVertices((prev) => [...prev, { lat, lon }]);
+    }
+  };
 
   const displayManualLat =
     editLocationMode && pendingManual ? pendingManual.lat : draft.manualLatitude;
@@ -506,6 +599,66 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
           </TouchableOpacity>
         ) : null}
 
+        {/* Dedicated Shape Drawing Tool Card (shown whenever task permits LINESTRING or POLYGON) */}
+        {activeTask && (activeTask.allowGeomLineString || activeTask.allowGeomPolygon) ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: `${colors.primary}55`,
+              backgroundColor: `${colors.primaryContainer}55`,
+              marginBottom: 10,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 13, fontWeight: '800', color: colors.onSurface }}>
+                Harita Çizim Aracı ({allowedGeometries.map((g) => (g === 'POINT' ? 'Nokta' : g === 'LINESTRING' ? 'Çizgi' : 'Alan')).join(' / ')})
+              </Text>
+              <Text style={{ fontSize: 11.5, color: colors.onSurfaceVariant, marginTop: 2 }}>
+                {draft.manualGeometryWkt && draft.manualGeometryType && draft.manualGeometryType !== 'POINT'
+                  ? `Çizildi: ${draft.manualGeometryType === 'LINESTRING' ? 'Çizgi (LINESTRING)' : 'Alan (POLYGON)'}`
+                  : 'Harita üzerinde şekil çizmek için butona dokunun.'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => {
+                const preferred =
+                  activeTask.allowGeomLineString && !activeTask.allowGeomPolygon
+                    ? 'LINESTRING'
+                    : activeTask.allowGeomPolygon && !activeTask.allowGeomLineString
+                      ? 'POLYGON'
+                      : allowedGeometries.includes('LINESTRING')
+                        ? 'LINESTRING'
+                        : allowedGeometries[0];
+                setDrawMode(preferred);
+                setDraftVertices([]);
+                setPendingManual(null);
+                setEditLocationMode(true);
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 13,
+                paddingVertical: 9,
+                borderRadius: 10,
+                backgroundColor: colors.primary,
+              }}
+            >
+              <MaterialIcons name="polyline" size={17} color={colors.onPrimary} />
+              <Text style={{ color: colors.onPrimary, fontSize: 12.5, fontWeight: '800' }}>
+                Haritada Çiz
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {/* 1. Saha Fotoğrafları (Always Shown; minPhotoCount configurable per task, default 1) */}
         <SectionCard
           title={`1. Saha Fotoğrafları (${draft.photos.length}/${minPhotoCount})`}
@@ -550,6 +703,17 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
                   >
                     <MaterialIcons name="close" size={14} color="#fff" />
                   </TouchableOpacity>
+                  {activeTask?.canDrawOnPhoto ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.removePhotoBtn,
+                        { top: 34, backgroundColor: 'rgba(2,132,199,0.92)' },
+                      ]}
+                      onPress={() => setAnnotatingPhoto({ photoGuid: photo.photoGuid, uri: photo.uri })}
+                    >
+                      <MaterialIcons name="edit" size={14} color="#fff" />
+                    </TouchableOpacity>
+                  ) : null}
                   <View style={styles.photoFooterOverlay}>
                     <Text
                       style={[
@@ -1254,8 +1418,13 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         liveAccuracyMeters={locationState.horizontalAccuracyMeters}
         showLiveLocation={showLiveLayer}
         photos={draft.photos}
-        manualLatitude={displayManualLat}
-        manualLongitude={displayManualLon}
+        manualLatitude={drawMode === 'POINT' ? displayManualLat : null}
+        manualLongitude={drawMode === 'POINT' ? displayManualLon : null}
+        anchorLatitude={deviceAnchor?.latitude ?? null}
+        anchorLongitude={deviceAnchor?.longitude ?? null}
+        maxManualDistanceMeters={appConfig.maxManualLocationDistanceMeters}
+        drawMode={drawMode}
+        draftVertices={editLocationMode ? draftVertices : []}
         records={visibleMapRecords}
         taskTypes={taskTypes}
         selectedRecordGuid={selectedRecordGuid}
@@ -1265,7 +1434,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         zoomButtonsBottomOffset={sheetOpen ? windowHeight * sheetHeightFraction + 12 : 20}
         onFetchNearby={() => void refreshNearbyRecords(false)}
         isFetchingNearby={isLoadingNearby}
-        onManualLocationPicked={(lat, lon) => setPendingManual({ lat, lon })}
+        onManualLocationPicked={handleFieldManualPick}
         onSelectRecord={focusRecordInList}
       />
 
@@ -1297,25 +1466,102 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
         >
           <View style={{ flex: 1 }}>
             <Text style={[styles.editTitle, { color: colors.onSurface }]}>
-              Haritadan Konum Seçin
+              {drawMode === 'POINT'
+                ? 'Haritadan Konum Seçin'
+                : drawMode === 'LINESTRING'
+                  ? `Çizgi Çizin (${draftVertices.length} nokta • ${shapeMetrics.lengthMeters}m)`
+                  : `Alan Çizin (${draftVertices.length} köşe • ${shapeMetrics.areaSqMeters} m²)`}
             </Text>
-            <Text style={[styles.editCoords, { color: colors.onSurfaceVariant }]}>
-              {pendingManual
-                ? `${pendingManual.lat.toFixed(5)}, ${pendingManual.lon.toFixed(5)}`
-                : 'İstediğiniz noktaya dokunun'}
+            {allowedGeometries.length > 1 ? (
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, marginBottom: 4 }}>
+                {allowedGeometries.map((g) => {
+                  const active = drawMode === g;
+                  const lbl = g === 'POINT' ? 'Nokta' : g === 'LINESTRING' ? 'Çizgi' : 'Alan';
+                  return (
+                    <TouchableOpacity
+                      key={g}
+                      onPress={() => {
+                        setDrawMode(g);
+                        setDraftVertices([]);
+                      }}
+                      style={{
+                        paddingHorizontal: 9,
+                        paddingVertical: 3,
+                        borderRadius: 999,
+                        backgroundColor: active ? colors.primary : colors.surfaceVariant,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '800',
+                          color: active ? colors.onPrimary : colors.onSurfaceVariant,
+                        }}
+                      >
+                        {lbl}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
+            <Text style={[styles.editCoords, { color: drawMode === 'POINT' && pendingManualCheck && !pendingManualCheck.ok ? SIGNAL_RED : colors.onSurfaceVariant }]}>
+              {drawMode === 'POINT'
+                ? pendingManual
+                  ? `${pendingManual.lat.toFixed(5)}, ${pendingManual.lon.toFixed(5)}${
+                      pendingManualCheck?.distanceMeters != null
+                        ? ` • ${pendingManualCheck.distanceMeters}m${appConfig.maxManualLocationDistanceMeters > 0 ? ` / maks. ${appConfig.maxManualLocationDistanceMeters}m` : ''}`
+                        : ''
+                    }`
+                  : appConfig.maxManualLocationDistanceMeters > 0
+                    ? `Mevcut konumdan maks. ${appConfig.maxManualLocationDistanceMeters}m içinde dokunun`
+                    : 'İstediğiniz noktaya dokunun'
+                : drawMode === 'LINESTRING'
+                  ? `En az 2 nokta ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (her nokta ≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`
+                  : `En az 3 köşe ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (her köşe ≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`}
             </Text>
           </View>
+          {drawMode !== 'POINT' && draftVertices.length > 0 ? (
+            <TouchableOpacity
+              style={[styles.cancelEditBtn, { borderColor: colors.outline, paddingHorizontal: 8 }]}
+              onPress={() => setDraftVertices((prev) => prev.slice(0, -1))}
+            >
+              <MaterialIcons name="undo" size={16} color={colors.onSurface} />
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
-            disabled={!pendingManual}
+            disabled={!canConfirmShape}
             style={[
               styles.confirmBtn,
-              { backgroundColor: colors.primary, opacity: pendingManual ? 1 : 0.45 },
+              {
+                backgroundColor: colors.primary,
+                opacity: canConfirmShape ? 1 : 0.45,
+              },
             ]}
             onPress={() => {
-              if (pendingManual) {
-                setManualLocation(pendingManual.lat, pendingManual.lon);
+              if (drawMode === 'POINT') {
+                if (pendingManual) {
+                  const check = validateManualLocationDistance(
+                    pendingManual.lat,
+                    pendingManual.lon,
+                    deviceAnchor,
+                    appConfig.maxManualLocationDistanceMeters,
+                  );
+                  if (!check.ok) {
+                    showStatusMessage(check.errorMessage || 'Konum limiti aşıldı.', 'warning');
+                    return;
+                  }
+                  setManualLocation(pendingManual.lat, pendingManual.lon);
+                }
+              } else {
+                const wkt = buildShapeGeoJson(drawMode, draftVertices);
+                const c = shapeMetrics.centroid;
+                if (wkt && c) {
+                  setManualGeometry(drawMode, wkt, c.lat, c.lon);
+                }
               }
               setPendingManual(null);
+              setDraftVertices([]);
               setEditLocationMode(false);
               setActiveSheet('CAPTURE');
             }}
@@ -1327,6 +1573,7 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
             style={[styles.cancelEditBtn, { borderColor: colors.outline }]}
             onPress={() => {
               setPendingManual(null);
+              setDraftVertices([]);
               setEditLocationMode(false);
               setActiveSheet('CAPTURE');
             }}
@@ -1631,6 +1878,19 @@ export const FieldCaptureScreen: React.FC<FieldCaptureScreenProps> = ({ onOpenCa
       </Modal>
 
       {/* Fullscreen Photo Preview Lightbox */}
+      <PhotoAnnotatorModal
+        visible={annotatingPhoto != null}
+        photoUri={annotatingPhoto?.uri ?? null}
+        onCancel={() => setAnnotatingPhoto(null)}
+        onSaved={(newUri, sizeBytes) => {
+          if (annotatingPhoto) {
+            updateDraftPhoto(annotatingPhoto.photoGuid, newUri, sizeBytes);
+            showStatusMessage('Fotoğraf düzenlemesi kaydedildi.', 'success');
+          }
+          setAnnotatingPhoto(null);
+        }}
+      />
+
       <Modal
         visible={previewPhoto != null}
         transparent

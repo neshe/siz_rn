@@ -19,7 +19,19 @@ builder.Logging.AddDailyRollingFileLogger(builder.Configuration);
 
 builder.Services.AddOpenApi();
 builder.Services.AddRequestDecompression();
-builder.Services.AddCors(opt => opt.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+
+// Restrict CORS strictly to configured origins (Admin Web Portal & local dev)
+var allowedCorsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? [
+        "https://cbstest.turktelekom.com.tr:30502",
+        "https://cbstest.turktelekom.com.tr:30501",
+        "http://localhost:8088",
+        "http://localhost:3000"
+    ];
+builder.Services.AddCors(opt => opt.AddDefaultPolicy(p =>
+    p.WithOrigins(allowedCorsOrigins)
+     .AllowAnyHeader()
+     .AllowAnyMethod()));
 
 // Repository selection: In-Memory fallback for easy local testing, or real Oracle DB
 var useInMemory = builder.Configuration.GetValue("Database:UseInMemoryFallback", true);
@@ -40,17 +52,63 @@ builder.Services.AddHttpClient("FileUpload", client =>
 builder.Services.AddSingleton<ApiLogBackgroundQueue>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ApiLogBackgroundQueue>());
 
-// Rate Limiting (sync & API abuse protection)
+// Rate Limiting (global fallback + dedicated write/upload/admin policies)
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
+    static string PartitionKey(HttpContext ctx) =>
+        ctx.User.Identity?.IsAuthenticated == true && !string.IsNullOrWhiteSpace(ctx.User.Identity.Name)
+            ? $"u:{ctx.User.Identity.Name}"
+            : $"ip:{ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+    // Global baseline limiter for all read endpoints (generous for field & test use)
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: PartitionKey(httpContext),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 180,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
     options.AddPolicy("sync", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            partitionKey: PartitionKey(httpContext),
             factory: _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
+    options.AddPolicy("upload", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: PartitionKey(httpContext),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
+    options.AddPolicy("telemetry", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: PartitionKey(httpContext),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 120,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
+    options.AddPolicy("admin", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: PartitionKey(httpContext),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 120,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));
@@ -120,6 +178,20 @@ app.UseRateLimiter();
 app.UseRequestDecompression();
 app.UseAuthentication();
 
+// Standard HTTP Security Headers
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    context.Response.Headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()";
+    if (context.Request.IsHttps)
+    {
+        context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+    }
+    await next();
+});
+
 // Asynchronous Backend API Request & Unhandled Exception Logging into SYSTEM_LOG
 app.Use(async (context, next) =>
 {
@@ -143,7 +215,17 @@ app.Use(async (context, next) =>
             context.User.Identity?.Name ?? "anonymous",
             context.Connection.RemoteIpAddress?.ToString(),
             sw.ElapsedMilliseconds);
-        throw;
+        if (!context.Response.HasStarted)
+        {
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = app.Environment.IsDevelopment()
+                    ? ex.Message
+                    : "Beklenmeyen bir sunucu hatası oluştu.",
+                correlationId
+            });
+        }
     }
     finally
     {
@@ -229,8 +311,13 @@ app.Use(async (context, next) =>
         return;
     }
 
-    // Lock /api/v1/admin/* strictly to ROTA_ADMIN / ADMIN role when Auth:Enabled = true
-    if (path.StartsWith("/api/v1/admin", StringComparison.OrdinalIgnoreCase))
+    // Lock /api/v1/admin/*, GET /api/v1/records, and GET /api/v1/telemetry/recent strictly to ROTA_ADMIN / ADMIN
+    var isAdminOnlyEndpoint =
+        path.StartsWith("/api/v1/admin", StringComparison.OrdinalIgnoreCase)
+        || (HttpMethods.IsGet(context.Request.Method) && path.Equals("/api/v1/records", StringComparison.OrdinalIgnoreCase))
+        || (HttpMethods.IsGet(context.Request.Method) && path.StartsWith("/api/v1/telemetry/recent", StringComparison.OrdinalIgnoreCase));
+
+    if (isAdminOnlyEndpoint)
     {
         var isAdmin = context.User.IsInRole("ADMIN")
                    || context.User.IsInRole("ROTA_ADMIN")
@@ -420,6 +507,8 @@ api.MapDelete("/records/{recordGuid}", async (string recordGuid, HttpContext htt
             new { recordGuid, deleted = false, error = "Bu kaydı yalnızca oluşturan kullanıcı silebilir.", ownerUsername = owner },
             statusCode: StatusCodes.Status403Forbidden);
     }
+    if (deleted)
+        EnqueueAuditLog(http, "FIELD_RECORD_DELETED", $"Saha kaydı silindi ({recordGuid})", new { recordGuid, owner });
     return Results.Ok(new { recordGuid, deleted });
 });
 
@@ -427,6 +516,8 @@ api.MapPatch("/records/{recordGuid}/status", async (string recordGuid, UpdateRec
 {
     var requestingUser = http.User.Identity?.Name ?? "TEST_USER";
     var result = await repo.UpdateRecordStatusAsync(recordGuid, requestingUser, req.RecordStatus, ct);
+    if (result == "UPDATED")
+        EnqueueAuditLog(http, "FIELD_RECORD_STATUS_UPDATED", $"Saha kaydı durumu güncellendi ({recordGuid} -> {req.RecordStatus})", new { recordGuid, recordStatus = req.RecordStatus.Trim().ToUpperInvariant() });
     return result switch
     {
         "UPDATED" => Results.Ok(new { recordGuid, recordStatus = req.RecordStatus.Trim().ToUpperInvariant(), updated = true }),
@@ -468,7 +559,7 @@ api.MapPost("/telemetry/batch", async (TelemetryBatchRequestDto batch, HttpConte
         AcceptedCount = accepted.Count,
         AcceptedGuids = accepted
     });
-});
+}).RequireRateLimiting("telemetry");
 
 api.MapGet("/telemetry/recent", async (string? layer, string? level, int? limit, IFieldRepository repo, CancellationToken ct) =>
     Results.Ok(await repo.GetRecentSystemLogsAsync(layer, level, limit ?? 100, ct)));
@@ -562,7 +653,7 @@ api.MapPost("/photos/upload", async (
         forwardedToExternal,
         status = "UPLOADED"
     });
-}).RequireRateLimiting("sync").DisableAntiforgery();
+}).RequireRateLimiting("upload").DisableAntiforgery();
 
 // --- On-Demand Single-Record Photo Metadata & Binary Download Proxy (Path A: cbsUploadAPI/DownloadFileWithUrl) ---
 api.MapGet("/records/{recordGuid}/photos", async (string recordGuid, IFieldRepository repo, CancellationToken ct) =>
@@ -656,17 +747,20 @@ api.MapGet("/photos/service-status", async (
     });
 });
 
-// --- Assumed / Stubbed External FileUpload API (First Test Version: not invoked when FILE_UPLOAD_ENABLED=false) ---
-api.MapPost("/fileupload/stub", (string? photoGuid, string? fileName) =>
+// Local stub endpoint ONLY in Development mode
+if (app.Environment.IsDevelopment())
 {
-    return Results.Ok(new
+    api.MapPost("/fileupload/stub", (string? photoGuid, string? fileName) =>
     {
-        photoGuid = photoGuid ?? Guid.NewGuid().ToString("D"),
-        fileName = fileName ?? "stub.jpg",
-        status = "STUB_ACCEPTED_NOT_UPLOADED",
-        remoteUrl = $"https://files.example.local/uploads/{fileName ?? "stub.jpg"}"
+        return Results.Ok(new
+        {
+            photoGuid = photoGuid ?? Guid.NewGuid().ToString("D"),
+            fileName = fileName ?? "stub.jpg",
+            status = "STUB_ACCEPTED_NOT_UPLOADED",
+            remoteUrl = $"https://files.example.local/uploads/{fileName ?? "stub.jpg"}"
+        });
     });
-});
+}
 
 // --- Fiber Splice & ODF Tracking Endpoints (/api/v1/fiber/*) ---
 var fiberApi = api.MapGroup("/fiber");
@@ -698,6 +792,7 @@ fiberApi.MapPost("/enclosures/sync", async (FiberEnclosureBundleDto bundle, Http
         return Results.BadRequest(new { error = "EnclosureGuid ve Name gereklidir." });
     var username = http.User.Identity?.Name ?? "TEST_USER";
     var saved = await repo.UpsertFiberEnclosureBundleAsync(bundle, username, ct);
+    EnqueueAuditLog(http, "FIBER_ENCLOSURE_SYNCED", $"Fiber kaydı senkronize edildi ({saved.Code} / {saved.EnclosureGuid})", new { saved.EnclosureGuid, saved.Code, saved.EnclosureType, saved.Latitude, saved.Longitude, cables = saved.Cables.Count, connections = saved.Connections.Count });
     return Results.Ok(saved);
 }).RequireRateLimiting("sync");
 
@@ -707,6 +802,8 @@ fiberApi.MapDelete("/enclosures/{enclosureGuid}", async (string enclosureGuid, H
     var (deleted, forbidden) = await repo.DeleteFiberEnclosureAsync(enclosureGuid, username, ct);
     if (forbidden)
         return Results.Json(new { error = "Bu fiber kaydını yalnızca oluşturan kullanıcı veya yönetici silebilir." }, statusCode: StatusCodes.Status403Forbidden);
+    if (deleted)
+        EnqueueAuditLog(http, "FIBER_ENCLOSURE_DELETED", $"Fiber kaydı silindi ({enclosureGuid})", new { enclosureGuid });
     return Results.Ok(new { enclosureGuid, deleted });
 });
 
@@ -714,6 +811,8 @@ fiberApi.MapPatch("/enclosures/{enclosureGuid}/status", async (string enclosureG
 {
     var username = http.User.Identity?.Name ?? "TEST_USER";
     var result = await repo.UpdateFiberStatusAsync(enclosureGuid, username, req.RecordStatus, ct);
+    if (result == "UPDATED")
+        EnqueueAuditLog(http, "FIBER_STATUS_UPDATED", $"Fiber durumu güncellendi ({enclosureGuid} -> {req.RecordStatus})", new { enclosureGuid, recordStatus = req.RecordStatus.Trim().ToUpperInvariant() });
     return result switch
     {
         "UPDATED" => Results.Ok(new { status = "UPDATED", enclosureGuid, recordStatus = req.RecordStatus }),
@@ -725,38 +824,43 @@ fiberApi.MapPatch("/enclosures/{enclosureGuid}/status", async (string enclosureG
 });
 
 // --- Admin Configuration Studio REST Endpoints (/api/v1/admin/*) ---
-var adminApi = api.MapGroup("/admin");
+var adminApi = api.MapGroup("/admin").RequireRateLimiting("admin");
 
 adminApi.MapGet("/snapshot", async (IFieldRepository repo, CancellationToken ct) =>
     Results.Ok(await repo.GetAdminSnapshotAsync(ct)));
 
-adminApi.MapPost("/configs", async (List<AppConfigEntryDto> configs, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/configs", async (List<AppConfigEntryDto> configs, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.SaveAdminConfigsAsync(configs, ct);
+    EnqueueAuditLog(http, "ADMIN_CONFIGS_SAVED", $"{configs.Count} APP_CONFIG parametresi güncellendi.", new { count = configs.Count, keys = configs.Select(c => c.ConfigKey).ToList() });
     return Results.Ok(new { saved = configs.Count });
 });
 
-adminApi.MapPost("/org-units", async (OrgUnitDto unit, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/org-units", async (OrgUnitDto unit, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.UpsertOrgUnitAsync(unit, ct);
+    EnqueueAuditLog(http, "ADMIN_ORG_UNIT_SAVED", $"Organizasyon birimi kaydedildi ({unit.Code})", new { unit.Id, unit.Code, unit.Name, unit.ScopeType });
     return Results.Ok(unit);
 });
 
-adminApi.MapPost("/roles", async (RoleDto role, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/roles", async (RoleDto role, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.UpsertRoleAsync(role, ct);
+    EnqueueAuditLog(http, "ADMIN_ROLE_SAVED", $"Rol kaydedildi ({role.Name} #{role.Id})", new { role.Id, role.Name, role.ScopeType, role.CanViewAllInScope, role.CanChangeRecordStatus, role.CanEditLocation, role.CanEditSavedLocation, role.CanAccessFiber, role.CanEditFiberLocation, role.CanEditSavedFiberLocation });
     return Results.Ok(role);
 });
 
-adminApi.MapPost("/user-scopes", async (UserRoleScopeDto scope, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/user-scopes", async (UserRoleScopeDto scope, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.UpsertUserRoleScopeAsync(scope, ct);
+    EnqueueAuditLog(http, "ADMIN_USER_SCOPE_ASSIGNED", $"Kullanıcı rol/kapsam atandı ({scope.Username})", new { scope.Username, scope.RoleId, scope.ScopeType, scope.OrgUnitId });
     return Results.Ok(scope);
 });
 
-adminApi.MapDelete("/user-scopes/{id:long}", async (long id, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapDelete("/user-scopes/{id:long}", async (long id, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.DeleteUserRoleScopeAsync(id, ct);
+    EnqueueAuditLog(http, "ADMIN_USER_SCOPE_DELETED", $"Kullanıcı rol ataması kaldırıldı (#{id})", new { id });
     return Results.Ok(new { deleted = id });
 });
 
@@ -768,6 +872,7 @@ adminApi.MapGet("/users/search", async (string? q, IFieldRepository repo, Cancel
 
 adminApi.MapPost("/user-configs", async (
     UserConfigDto userCfg,
+    HttpContext http,
     IFieldRepository repo,
     CancellationToken ct) =>
 {
@@ -778,48 +883,85 @@ adminApi.MapPost("/user-configs", async (
         await repo.RevokeUserAuthSessionsAsync(userCfg.Username.Trim(), ct);
     }
 
+    EnqueueAuditLog(http, "ADMIN_USER_CONFIG_SAVED", $"Kullanıcı ayarı güncellendi ({userCfg.Username})", new { userCfg.Username, userCfg.IsActive, userCfg.ShowDebugTabs });
     return Results.Ok(userCfg);
 });
 
-adminApi.MapPost("/task-types", async (TaskTypeDto taskType, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/task-types", async (TaskTypeDto taskType, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.UpsertTaskTypeAsync(taskType, ct);
+    EnqueueAuditLog(http, "ADMIN_TASK_TYPE_SAVED", $"Görev türü kaydedildi ({taskType.Code})", new { taskType.Id, taskType.Code, taskType.Name, taskType.ColorHex, taskType.IconCode });
     return Results.Ok(taskType);
 });
 
-adminApi.MapPost("/tasks", async (TaskDefinitionDto task, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/tasks", async (TaskDefinitionDto task, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.UpsertTaskWithFieldsAsync(task, ct);
+    EnqueueAuditLog(http, "ADMIN_TASK_SAVED", $"Görev kaydedildi ({task.Code}, {task.Fields.Count} alan)", new { task.Id, task.Code, task.Name, fieldCount = task.Fields.Count });
     return Results.Ok(task);
 });
 
-adminApi.MapPost("/roles/{roleId:long}/task-access", async (long roleId, List<TaskRoleAccessDto> entries, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/roles/{roleId:long}/task-access", async (long roleId, List<TaskRoleAccessDto> entries, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.ReplaceTaskRoleAccessForRoleAsync(roleId, entries, ct);
+    EnqueueAuditLog(http, "ADMIN_ROLE_TASK_ACCESS_SAVED", $"Rol görev yetkileri güncellendi (Role #{roleId}, {entries.Count} görev)", new { roleId, count = entries.Count });
     return Results.Ok(new { roleId, count = entries.Count });
 });
 
-adminApi.MapPost("/dropdowns", async (DropdownItemDto item, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/dropdowns", async (DropdownItemDto item, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.UpsertDropdownItemAsync(item, ct);
+    EnqueueAuditLog(http, "ADMIN_DROPDOWN_SAVED", $"Kademeli liste öğesi kaydedildi ({item.Code})", new { item.Id, item.LevelNo, item.ParentId, item.Code, item.Name });
     return Results.Ok(item);
 });
 
-adminApi.MapPost("/fiber-color-standards", async (FiberColorStandardDto standard, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/fiber-color-standards", async (FiberColorStandardDto standard, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     await repo.UpsertFiberColorStandardAsync(standard, ct);
+    EnqueueAuditLog(http, "ADMIN_FIBER_STANDARD_SAVED", $"Fiber renk standardı kaydedildi ({standard.Code})", new { standard.Id, standard.Code, standard.Name, colors = standard.Colors.Count });
     return Results.Ok(standard);
 });
 
-adminApi.MapPost("/record-statuses", async (RecordStatusDto status, IFieldRepository repo, CancellationToken ct) =>
+adminApi.MapPost("/record-statuses", async (RecordStatusDto status, HttpContext http, IFieldRepository repo, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(status.Code))
         return Results.BadRequest(new { error = "Durum kodu (code) gereklidir." });
     await repo.UpsertRecordStatusAsync(status, ct);
+    EnqueueAuditLog(http, "ADMIN_RECORD_STATUS_SAVED", $"Kayıt/Fiber durumu kaydedildi ({status.Code}, sync={status.IncludeInMobileSync}, active={status.IsActive})", new { status.Code, status.Name, status.IncludeInMobileSync, status.IsActive });
     return Results.Ok(status);
 });
 
 app.Run();
+
+static void EnqueueAuditLog(HttpContext http, string eventName, string message, object payload)
+{
+    try
+    {
+        var queue = http.RequestServices.GetService<ApiLogBackgroundQueue>();
+        if (queue is null) return;
+        queue.Enqueue(new SystemLogItemDto
+        {
+            LogGuid = Guid.NewGuid().ToString("D"),
+            Source = "API",
+            Layer = "AUDIT",
+            LogLevel = "INFO",
+            Category = "BUSINESS_AUDIT",
+            EventName = eventName,
+            Message = message,
+            PayloadJson = JsonSerializer.Serialize(payload),
+            Username = http.User.Identity?.Name ?? "ANONYMOUS",
+            DeviceId = http.Request.Headers["X-Device-Id"].FirstOrDefault(),
+            AppVersion = http.Request.Headers["X-App-Version"].FirstOrDefault() ?? "API-1.0.0",
+            OsVersion = http.Request.Headers["X-Os-Version"].FirstOrDefault(),
+            CorrelationId = http.TraceIdentifier,
+            HttpMethod = http.Request.Method,
+            HttpPath = http.Request.Path.Value,
+            HttpStatusCode = 200,
+            OccurredAt = DateTimeOffset.UtcNow
+        });
+    }
+    catch { /* audit logging must never fail business requests */ }
+}
 
 static void LoadDotEnvIfExists(params string[] candidatePaths)
 {

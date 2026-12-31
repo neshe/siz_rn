@@ -69,7 +69,12 @@ public sealed class TypedAppConfigDto
     public int MapNearbyRadiusMeters { get; set; } = 5000;
     public int MapNearbyMaxRecords { get; set; } = 200;
     public int MapNearbyDaysWindow { get; set; } = 30;
+    public int MaxManualLocationDistanceMeters { get; set; } = 250;
     public int FiberMinPhotoCount { get; set; } = 0;
+    public bool FiberAllowPhotoAnnotation { get; set; } = false;
+    public bool FiberAllowGeomPoint { get; set; } = true;
+    public bool FiberAllowGeomLineString { get; set; } = false;
+    public bool FiberAllowGeomPolygon { get; set; } = false;
     public string AppMinRequiredVersion { get; set; } = "1.0.0";
     public bool AppForceUpdate { get; set; } = false;
     public string AppUpdateMessage { get; set; } = "Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.";
@@ -164,6 +169,10 @@ public sealed class TaskDefinitionDto
     public bool CanCreate { get; set; } = true;
     public bool CanView { get; set; } = true;
     public bool CanEditLocation { get; set; } = false;
+    public bool CanDrawOnPhoto { get; set; } = false;
+    public bool AllowGeomPoint { get; set; } = true;
+    public bool AllowGeomLineString { get; set; } = false;
+    public bool AllowGeomPolygon { get; set; } = false;
     public List<TaskFieldDto> Fields { get; set; } = [];
 }
 

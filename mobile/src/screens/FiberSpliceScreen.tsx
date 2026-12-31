@@ -19,6 +19,7 @@ import { apiClient } from '../api/infoTrackApiClient';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import { CaptureLocationMap } from '../components/CaptureLocationMap';
 import { ActionButton, PillBadge } from '../components/CommonUI';
+import { PhotoAnnotatorModal } from '../components/PhotoAnnotatorModal';
 import {
   FiberSchematicView,
   OdfCabinetSvgView,
@@ -32,6 +33,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { fiberStore } from '../data/fiberStore';
 import { deleteLocalPhoto } from '../services/geoPhotoService';
+import { telemetryManager } from '../telemetry/telemetryManager';
 import { SIGNAL_AMBER, SIGNAL_GREEN, SIGNAL_RED } from '../theme/palettes';
 import { useTheme } from '../theme/ThemeContext';
 import {
@@ -43,6 +45,15 @@ import {
 } from '../types/field';
 import { ROTA_ERR, withErrorCode } from '../utils/errorCodes';
 import { formatFriendlyError } from '../utils/friendlyError';
+import {
+  resolveDeviceAnchorLocation,
+  validateManualLocationDistance,
+} from '../utils/locationGuard';
+import {
+  buildShapeGeoJson,
+  computeGeometryMetrics,
+  LatLonPoint,
+} from '../utils/geometryUtils';
 
 const TRAY_BG_IMAGE = require('../../assets/fiber-splice-tray-bg.jpg');
 import {
@@ -150,12 +161,19 @@ export const FiberSpliceScreen: React.FC = () => {
 
   // Fiber Photo capture & lazy remote photo cache
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [annotatingFiberPhoto, setAnnotatingFiberPhoto] = useState<{ photoGuid: string; uri: string } | null>(null);
   const [cachedRemotePhotoUris, setCachedRemotePhotoUris] = useState<Record<string, string>>({});
   const [loadingPhotoGuid, setLoadingPhotoGuid] = useState<string | null>(null);
 
   // Map Location Picker (Create new OR Relocate existing)
   const [locationMode, setLocationMode] = useState<MapLocationMode>('NONE');
   const [pickedCoords, setPickedCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const [fiberDrawMode, setFiberDrawMode] = useState<'POINT' | 'LINESTRING' | 'POLYGON'>('POINT');
+  const [fiberDraftVertices, setFiberDraftVertices] = useState<LatLonPoint[]>([]);
+  const [pickedGeometry, setPickedGeometry] = useState<{
+    geometryType: 'POINT' | 'LINESTRING' | 'POLYGON';
+    geometryWkt: string | null;
+  }>({ geometryType: 'POINT', geometryWkt: null });
   const [relocatingGuid, setRelocatingGuid] = useState<string | null>(null);
   const [returnToWorkspaceAfterRelocate, setReturnToWorkspaceAfterRelocate] = useState(false);
 
@@ -344,6 +362,16 @@ export const FiberSpliceScreen: React.FC = () => {
         prev && prev.enclosureGuid === bundle.enclosureGuid ? { ...prev, ...updated } : prev,
       );
       setStatusPickerEnclosure(null);
+      void telemetryManager.logAnalytics({
+        eventName: 'fiber_status_updated',
+        screenName: 'FIBER',
+        extras: {
+          enclosureGuid: bundle.enclosureGuid,
+          fromStatus: bundle.recordStatus || 'ACIK',
+          toStatus: def.code,
+          syncedRemote,
+        },
+      });
       showStatusMessage(
         syncedRemote
           ? `Durum "${def.name}" olarak sunucuda güncellendi.`
@@ -545,11 +573,22 @@ export const FiberSpliceScreen: React.FC = () => {
       }
       const merged = await fiberStore.mergeRemoteEnclosures(bundles, { pruneMissingSynced: true });
       setEnclosures(merged);
+      void telemetryManager.logAnalytics({
+        eventName: 'fiber_nearby_pulled',
+        screenName: 'FIBER',
+        extras: { fetchedCount: bundles.length, radiusMeters: appConfig.mapNearbyRadiusMeters },
+      });
       showStatusMessage(
         `Konumunuzdaki ${bundles.length} fiber ek / ODF kaydı getirildi (${appConfig.mapNearbyRadiusMeters}m).`,
         'success',
       );
     } catch (err: any) {
+      void telemetryManager.logOperational({
+        level: 'ERROR',
+        category: 'FIBER_SYNC',
+        eventName: 'fiber_nearby_pull_failed',
+        message: err?.message || 'Fiber nearby pull failed',
+      });
       showStatusMessage(
         formatFriendlyError(err, 'Fiber kayıtları sunucudan alınamadı.'),
         'error',
@@ -657,6 +696,16 @@ export const FiberSpliceScreen: React.FC = () => {
         };
         const all = await fiberStore.saveEnclosure(synced);
         setEnclosures(all);
+        void telemetryManager.logAnalytics({
+          eventName: 'fiber_enclosure_synced',
+          screenName: 'FIBER',
+          extras: {
+            enclosureGuid: synced.enclosureGuid,
+            enclosureType: synced.enclosureType,
+            uploadedPhotos,
+            failedPhotos,
+          },
+        });
         if (workingEnclosure && workingEnclosure.enclosureGuid === synced.enclosureGuid) {
           setWorkingEnclosure(synced);
           setIsDirty(false);
@@ -802,21 +851,137 @@ export const FiberSpliceScreen: React.FC = () => {
     setLocationMode('RELOCATE');
   };
 
+  const deviceAnchor = useMemo(
+    () => resolveDeviceAnchorLocation(locationState, lastGoodBreadcrumb, appConfig),
+    [locationState, lastGoodBreadcrumb, appConfig],
+  );
+
+  const pickedCoordsCheck = useMemo(() => {
+    if (!pickedCoords) return null;
+    return validateManualLocationDistance(
+      pickedCoords.lat,
+      pickedCoords.lon,
+      deviceAnchor,
+      appConfig.maxManualLocationDistanceMeters,
+    );
+  }, [pickedCoords, deviceAnchor, appConfig.maxManualLocationDistanceMeters]);
+
+  const allowedFiberGeoms = useMemo<('POINT' | 'LINESTRING' | 'POLYGON')[]>(() => {
+    const list: ('POINT' | 'LINESTRING' | 'POLYGON')[] = [];
+    if (appConfig.fiberAllowGeomPoint !== false) list.push('POINT');
+    if (appConfig.fiberAllowGeomLineString) list.push('LINESTRING');
+    if (appConfig.fiberAllowGeomPolygon) list.push('POLYGON');
+    return list.length > 0 ? list : ['POINT'];
+  }, [appConfig.fiberAllowGeomPoint, appConfig.fiberAllowGeomLineString, appConfig.fiberAllowGeomPolygon]);
+
+  useEffect(() => {
+    if (!allowedFiberGeoms.includes(fiberDrawMode)) {
+      setFiberDrawMode(allowedFiberGeoms[0]);
+      setFiberDraftVertices([]);
+    }
+  }, [allowedFiberGeoms, fiberDrawMode]);
+
+  const fiberShapeMetrics = useMemo(
+    () => computeGeometryMetrics(fiberDrawMode, fiberDraftVertices),
+    [fiberDrawMode, fiberDraftVertices],
+  );
+
+  const canConfirmFiberShape =
+    fiberDrawMode === 'POINT'
+      ? Boolean(pickedCoords && (!pickedCoordsCheck || pickedCoordsCheck.ok))
+      : fiberDrawMode === 'LINESTRING'
+        ? fiberDraftVertices.length >= 2
+        : fiberDraftVertices.length >= 3;
+
+  const handleFiberManualPick = (lat: number, lon: number) => {
+    const check = validateManualLocationDistance(
+      lat,
+      lon,
+      deviceAnchor,
+      appConfig.maxManualLocationDistanceMeters,
+    );
+    if (!check.ok && check.errorMessage) {
+      showStatusMessage(check.errorMessage, 'warning');
+      void telemetryManager.logOperational({
+        level: 'WARN',
+        category: 'LOCATION_GUARD',
+        eventName: 'fiber_manual_location_limit_exceeded',
+        message: check.errorMessage,
+        extras: {
+          mode: locationMode,
+          drawMode: fiberDrawMode,
+          distanceMeters: check.distanceMeters,
+          maxDistanceMeters: check.maxDistanceMeters,
+          anchorSource: check.anchor?.source ?? 'NONE',
+        },
+      });
+      if (fiberDrawMode === 'POINT') setPickedCoords({ lat, lon });
+      return;
+    }
+    if (fiberDrawMode === 'POINT') {
+      setPickedCoords({ lat, lon });
+    } else {
+      setFiberDraftVertices((prev) => [...prev, { lat, lon }]);
+    }
+  };
+
   const handleConfirmLocation = async () => {
-    if (!pickedCoords) return;
+    let lat: number;
+    let lon: number;
+    let geomType: 'POINT' | 'LINESTRING' | 'POLYGON' = fiberDrawMode;
+    let geo: string | null = null;
+    let distLog: number | null = null;
+
+    if (fiberDrawMode === 'POINT') {
+      if (!pickedCoords) return;
+      const check = validateManualLocationDistance(
+        pickedCoords.lat,
+        pickedCoords.lon,
+        deviceAnchor,
+        appConfig.maxManualLocationDistanceMeters,
+      );
+      if (!check.ok) {
+        showStatusMessage(check.errorMessage || 'Konum limiti aşıldı.', 'warning');
+        return;
+      }
+      lat = pickedCoords.lat;
+      lon = pickedCoords.lon;
+      geo = buildPointGeoJson(lon, lat);
+      distLog = check.distanceMeters;
+    } else {
+      const c = fiberShapeMetrics.centroid;
+      geo = buildShapeGeoJson(fiberDrawMode, fiberDraftVertices);
+      if (!c || !geo) return;
+      lat = c.lat;
+      lon = c.lon;
+      setPickedCoords({ lat, lon });
+    }
+
+    setPickedGeometry({ geometryType: geomType, geometryWkt: geo });
+    setFiberDraftVertices([]);
+
     if (locationMode === 'CREATE') {
+      void telemetryManager.logAnalytics({
+        eventName: 'fiber_create_location_picked',
+        screenName: 'FIBER',
+        extras: { geometryType: geomType, distanceMeters: distLog },
+      });
       setLocationMode('NONE');
       setNewEncModal(true);
       return;
     }
     if (locationMode === 'RELOCATE' && relocatingGuid) {
-      const { lat, lon } = pickedCoords;
-      const geo = buildPointGeoJson(lon, lat);
+      void telemetryManager.logAnalytics({
+        eventName: 'fiber_location_relocated',
+        screenName: 'FIBER',
+        extras: { enclosureGuid: relocatingGuid, geometryType: geomType, distanceMeters: distLog },
+      });
       if (workingEnclosure && workingEnclosure.enclosureGuid === relocatingGuid) {
         const updated: FiberEnclosureBundle = {
           ...workingEnclosure,
           latitude: lat,
           longitude: lon,
+          geometryType: geomType,
           geometryWkt: geo,
           updatedAtMillis: Date.now(),
           syncStatus: 'PENDING',
@@ -837,6 +1002,7 @@ export const FiberSpliceScreen: React.FC = () => {
             ...target,
             latitude: lat,
             longitude: lon,
+            geometryType: geomType,
             geometryWkt: geo,
             updatedAtMillis: Date.now(),
             syncStatus: 'PENDING',
@@ -847,7 +1013,7 @@ export const FiberSpliceScreen: React.FC = () => {
       }
       setLocationMode('NONE');
       setRelocatingGuid(null);
-      showStatusMessage(`Konum güncellendi (${lat.toFixed(5)}, ${lon.toFixed(5)}).`, 'success');
+      showStatusMessage(`Konum güncellendi (${geomType} • ${lat.toFixed(5)}, ${lon.toFixed(5)}).`, 'success');
     }
   };
 
@@ -875,7 +1041,8 @@ export const FiberSpliceScreen: React.FC = () => {
       roomName: isOdf ? newEncRoomName.trim() || null : null,
       latitude: lat,
       longitude: lon,
-      geometryWkt: buildPointGeoJson(lon, lat),
+      geometryType: pickedGeometry.geometryType || 'POINT',
+      geometryWkt: pickedGeometry.geometryWkt ?? buildPointGeoJson(lon, lat),
       orgUnitId: userAccess.orgUnitId ?? null,
       username: currentUsername,
       notes: newEncNotes.trim() || null,
@@ -1690,8 +1857,13 @@ export const FiberSpliceScreen: React.FC = () => {
           liveAccuracyMeters={locationState.horizontalAccuracyMeters}
           showLiveLocation={showLiveLayer}
           photos={[]}
-          manualLatitude={isPicking ? (pickedCoords?.lat ?? null) : null}
-          manualLongitude={isPicking ? (pickedCoords?.lon ?? null) : null}
+          manualLatitude={isPicking && fiberDrawMode === 'POINT' ? (pickedCoords?.lat ?? null) : null}
+          manualLongitude={isPicking && fiberDrawMode === 'POINT' ? (pickedCoords?.lon ?? null) : null}
+          anchorLatitude={deviceAnchor?.latitude ?? null}
+          anchorLongitude={deviceAnchor?.longitude ?? null}
+          maxManualDistanceMeters={appConfig.maxManualLocationDistanceMeters}
+          drawMode={fiberDrawMode}
+          draftVertices={isPicking ? fiberDraftVertices : []}
           records={visibleFiberMapRecords}
           taskTypes={FIBER_MAP_TASK_TYPES}
           selectedRecordGuid={selectedMapGuid}
@@ -1700,7 +1872,7 @@ export const FiberSpliceScreen: React.FC = () => {
           zoomButtonsBottomOffset={listSheetOpen ? 16 : selectedMapEnc ? 164 : 20}
           onFetchNearby={() => void handlePullFromServer()}
           isFetchingNearby={isPullingRemote}
-          onManualLocationPicked={(lat, lon) => setPickedCoords({ lat, lon })}
+          onManualLocationPicked={handleFiberManualPick}
           onSelectRecord={(guid) => {
             if (!isPicking) {
               setSelectedMapGuid(guid);
@@ -1719,15 +1891,72 @@ export const FiberSpliceScreen: React.FC = () => {
           >
             <View style={{ flex: 1 }}>
               <Text style={[styles.editTitle, { color: colors.onSurface }]}>
-                {locationMode === 'CREATE' ? 'Haritadan Konum Seçin' : 'Konumu Düzenleyin'}
+                {fiberDrawMode === 'POINT'
+                  ? locationMode === 'CREATE'
+                    ? 'Haritadan Konum Seçin'
+                    : 'Konumu Düzenleyin'
+                  : fiberDrawMode === 'LINESTRING'
+                    ? `Çizgi Çizin (${fiberDraftVertices.length} nokta • ${fiberShapeMetrics.lengthMeters}m)`
+                    : `Alan Çizin (${fiberDraftVertices.length} köşe • ${fiberShapeMetrics.areaSqMeters} m²)`}
               </Text>
-              <Text style={[styles.editCoords, { color: colors.onSurfaceVariant }]}>
-                {pickedCoords
-                  ? `${pickedCoords.lat.toFixed(5)}, ${pickedCoords.lon.toFixed(5)}`
-                  : 'İstediğiniz noktaya dokunun'}
+              {allowedFiberGeoms.length > 1 ? (
+                <View style={{ flexDirection: 'row', gap: 6, marginTop: 5, marginBottom: 4 }}>
+                  {allowedFiberGeoms.map((g) => {
+                    const active = fiberDrawMode === g;
+                    const lbl = g === 'POINT' ? 'Nokta' : g === 'LINESTRING' ? 'Çizgi' : 'Alan';
+                    return (
+                      <TouchableOpacity
+                        key={g}
+                        onPress={() => {
+                          setFiberDrawMode(g);
+                          setFiberDraftVertices([]);
+                        }}
+                        style={{
+                          paddingHorizontal: 9,
+                          paddingVertical: 3,
+                          borderRadius: 999,
+                          backgroundColor: active ? colors.primary : colors.surfaceVariant,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '800',
+                            color: active ? colors.onPrimary : colors.onSurfaceVariant,
+                          }}
+                        >
+                          {lbl}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
+              <Text style={[styles.editCoords, { color: fiberDrawMode === 'POINT' && pickedCoordsCheck && !pickedCoordsCheck.ok ? SIGNAL_RED : colors.onSurfaceVariant }]}>
+                {fiberDrawMode === 'POINT'
+                  ? pickedCoords
+                    ? `${pickedCoords.lat.toFixed(5)}, ${pickedCoords.lon.toFixed(5)}${
+                        pickedCoordsCheck?.distanceMeters != null
+                          ? ` • ${pickedCoordsCheck.distanceMeters}m${appConfig.maxManualLocationDistanceMeters > 0 ? ` / maks. ${appConfig.maxManualLocationDistanceMeters}m` : ''}`
+                          : ''
+                      }`
+                    : appConfig.maxManualLocationDistanceMeters > 0
+                      ? `Mevcut konumdan maks. ${appConfig.maxManualLocationDistanceMeters}m içinde dokunun`
+                      : 'İstediğiniz noktaya dokunun'
+                  : fiberDrawMode === 'LINESTRING'
+                    ? `En az 2 nokta ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`
+                    : `En az 3 köşe ekleyin${appConfig.maxManualLocationDistanceMeters > 0 ? ` (≤ ${appConfig.maxManualLocationDistanceMeters}m)` : ''}`}
               </Text>
             </View>
-            {locationState.latitude != null && locationState.longitude != null ? (
+            {fiberDrawMode !== 'POINT' && fiberDraftVertices.length > 0 ? (
+              <TouchableOpacity
+                style={[styles.cancelEditBtn, { borderColor: colors.outline }]}
+                onPress={() => setFiberDraftVertices((prev) => prev.slice(0, -1))}
+              >
+                <MaterialIcons name="undo" size={14} color={colors.onSurface} />
+              </TouchableOpacity>
+            ) : null}
+            {fiberDrawMode === 'POINT' && locationState.latitude != null && locationState.longitude != null ? (
               <TouchableOpacity
                 style={[styles.cancelEditBtn, { borderColor: colors.outline }]}
                 onPress={() =>
@@ -1738,8 +1967,14 @@ export const FiberSpliceScreen: React.FC = () => {
               </TouchableOpacity>
             ) : null}
             <TouchableOpacity
-              disabled={!pickedCoords}
-              style={[styles.confirmBtn, { backgroundColor: colors.primary, opacity: pickedCoords ? 1 : 0.45 }]}
+              disabled={!canConfirmFiberShape}
+              style={[
+                styles.confirmBtn,
+                {
+                  backgroundColor: colors.primary,
+                  opacity: canConfirmFiberShape ? 1 : 0.45,
+                },
+              ]}
               onPress={() => void handleConfirmLocation()}
             >
               <MaterialIcons name="check" size={16} color={colors.onPrimary} />
@@ -2939,6 +3174,17 @@ export const FiberSpliceScreen: React.FC = () => {
                       >
                         <MaterialIcons name="close" size={13} color="#fff" />
                       </TouchableOpacity>
+                      {appConfig.fiberAllowPhotoAnnotation && uri && photo.uploadStatus !== 'UPLOADED' ? (
+                        <TouchableOpacity
+                          style={[
+                            styles.removePhotoBtn,
+                            { top: 30, backgroundColor: 'rgba(2,132,199,0.92)' },
+                          ]}
+                          onPress={() => setAnnotatingFiberPhoto({ photoGuid: photo.photoGuid, uri })}
+                        >
+                          <MaterialIcons name="edit" size={13} color="#fff" />
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                   );
                 })}
@@ -4992,6 +5238,41 @@ export const FiberSpliceScreen: React.FC = () => {
       />
 
       {/* Shared Camera Capture Modal (reused from Harita / Record Capture) */}
+      <PhotoAnnotatorModal
+        visible={annotatingFiberPhoto != null}
+        photoUri={annotatingFiberPhoto?.uri ?? null}
+        onCancel={() => setAnnotatingFiberPhoto(null)}
+        onSaved={(newUri, sizeBytes) => {
+          if (annotatingFiberPhoto && activeEnclosure) {
+            const old = (activeEnclosure.photos ?? []).find(
+              (p) => p.photoGuid === annotatingFiberPhoto.photoGuid,
+            );
+            if (old?.localUri && old.localUri.startsWith('file://') && old.localUri !== newUri) {
+              void deleteLocalPhoto(old.localUri);
+            }
+            mutateWorking({
+              ...activeEnclosure,
+              photos: (activeEnclosure.photos ?? []).map((p) =>
+                p.photoGuid === annotatingFiberPhoto.photoGuid
+                  ? { ...p, localUri: newUri, fileSizeBytes: sizeBytes || p.fileSizeBytes, uploadStatus: 'PENDING' }
+                  : p,
+              ),
+            });
+            void telemetryManager.logAnalytics({
+              eventName: 'fiber_photo_annotated',
+              screenName: 'FIBER',
+              extras: {
+                enclosureGuid: activeEnclosure.enclosureGuid,
+                photoGuid: annotatingFiberPhoto.photoGuid,
+                fileSizeBytes: sizeBytes,
+              },
+            });
+            showStatusMessage('Fiber fotoğrafı düzenlendi.', 'success');
+          }
+          setAnnotatingFiberPhoto(null);
+        }}
+      />
+
       <CameraCaptureModal
         visible={cameraOpen}
         locationState={locationState}

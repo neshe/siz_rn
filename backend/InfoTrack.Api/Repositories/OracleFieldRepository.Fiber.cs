@@ -479,6 +479,20 @@ public sealed partial class OracleFieldRepository
             CapturedAt = bundle.CapturedAt.UtcDateTime
         }, transaction: tx, cancellationToken: ct));
 
+        try
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "UPDATE FIBER_ENCLOSURE SET GEOMETRY_TYPE = :GeometryType WHERE ENCLOSURE_GUID = :EnclosureGuid",
+                new
+                {
+                    GeometryType = string.IsNullOrWhiteSpace(bundle.GeometryType) ? "POINT" : bundle.GeometryType.Trim().ToUpperInvariant(),
+                    bundle.EnclosureGuid
+                },
+                transaction: tx,
+                cancellationToken: ct));
+        }
+        catch (OracleException ex) when (ex.Number == 904) { /* Migration 34 not yet applied */ }
+
         // Replace child rows atomically in FK-safe order (cassettes reference ODF blocks)
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_CONNECTION WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_SPLITTER   WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));

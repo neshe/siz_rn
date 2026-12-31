@@ -208,6 +208,7 @@ export interface FiberEnclosureBundle {
   glandLayoutJson?: string | null;
   latitude: number | null;
   longitude: number | null;
+  geometryType?: 'POINT' | 'LINESTRING' | 'POLYGON';
   geometryWkt: string | null;
   orgUnitId: number | null;
   username: string;
