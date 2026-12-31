@@ -4,14 +4,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
-  SafeAreaView,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 
 const WebViewCompat = WebView as unknown as React.ComponentType<any>;
@@ -49,7 +50,7 @@ export interface PhotoAnnotatorModalProps {
   onSaved: (newUri: string, fileSizeBytes: number) => void;
 }
 
-function buildAnnotatorHtml(initialBase64: string): string {
+function buildAnnotatorHtml(photoFileName: string): string {
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -70,6 +71,12 @@ function buildAnnotatorHtml(initialBase64: string): string {
   var activeAction = null;
   var state = { tool: 'pen', color: '#EF4444', size: 'M', text: 'Not', stamp: 'CONE' };
 
+  function post(obj) {
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify(obj));
+    }
+  }
+
   function sizeScale() {
     var base = Math.max(canvas.width || 1000, canvas.height || 1000) / 1000;
     if (state.size === 'S') return base * 0.72;
@@ -81,7 +88,7 @@ function buildAnnotatorHtml(initialBase64: string): string {
     return Math.max(3, Math.round(6 * sizeScale()));
   }
 
-  function drawStamp(c, stampId, x, y, scale, tintColor) {
+  function drawStamp(c, stampId, x, y, scale) {
     var r = Math.round(38 * scale);
     c.save();
     c.translate(x, y);
@@ -89,7 +96,6 @@ function buildAnnotatorHtml(initialBase64: string): string {
     c.lineCap = 'round';
 
     if (stampId === 'CONE') {
-      // Traffic warning cone (orange & white stripes)
       c.fillStyle = '#EA580C';
       c.strokeStyle = '#FFFFFF';
       c.lineWidth = Math.max(2, 3 * scale);
@@ -100,7 +106,6 @@ function buildAnnotatorHtml(initialBase64: string): string {
       c.closePath();
       c.fill();
       c.stroke();
-      // White reflective stripes
       c.fillStyle = '#FFFFFF';
       c.beginPath();
       c.moveTo(-r * 0.28, -r * 0.32); c.lineTo(r * 0.28, -r * 0.32);
@@ -110,12 +115,10 @@ function buildAnnotatorHtml(initialBase64: string): string {
       c.moveTo(-r * 0.54, r * 0.28); c.lineTo(r * 0.54, r * 0.28);
       c.lineTo(r * 0.66, r * 0.54); c.lineTo(-r * 0.66, r * 0.54);
       c.closePath(); c.fill();
-      // Base plate
       c.fillStyle = '#C2410C';
       c.fillRect(-r * 0.95, r * 0.70, r * 1.9, r * 0.24);
       c.strokeRect(-r * 0.95, r * 0.70, r * 1.9, r * 0.24);
     } else if (stampId === 'WARNING') {
-      // Yellow hazard triangle
       c.fillStyle = '#FACC15';
       c.strokeStyle = '#111827';
       c.lineWidth = Math.max(3, 5 * scale);
@@ -126,7 +129,6 @@ function buildAnnotatorHtml(initialBase64: string): string {
       c.fillRect(-r * 0.1, -r * 0.42, r * 0.2, r * 0.66);
       c.beginPath(); c.arc(0, r * 0.46, r * 0.12, 0, Math.PI * 2); c.fill();
     } else if (stampId === 'NO_ENTRY') {
-      // Red No-Entry / Stop traffic sign
       c.fillStyle = '#DC2626';
       c.strokeStyle = '#FFFFFF';
       c.lineWidth = Math.max(2.5, 4 * scale);
@@ -134,7 +136,6 @@ function buildAnnotatorHtml(initialBase64: string): string {
       c.fillStyle = '#FFFFFF';
       c.fillRect(-r * 0.58, -r * 0.17, r * 1.16, r * 0.34);
     } else if (stampId === 'WORK') {
-      // Orange diamond road work / excavation sign
       c.fillStyle = '#F97316';
       c.strokeStyle = '#111827';
       c.lineWidth = Math.max(3, 4.5 * scale);
@@ -146,7 +147,6 @@ function buildAnnotatorHtml(initialBase64: string): string {
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText('KAZI', 0, 2);
     } else if (stampId === 'PULL') {
-      // Blue cable pull / directional sign
       c.fillStyle = '#0284C7';
       c.strokeStyle = '#FFFFFF';
       c.lineWidth = Math.max(2.5, 4 * scale);
@@ -251,11 +251,11 @@ function buildAnnotatorHtml(initialBase64: string): string {
       var bh = fs + padY * 2;
       var rx = a.x - bw / 2;
       var ry = a.y - bh / 2;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
       ctx.strokeStyle = a.color;
       ctx.lineWidth = Math.max(2, 3 * a.scale);
       ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(rx, ry, bw, bh, 8 * a.scale) : ctx.rect(rx, ry, bw, bh);
+      if (ctx.roundRect) ctx.roundRect(rx, ry, bw, bh, 8 * a.scale); else ctx.rect(rx, ry, bw, bh);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = a.color === '#111827' ? '#FFFFFF' : a.color;
@@ -263,7 +263,7 @@ function buildAnnotatorHtml(initialBase64: string): string {
       ctx.textBaseline = 'middle';
       ctx.fillText(a.text, a.x, a.y + 1);
     } else if (a.type === 'stamp') {
-      drawStamp(ctx, a.stamp, a.x, a.y, a.scale, a.color);
+      drawStamp(ctx, a.stamp, a.x, a.y, a.scale);
     }
     ctx.restore();
   }
@@ -334,26 +334,6 @@ function buildAnnotatorHtml(initialBase64: string): string {
   canvas.addEventListener('mousemove', onMove);
   canvas.addEventListener('mouseup', onEnd);
 
-  window.loadBase64Image = function(b64) {
-    var img = new Image();
-    img.onload = function() {
-      bgImg = img;
-      canvas.width = img.naturalWidth || img.width;
-      canvas.height = img.naturalHeight || img.height;
-      actions = [];
-      activeAction = null;
-      redraw();
-      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
-    };
-    img.onerror = function() {
-      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: 'Görsel yüklenemedi' }));
-    };
-    img.src = 'data:image/jpeg;base64,' + b64;
-  };
-  var __initB64 = ${JSON.stringify(initialBase64)};
-  if (__initB64) {
-    window.loadBase64Image(__initB64);
-  }
   window.setAnnotatorState = function(next) {
     state = Object.assign({}, state, next);
   };
@@ -366,12 +346,35 @@ function buildAnnotatorHtml(initialBase64: string): string {
     redraw();
   };
   window.exportImage = function() {
-    if (!bgImg) return;
-    redraw();
-    var dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-    var b64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
-    window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'exported', base64: b64 }));
+    if (!bgImg) { post({ type: 'error', message: 'Görsel yüklenmedi.' }); return; }
+    try {
+      redraw();
+      var dataUrl = canvas.toDataURL('image/jpeg', 0.90);
+      var b64 = dataUrl.replace(/^data:image\\/jpeg;base64,/, '');
+      var CHUNK = 200000;
+      post({ type: 'export_start', total: Math.ceil(b64.length / CHUNK) });
+      for (var i = 0; i < b64.length; i += CHUNK) {
+        post({ type: 'export_chunk', data: b64.slice(i, i + CHUNK) });
+      }
+      post({ type: 'export_end' });
+    } catch (e) {
+      post({ type: 'error', message: String(e && e.message || e) });
+    }
   };
+
+  // Load original full-resolution photo directly via same-origin file:// URL (zero base64 IPC limit)
+  var img = new Image();
+  img.onload = function() {
+    bgImg = img;
+    canvas.width = img.naturalWidth || img.width;
+    canvas.height = img.naturalHeight || img.height;
+    redraw();
+    post({ type: 'ready', width: canvas.width, height: canvas.height });
+  };
+  img.onerror = function() {
+    post({ type: 'error', message: 'Fotoğraf dosyası açılamadı.' });
+  };
+  img.src = ${JSON.stringify(photoFileName)};
 </script>
 </body>
 </html>`;
@@ -383,67 +386,77 @@ export const PhotoAnnotatorModal: React.FC<PhotoAnnotatorModalProps> = ({
   onCancel,
   onSaved,
 }) => {
+  const insets = useSafeAreaInsets();
   const webRef = useRef<WebViewHandle>(null);
+  const exportChunksRef = useRef<string[]>([]);
+
   const [tool, setTool] = useState<ToolMode>('pen');
   const [color, setColor] = useState<string>('#EF4444');
   const [size, setSize] = useState<SizePreset>('M');
   const [textValue, setTextValue] = useState<string>('Dikkat');
   const [selectedStamp, setSelectedStamp] = useState<string>('CONE');
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
   const [webLoaded, setWebLoaded] = useState<boolean>(false);
-  const [preparedBase64, setPreparedBase64] = useState<string | null>(null);
+
+  const { baseUrl, fileName } = useMemo(() => {
+    if (!photoUri) return { baseUrl: '', fileName: '' };
+    const slashIdx = photoUri.lastIndexOf('/');
+    return {
+      baseUrl: slashIdx >= 0 ? photoUri.substring(0, slashIdx + 1) : '',
+      fileName: slashIdx >= 0 ? photoUri.substring(slashIdx + 1) : photoUri,
+    };
+  }, [photoUri]);
+
+  const html = useMemo(() => (fileName ? buildAnnotatorHtml(fileName) : ''), [fileName]);
 
   useEffect(() => {
     if (!visible || !photoUri) {
-      setPreparedBase64(null);
-      setWebLoaded(false);
       setLoading(true);
+      setLoadError(null);
+      setSaving(false);
+      setWebLoaded(false);
+      exportChunksRef.current = [];
       return;
     }
-    let cancelled = false;
     setLoading(true);
-    setPreparedBase64(null);
-    setWebLoaded(false);
-    (async () => {
-      try {
-        const b64 = await FileSystem.readAsStringAsync(photoUri, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
-        if (!cancelled) {
-          setPreparedBase64(b64);
-        }
-      } catch {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    setLoadError(null);
+    const timer = setTimeout(() => {
+      setLoading((prev) => {
+        if (prev) setLoadError('Fotoğraf yüklenirken zaman aşımı oluştu.');
+        return false;
+      });
+    }, 8000);
+    return () => clearTimeout(timer);
   }, [visible, photoUri]);
 
-  const html = useMemo(
-    () => (preparedBase64 ? buildAnnotatorHtml(preparedBase64) : null),
-    [preparedBase64],
-  );
-
   useEffect(() => {
-    if (!webLoaded || !html) return;
+    if (!webLoaded) return;
     webRef.current?.injectJavaScript(
       `window.setAnnotatorState && window.setAnnotatorState(${JSON.stringify({ tool, color, size, text: textValue, stamp: selectedStamp })}); true;`,
     );
-  }, [tool, color, size, textValue, selectedStamp, webLoaded, html]);
+  }, [tool, color, size, textValue, selectedStamp, webLoaded]);
 
   const handleMessage = async (ev: WebViewMessageEvent) => {
     try {
       const msg = JSON.parse(ev.nativeEvent.data);
-      if (msg.type === 'ready' || msg.type === 'error') {
+      if (msg.type === 'ready') {
         setLoading(false);
-      } else if (msg.type === 'exported' && msg.base64 && photoUri) {
-        // Save to a fresh filename next to the original so React Native Image cache refreshes immediately
-        const dir = photoUri.substring(0, photoUri.lastIndexOf('/') + 1);
-        const newUri = `${dir}annot_${Date.now()}.jpg`;
-        await FileSystem.writeAsStringAsync(newUri, msg.base64, {
+        setLoadError(null);
+      } else if (msg.type === 'error') {
+        setLoading(false);
+        setSaving(false);
+        setLoadError(msg.message || 'Fotoğraf işlenemedi.');
+      } else if (msg.type === 'export_start') {
+        exportChunksRef.current = [];
+      } else if (msg.type === 'export_chunk' && typeof msg.data === 'string') {
+        exportChunksRef.current.push(msg.data);
+      } else if (msg.type === 'export_end' && photoUri) {
+        const fullBase64 = exportChunksRef.current.join('');
+        exportChunksRef.current = [];
+        const newUri = `${baseUrl}annot_${Date.now()}.jpg`;
+        await FileSystem.writeAsStringAsync(newUri, fullBase64, {
           encoding: FileSystem.EncodingType.Base64,
         });
         const info = await FileSystem.getInfoAsync(newUri);
@@ -453,14 +466,18 @@ export const PhotoAnnotatorModal: React.FC<PhotoAnnotatorModalProps> = ({
       }
     } catch {
       setSaving(false);
+      setLoading(false);
     }
   };
 
   if (!visible || !photoUri) return null;
 
+  const topPad = Math.max(insets.top, StatusBar.currentHeight ?? 28);
+  const bottomPad = Math.max(insets.bottom, 16);
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
-      <SafeAreaView style={styles.root}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={false} onRequestClose={onCancel}>
+      <View style={[styles.root, { paddingTop: topPad, paddingBottom: bottomPad }]}>
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onCancel} style={styles.headerBtn}>
@@ -482,12 +499,12 @@ export const PhotoAnnotatorModal: React.FC<PhotoAnnotatorModalProps> = ({
               <MaterialIcons name="delete-outline" size={19} color="#FCA5A5" />
             </TouchableOpacity>
             <TouchableOpacity
-              disabled={saving || loading}
+              disabled={saving || loading || loadError != null}
               onPress={() => {
                 setSaving(true);
                 webRef.current?.injectJavaScript('window.exportImage && window.exportImage(); true;');
               }}
-              style={[styles.saveBtn, (saving || loading) && { opacity: 0.5 }]}
+              style={[styles.saveBtn, (saving || loading || loadError != null) && { opacity: 0.5 }]}
             >
               {saving ? (
                 <ActivityIndicator size="small" color="#fff" />
@@ -506,9 +523,12 @@ export const PhotoAnnotatorModal: React.FC<PhotoAnnotatorModalProps> = ({
           {html ? (
             <WebViewCompat
               ref={webRef}
-              source={{ html }}
+              source={{ html, baseUrl }}
               originWhitelist={['*']}
               javaScriptEnabled
+              allowFileAccess
+              allowFileAccessFromFileURLs
+              allowUniversalAccessFromFileURLs
               scrollEnabled={false}
               bounces={false}
               onLoadEnd={() => setWebLoaded(true)}
@@ -520,6 +540,14 @@ export const PhotoAnnotatorModal: React.FC<PhotoAnnotatorModalProps> = ({
             <View style={styles.loadingOverlay}>
               <ActivityIndicator size="large" color="#38BDF8" />
               <Text style={{ color: '#CBD5E1', marginTop: 8, fontSize: 12 }}>Fotoğraf hazırlanıyor...</Text>
+            </View>
+          ) : null}
+          {loadError ? (
+            <View style={styles.loadingOverlay}>
+              <MaterialIcons name="error-outline" size={36} color="#F87171" />
+              <Text style={{ color: '#FCA5A5', marginTop: 8, fontSize: 13, textAlign: 'center', paddingHorizontal: 24 }}>
+                {loadError}
+              </Text>
             </View>
           ) : null}
         </View>
@@ -612,13 +640,13 @@ export const PhotoAnnotatorModal: React.FC<PhotoAnnotatorModalProps> = ({
             );
           })}
         </View>
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#090d16' },
+  root: { flex: 1, backgroundColor: '#111827' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -650,14 +678,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#059669',
   },
   saveBtnText: { color: '#fff', fontSize: 12.5, fontWeight: '800' },
-  canvasWrap: { flex: 1, position: 'relative' },
+  canvasWrap: { flex: 1, position: 'relative', backgroundColor: '#090d16' },
   loadingOverlay: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(9,13,22,0.8)',
+    backgroundColor: 'rgba(9,13,22,0.85)',
     alignItems: 'center',
     justifyContent: 'center',
   },
