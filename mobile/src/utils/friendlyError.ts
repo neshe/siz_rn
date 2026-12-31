@@ -54,6 +54,24 @@ export function formatFriendlyError(
       'Sunucuda geçici bir sorun oluştu. Lütfen kısa süre sonra tekrar deneyin.',
     );
   }
+  if (lower.includes('http 429')) {
+    return withErrorCode(
+      ROTA_ERR.API_SERVER_ERROR,
+      'Çok fazla istek gönderildi (HTTP 429). Lütfen kısa süre sonra tekrar deneyin.',
+    );
+  }
+  if (lower.includes('http 413')) {
+    return withErrorCode(
+      ROTA_ERR.API_BAD_REQUEST,
+      'Gönderilen veri boyutu sunucu sınırını aşıyor (HTTP 413).',
+    );
+  }
+  if (lower.includes('ssl') || lower.includes('certificate') || lower.includes('trust anchor')) {
+    return withErrorCode(
+      ROTA_ERR.SYNC_UNREACHABLE,
+      'Güvenli bağlantı (SSL sertifika) doğrulanamadı.',
+    );
+  }
   if (lower.includes('http 400')) {
     return withErrorCode(
       ROTA_ERR.API_BAD_REQUEST,
@@ -66,5 +84,6 @@ export function formatFriendlyError(
       'Sunucudan beklenmeyen bir yanıt alındı.',
     );
   }
-  return withErrorCode(fallbackCode, fallback);
+  const detail = raw.trim().replace(/\s+/g, ' ').slice(0, 120);
+  return withErrorCode(fallbackCode, detail ? `${fallback} (${detail})` : fallback);
 }
