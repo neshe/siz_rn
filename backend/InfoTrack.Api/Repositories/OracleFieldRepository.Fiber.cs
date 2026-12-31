@@ -264,6 +264,9 @@ public sealed partial class OracleFieldRepository
                        e.LONGITUDE      AS Longitude,
                        e.ORG_UNIT_ID    AS OrgUnitId,
                        e.USERNAME       AS Username,
+                       NVL(e.RECORD_STATUS, 'ACIK') AS RecordStatus,
+                       NVL(rs.NAME, NVL(e.RECORD_STATUS, 'ACIK')) AS RecordStatusName,
+                       NVL(rs.COLOR_HEX, '#2563EB') AS RecordStatusColor,
                        (SELECT COUNT(*) FROM FIBER_CASSETTE   c WHERE c.ENCLOSURE_GUID = e.ENCLOSURE_GUID) AS CassetteCount,
                        (SELECT COUNT(*) FROM FIBER_CABLE      k WHERE k.ENCLOSURE_GUID = e.ENCLOSURE_GUID) AS CableCount,
                        (SELECT COUNT(*) FROM FIBER_CONNECTION x WHERE x.ENCLOSURE_GUID = e.ENCLOSURE_GUID AND x.CONN_TYPE = 'SPLICE') AS SpliceCount,
@@ -271,7 +274,9 @@ public sealed partial class OracleFieldRepository
                        (SELECT COUNT(*) FROM FIELD_PHOTO      p WHERE p.RECORD_GUID = e.ENCLOSURE_GUID AND p.IS_DELETED = 0) AS PhotoCount,
                        e.UPDATED_AT     AS UpdatedAt
                 FROM FIBER_ENCLOSURE e
+                LEFT JOIN RECORD_STATUS rs ON rs.CODE = NVL(e.RECORD_STATUS, 'ACIK')
                 WHERE e.IS_DELETED = 0
+                  AND NVL(rs.INCLUDE_IN_MOBILE_SYNC, 1) = 1
                 ORDER BY e.UPDATED_AT DESC
                 """, cancellationToken: ct))).ToList();
 
@@ -303,24 +308,28 @@ public sealed partial class OracleFieldRepository
         {
             await using var conn = CreateConnection();
             var enc = await conn.QueryFirstOrDefaultAsync<FiberEnclosureBundleDto>(new CommandDefinition("""
-                SELECT ENCLOSURE_GUID    AS EnclosureGuid,
-                       CODE              AS Code,
-                       NAME              AS Name,
-                       ENCLOSURE_TYPE    AS EnclosureType,
-                       RACK_HEIGHT_U     AS RackHeightU,
-                       FLOOR_NAME        AS FloorName,
-                       ROOM_NAME         AS RoomName,
-                       GLAND_LAYOUT_JSON AS GlandLayoutJson,
-                       LATITUDE          AS Latitude,
-                       LONGITUDE         AS Longitude,
-                       GEOMETRY_WKT      AS GeometryWkt,
-                       ORG_UNIT_ID       AS OrgUnitId,
-                       USERNAME          AS Username,
-                       NOTES             AS Notes,
-                       CAPTURED_AT       AS CapturedAt,
-                       UPDATED_AT        AS UpdatedAt
-                FROM FIBER_ENCLOSURE
-                WHERE ENCLOSURE_GUID = :EnclosureGuid AND IS_DELETED = 0
+                SELECT e.ENCLOSURE_GUID    AS EnclosureGuid,
+                       e.CODE              AS Code,
+                       e.NAME              AS Name,
+                       e.ENCLOSURE_TYPE    AS EnclosureType,
+                       e.RACK_HEIGHT_U     AS RackHeightU,
+                       e.FLOOR_NAME        AS FloorName,
+                       e.ROOM_NAME         AS RoomName,
+                       e.GLAND_LAYOUT_JSON AS GlandLayoutJson,
+                       e.LATITUDE          AS Latitude,
+                       e.LONGITUDE         AS Longitude,
+                       e.GEOMETRY_WKT      AS GeometryWkt,
+                       e.ORG_UNIT_ID       AS OrgUnitId,
+                       e.USERNAME          AS Username,
+                       e.NOTES             AS Notes,
+                       NVL(e.RECORD_STATUS, 'ACIK') AS RecordStatus,
+                       NVL(rs.NAME, NVL(e.RECORD_STATUS, 'ACIK')) AS RecordStatusName,
+                       NVL(rs.COLOR_HEX, '#2563EB') AS RecordStatusColor,
+                       e.CAPTURED_AT       AS CapturedAt,
+                       e.UPDATED_AT        AS UpdatedAt
+                FROM FIBER_ENCLOSURE e
+                LEFT JOIN RECORD_STATUS rs ON rs.CODE = NVL(e.RECORD_STATUS, 'ACIK')
+                WHERE e.ENCLOSURE_GUID = :EnclosureGuid AND e.IS_DELETED = 0
                 """, new { EnclosureGuid = enclosureGuid }, cancellationToken: ct));
 
             if (enc is null) return null;
@@ -440,12 +449,13 @@ public sealed partial class OracleFieldRepository
                            RACK_HEIGHT_U = :RackHeightU, FLOOR_NAME = :FloorName, ROOM_NAME = :RoomName,
                            GLAND_LAYOUT_JSON = :GlandLayoutJson, LATITUDE = :Latitude, LONGITUDE = :Longitude,
                            GEOMETRY_WKT = :GeometryWkt, ORG_UNIT_ID = :OrgUnitId, SCOPE_TYPE = :ScopeType, NOTES = :Notes,
+                           RECORD_STATUS = NVL(:RecordStatus, t.RECORD_STATUS),
                            IS_DELETED = 0, UPDATED_AT = SYSTIMESTAMP
             WHEN NOT MATCHED THEN
                 INSERT (ENCLOSURE_GUID, CODE, NAME, ENCLOSURE_TYPE, RACK_HEIGHT_U, FLOOR_NAME, ROOM_NAME, GLAND_LAYOUT_JSON,
-                        LATITUDE, LONGITUDE, GEOMETRY_WKT, ORG_UNIT_ID, SCOPE_TYPE, USERNAME, NOTES, CAPTURED_AT, UPDATED_AT)
+                        LATITUDE, LONGITUDE, GEOMETRY_WKT, ORG_UNIT_ID, SCOPE_TYPE, USERNAME, NOTES, RECORD_STATUS, CAPTURED_AT, UPDATED_AT)
                 VALUES (:EnclosureGuid, :Code, :Name, :EnclosureType, :RackHeightU, :FloorName, :RoomName, :GlandLayoutJson,
-                        :Latitude, :Longitude, :GeometryWkt, :OrgUnitId, :ScopeType, :Username, :Notes, :CapturedAt, SYSTIMESTAMP)
+                        :Latitude, :Longitude, :GeometryWkt, :OrgUnitId, :ScopeType, :Username, :Notes, NVL(:RecordStatus, 'ACIK'), :CapturedAt, SYSTIMESTAMP)
             """;
 
         await conn.ExecuteAsync(new CommandDefinition(mergeEnc, new
@@ -465,8 +475,23 @@ public sealed partial class OracleFieldRepository
             ScopeType = effectiveScopeType,
             Username = effectiveUser,
             bundle.Notes,
+            RecordStatus = string.IsNullOrWhiteSpace(bundle.RecordStatus) ? "ACIK" : bundle.RecordStatus.Trim().ToUpperInvariant(),
             CapturedAt = bundle.CapturedAt.UtcDateTime
         }, transaction: tx, cancellationToken: ct));
+
+        try
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "UPDATE FIBER_ENCLOSURE SET GEOMETRY_TYPE = :GeometryType WHERE ENCLOSURE_GUID = :EnclosureGuid",
+                new
+                {
+                    GeometryType = string.IsNullOrWhiteSpace(bundle.GeometryType) ? "POINT" : bundle.GeometryType.Trim().ToUpperInvariant(),
+                    bundle.EnclosureGuid
+                },
+                transaction: tx,
+                cancellationToken: ct));
+        }
+        catch (OracleException ex) when (ex.Number == 904) { /* Migration 34 not yet applied */ }
 
         // Replace child rows atomically in FK-safe order (cassettes reference ODF blocks)
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM FIBER_CONNECTION WHERE ENCLOSURE_GUID = :EnclosureGuid", new { bundle.EnclosureGuid }, transaction: tx, cancellationToken: ct));
@@ -666,5 +691,27 @@ public sealed partial class OracleFieldRepository
             "UPDATE FIELD_PHOTO SET IS_DELETED = 1 WHERE RECORD_GUID = :EnclosureGuid AND IS_DELETED = 0",
             new { EnclosureGuid = enclosureGuid }, cancellationToken: ct));
         return (true, false);
+    }
+
+    public async Task<string> UpdateFiberStatusAsync(
+        string enclosureGuid,
+        string requestingUsername,
+        string recordStatus,
+        CancellationToken ct = default)
+    {
+        await using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandType = CommandType.StoredProcedure;
+        cmd.CommandText = "PKG_FIELD_TRACK.UPDATE_FIBER_STATUS";
+        cmd.BindByName = true;
+        cmd.Parameters.Add("p_enclosure_guid", OracleDbType.Varchar2, enclosureGuid, ParameterDirection.Input);
+        cmd.Parameters.Add("p_username", OracleDbType.Varchar2, requestingUsername, ParameterDirection.Input);
+        cmd.Parameters.Add("p_record_status", OracleDbType.Varchar2, (recordStatus ?? "").Trim().ToUpperInvariant(), ParameterDirection.Input);
+        var pStatus = cmd.Parameters.Add("o_status", OracleDbType.Varchar2, 40, null, ParameterDirection.Output);
+
+        await cmd.ExecuteNonQueryAsync(ct);
+        return pStatus.Value is Oracle.ManagedDataAccess.Types.OracleString os && !os.IsNull ? os.Value : "ERROR";
     }
 }

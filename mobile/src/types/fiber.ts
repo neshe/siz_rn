@@ -208,10 +208,14 @@ export interface FiberEnclosureBundle {
   glandLayoutJson?: string | null;
   latitude: number | null;
   longitude: number | null;
+  geometryType?: 'POINT' | 'LINESTRING' | 'POLYGON';
   geometryWkt: string | null;
   orgUnitId: number | null;
   username: string;
   notes?: string | null;
+  recordStatus?: string | null;
+  recordStatusName?: string | null;
+  recordStatusColor?: string | null;
   capturedAtMillis: number;
   updatedAtMillis: number;
   syncStatus: 'PENDING' | 'SYNCED' | 'FAILED';

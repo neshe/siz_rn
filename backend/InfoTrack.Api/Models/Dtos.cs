@@ -69,7 +69,12 @@ public sealed class TypedAppConfigDto
     public int MapNearbyRadiusMeters { get; set; } = 5000;
     public int MapNearbyMaxRecords { get; set; } = 200;
     public int MapNearbyDaysWindow { get; set; } = 30;
+    public int MaxManualLocationDistanceMeters { get; set; } = 250;
     public int FiberMinPhotoCount { get; set; } = 0;
+    public bool FiberAllowPhotoAnnotation { get; set; } = false;
+    public bool FiberAllowGeomPoint { get; set; } = true;
+    public bool FiberAllowGeomLineString { get; set; } = false;
+    public bool FiberAllowGeomPolygon { get; set; } = false;
     public string AppMinRequiredVersion { get; set; } = "1.0.0";
     public bool AppForceUpdate { get; set; } = false;
     public string AppUpdateMessage { get; set; } = "Yeni SİZ sürümü yayınlandı. Lütfen uygulamayı güncelleyin.";
@@ -108,6 +113,7 @@ public sealed class RecordStatusDto
     public string ColorHex { get; set; } = "#0284C7";
     public bool IncludeInMobileSync { get; set; } = true;
     public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
 }
 
 public sealed class UpdateRecordStatusRequestDto
@@ -162,6 +168,11 @@ public sealed class TaskDefinitionDto
     public int SortOrder { get; set; }
     public bool CanCreate { get; set; } = true;
     public bool CanView { get; set; } = true;
+    public bool CanEditLocation { get; set; } = false;
+    public bool CanDrawOnPhoto { get; set; } = false;
+    public bool AllowGeomPoint { get; set; } = true;
+    public bool AllowGeomLineString { get; set; } = false;
+    public bool AllowGeomPolygon { get; set; } = false;
     public List<TaskFieldDto> Fields { get; set; } = [];
 }
 
@@ -177,6 +188,10 @@ public sealed class UserAccessProfileDto
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
     public bool CanAccessFiber { get; set; } = false;
+    public bool CanEditLocation { get; set; } = false;
+    public bool CanEditFiberLocation { get; set; } = false;
+    public bool CanEditSavedLocation { get; set; } = false;
+    public bool CanEditSavedFiberLocation { get; set; } = false;
     public List<long> AllowedOrgUnitIds { get; set; } = [];
     public List<long> AllowedViewTaskIds { get; set; } = [];
 }
@@ -437,10 +452,15 @@ public sealed class RoleDto
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public int ScopeType { get; set; } = 4; // 4:Turkiye, 3:Bolge, 2:Il, 5:Mudurluk
     public bool CanViewAllInScope { get; set; } = true;
     public bool CanDeleteAnyInScope { get; set; } = false;
     public bool CanChangeRecordStatus { get; set; } = false;
     public bool CanAccessFiber { get; set; } = false;
+    public bool CanEditLocation { get; set; } = false;
+    public bool CanEditFiberLocation { get; set; } = false;
+    public bool CanEditSavedLocation { get; set; } = false;
+    public bool CanEditSavedFiberLocation { get; set; } = false;
     public bool ShowDebugTabs { get; set; } = false;
     public bool IsActive { get; set; } = true;
 }
@@ -448,14 +468,18 @@ public sealed class RoleDto
 public sealed class UserRoleScopeDto
 {
     public long Id { get; set; }
+    public long UserId { get; set; }
     public string Username { get; set; } = string.Empty;
+    public string? DisplayName { get; set; }
     public long RoleId { get; set; }
-    public long OrgUnitId { get; set; }
+    public int ScopeType { get; set; } = 4; // 4:Turkiye, 3:Bolge, 2:Il, 5:Mudurluk
+    public long OrgUnitId { get; set; } // SUBID (0, COUNTY_ID, CITY_ID, or MUDURLUK_ID)
     public bool IsActive { get; set; } = true;
 }
 
 public sealed class UserConfigDto
 {
+    public long UserId { get; set; }
     public string Username { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
     public string? DisplayName { get; set; }
@@ -470,6 +494,7 @@ public sealed class TaskRoleAccessDto
     public long? OrgUnitId { get; set; }
     public bool CanCreate { get; set; } = true;
     public bool CanView { get; set; } = true;
+    public bool CanEditLocation { get; set; } = false;
 }
 
 public sealed class AdminSnapshotDto
@@ -484,4 +509,5 @@ public sealed class AdminSnapshotDto
     public List<TaskRoleAccessDto> TaskRoleAccess { get; set; } = [];
     public List<DropdownItemDto> DropdownItems { get; set; } = [];
     public List<FiberColorStandardDto> FiberColorStandards { get; set; } = [];
+    public List<RecordStatusDto> RecordStatuses { get; set; } = [];
 }

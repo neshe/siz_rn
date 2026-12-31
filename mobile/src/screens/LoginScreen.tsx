@@ -107,16 +107,14 @@ export const LoginScreen: React.FC = () => {
               <Text style={[styles.appSub, { color: colors.onSurfaceVariant }]}>
                 Saha Veri Toplama ve Konum Sistemi
               </Text>
-              <View style={{ marginTop: 6 }}>
-                <PillBadge
-                  label={
-                    appConfig.authEnabled
-                      ? 'Active Directory • OAuth 2.0 + PKCE'
-                      : 'Test / Geliştirme Giriş Modu (Şifresiz)'
-                  }
-                  color={appConfig.authEnabled ? SIGNAL_GREEN : SIGNAL_AMBER}
-                />
-              </View>
+              {!appConfig.authEnabled ? (
+                <View style={{ marginTop: 6 }}>
+                  <PillBadge
+                    label="Test / Geliştirme Giriş Modu (Şifresiz)"
+                    color={SIGNAL_AMBER}
+                  />
+                </View>
+              ) : null}
             </View>
 
             {/* Unified Username Input (shown in Test Mode; in OAuth 2.0 + PKCE mode, OS browser handles AD credentials safely) */}
@@ -161,10 +159,6 @@ export const LoginScreen: React.FC = () => {
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.rememberTitle, { color: colors.onSurface }]}>
                     Güvenli Sistem Tarayıcısı ile Giriş
-                  </Text>
-                  <Text style={[styles.rememberSub, { color: colors.onSurfaceVariant }]}>
-                    Active Directory şifreniz uygulama içinde saklanmaz; OAuth 2.0 + PKCE ile
-                    doğrulanır ve tek aktif cihaz politikası uygulanır.
                   </Text>
                 </View>
               </View>
@@ -248,7 +242,7 @@ export const LoginScreen: React.FC = () => {
                 isBusy
                   ? 'Giriş yapılıyor...'
                   : appConfig.authEnabled
-                    ? 'Active Directory ile Giriş Yap (OAuth 2.0 + PKCE)'
+                    ? 'Sicil / Mail Şifresi ile Giriş'
                     : 'Giriş Yap ve Yetkileri Çek'
               }
               disabled={isBusy || (!appConfig.authEnabled && !username.trim())}
@@ -310,46 +304,7 @@ export const LoginScreen: React.FC = () => {
               </Text>
             ) : null}
 
-            {/* Collapsible Server URL Setting (hidden in production authEnabled=true mode so field users cannot alter the API URL) */}
-            {!appConfig.authEnabled ? (
-              <>
-                <TouchableOpacity
-                  style={styles.serverToggle}
-                  onPress={() => setShowServerBox((v) => !v)}
-                >
-                  <MaterialIcons name="dns" size={15} color={colors.onSurfaceVariant} />
-                  <Text style={[styles.serverToggleText, { color: colors.onSurfaceVariant }]}>
-                    Sunucu: {apiUrl}
-                  </Text>
-                  <MaterialIcons
-                    name={showServerBox ? 'expand-less' : 'expand-more'}
-                    size={18}
-                    color={colors.onSurfaceVariant}
-                  />
-                </TouchableOpacity>
-
-                {showServerBox ? (
-                  <View style={{ gap: 6 }}>
-                    <TextInput
-                      value={apiUrl}
-                      onChangeText={setApiUrl}
-                      placeholder="http://192.168.1.107:5000"
-                      placeholderTextColor={colors.onSurfaceVariant}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={[
-                        styles.otpInput,
-                        {
-                          backgroundColor: colors.surfaceVariant,
-                          borderColor: colors.outline,
-                          color: colors.onSurface,
-                        },
-                      ]}
-                    />
-                  </View>
-                ) : null}
-              </>
-            ) : null}
+            {/* Server URL is intentionally hidden on the login screen (managed via build env / Ayarlar) */}
           </View>
         </Pressable>
       </ScrollView>

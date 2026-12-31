@@ -1034,6 +1034,7 @@ BEGIN
                 SCOPE_TYPE        NUMBER(2)     NULL,
                 USERNAME          VARCHAR2(100) NOT NULL,
                 NOTES             CLOB          NULL,
+                RECORD_STATUS     VARCHAR2(30)  DEFAULT 'ACIK' NOT NULL,
                 IS_DELETED        NUMBER(1)     DEFAULT 0 NOT NULL,
                 CAPTURED_AT       TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
                 UPDATED_AT        TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
@@ -1442,6 +1443,16 @@ COMMIT;
 -- 6. Upgrade ROTA.PKG_FIELD_TRACK with Centralized CHECK_USER_ACCESS
 --    (Reads GISMASTER.USER_DEFINITIONS, CITY_ATTRIBUTES, WEB_REPORT.TT* & MUDURLUK_LISTE)
 -- -----------------------------------------------------------------------------
+-- 2. Grant EXECUTETT = 1 (Konum Düzelt) to ROTA_ADMIN (89901) on Field, Fiber & all Tasks
+UPDATE WEB_REPORT.TTRESOURCEACTION
+SET EXECUTETT = 1
+WHERE APPLICATIONID = 89999
+  AND ROLEID = 89901
+  AND RESOURCEID IN (89901, 89902, 89911, 89912, 89913, 89914, 89915, 89916);
+
+COMMIT;
+
+-- 3. Upgrade ROTA.PKG_FIELD_TRACK with CanEditLocation & CanEditFiberLocation (EXECUTETT)
 CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
     c_app_id CONSTANT NUMBER := 89999;
 
@@ -1457,8 +1468,6 @@ CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
         p_lon2 IN NUMBER
     ) RETURN NUMBER DETERMINISTIC;
 
-    -- Evaluates whether a record's (p_rec_scope_type, p_rec_sub_id) falls inside
-    -- the user's corporate geographic scope (Turkiye=4 > Bolge=3 > Il=2 > Mudurluk=5).
     FUNCTION IS_SCOPE_MATCH (
         p_user_scope_type IN NUMBER,
         p_user_sub_id     IN NUMBER,
@@ -1468,23 +1477,27 @@ CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
 
     -- Centralized Corporate RBAC Check (Single Source of Truth for Auth + API)
     PROCEDURE CHECK_USER_ACCESS (
-        p_username          IN  VARCHAR2,
-        o_is_allowed        OUT NUMBER,
-        o_deny_reason       OUT VARCHAR2,
-        o_user_id           OUT NUMBER,
-        o_display_name      OUT VARCHAR2,
-        o_role_id           OUT NUMBER,
-        o_role_code         OUT VARCHAR2,
-        o_role_name         OUT VARCHAR2,
-        o_scope_type        OUT NUMBER,
-        o_scope_type_name   OUT VARCHAR2,
-        o_sub_id            OUT NUMBER,
-        o_scope_name        OUT VARCHAR2,
-        o_can_view_all      OUT NUMBER,
-        o_can_delete_any    OUT NUMBER,
-        o_can_change_status OUT NUMBER,
-        o_can_access_fiber  OUT NUMBER,
-        o_show_debug_tabs   OUT NUMBER
+        p_username              IN  VARCHAR2,
+        o_is_allowed            OUT NUMBER,
+        o_deny_reason           OUT VARCHAR2,
+        o_user_id               OUT NUMBER,
+        o_display_name          OUT VARCHAR2,
+        o_role_id               OUT NUMBER,
+        o_role_code             OUT VARCHAR2,
+        o_role_name             OUT VARCHAR2,
+        o_scope_type            OUT NUMBER,
+        o_scope_type_name       OUT VARCHAR2,
+        o_sub_id                OUT NUMBER,
+        o_scope_name            OUT VARCHAR2,
+        o_can_view_all          OUT NUMBER,
+        o_can_delete_any        OUT NUMBER,
+        o_can_change_status     OUT NUMBER,
+        o_can_access_fiber      OUT NUMBER,
+        o_show_debug_tabs       OUT NUMBER,
+        o_can_edit_location     OUT NUMBER,
+        o_can_edit_fiber_loc    OUT NUMBER,
+        o_can_edit_saved_loc    OUT NUMBER,
+        o_can_edit_saved_floc   OUT NUMBER
     );
 
     PROCEDURE GET_NEARBY_RECORDS (
@@ -1508,6 +1521,13 @@ CREATE OR REPLACE PACKAGE PKG_FIELD_TRACK AS
         p_username      IN  VARCHAR2,
         p_record_status IN  VARCHAR2,
         o_status        OUT VARCHAR2
+    );
+
+    PROCEDURE UPDATE_FIBER_STATUS (
+        p_enclosure_guid IN  VARCHAR2,
+        p_username       IN  VARCHAR2,
+        p_record_status  IN  VARCHAR2,
+        o_status         OUT VARCHAR2
     );
 
     PROCEDURE VERIFY_SMS_OTP (
@@ -1618,48 +1638,34 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
     ) RETURN NUMBER IS
         v_cnt NUMBER := 0;
     BEGIN
-        -- Turkiye (4) sees everything
-        IF NVL(p_user_scope_type, 0) = 4 THEN
-            RETURN 1;
-        END IF;
-        -- Legacy/unscoped record visible only to Turkiye
-        IF p_rec_sub_id IS NULL THEN
-            RETURN 0;
-        END IF;
-        -- Exact match on same scope level
+        IF NVL(p_user_scope_type, 0) = 4 THEN RETURN 1; END IF;
+        IF p_rec_sub_id IS NULL THEN RETURN 0; END IF;
         IF NVL(p_rec_scope_type, p_user_scope_type) = p_user_scope_type AND p_rec_sub_id = p_user_sub_id THEN
             RETURN 1;
         END IF;
 
-        -- Bolge (3): SUBID = COUNTY_ID -> covers all CITY_IDs in COUNTY_ID + all MUDURLUK_IDs in those cities
         IF p_user_scope_type = 3 THEN
             IF NVL(p_rec_scope_type, 2) = 2 THEN
                 SELECT COUNT(*) INTO v_cnt
                 FROM GISMASTER.CITY_ATTRIBUTES ca
-                WHERE ca.COUNTY_ID = p_user_sub_id
-                  AND ca.CITY_ID = p_rec_sub_id;
+                WHERE ca.COUNTY_ID = p_user_sub_id AND ca.CITY_ID = p_rec_sub_id;
                 IF v_cnt > 0 THEN RETURN 1; END IF;
             END IF;
             IF NVL(p_rec_scope_type, 5) = 5 THEN
                 SELECT COUNT(*) INTO v_cnt
                 FROM WEB_REPORT.MUDURLUK_LISTE m
-                INNER JOIN GISMASTER.CITY_ATTRIBUTES ca
-                    ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
-                WHERE ca.COUNTY_ID = p_user_sub_id
-                  AND m.MUDURLUK_ID = p_rec_sub_id;
+                INNER JOIN GISMASTER.CITY_ATTRIBUTES ca ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+                WHERE ca.COUNTY_ID = p_user_sub_id AND m.MUDURLUK_ID = p_rec_sub_id;
                 IF v_cnt > 0 THEN RETURN 1; END IF;
             END IF;
         END IF;
 
-        -- Il (2): SUBID = CITY_ID -> covers that CITY_ID + all MUDURLUK_IDs in that city
         IF p_user_scope_type = 2 THEN
             IF NVL(p_rec_scope_type, 5) = 5 THEN
                 SELECT COUNT(*) INTO v_cnt
                 FROM WEB_REPORT.MUDURLUK_LISTE m
-                INNER JOIN GISMASTER.CITY_ATTRIBUTES ca
-                    ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
-                WHERE ca.CITY_ID = p_user_sub_id
-                  AND m.MUDURLUK_ID = p_rec_sub_id;
+                INNER JOIN GISMASTER.CITY_ATTRIBUTES ca ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+                WHERE ca.CITY_ID = p_user_sub_id AND m.MUDURLUK_ID = p_rec_sub_id;
                 IF v_cnt > 0 THEN RETURN 1; END IF;
             END IF;
         END IF;
@@ -1668,51 +1674,58 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
     END IS_SCOPE_MATCH;
 
     PROCEDURE CHECK_USER_ACCESS (
-        p_username          IN  VARCHAR2,
-        o_is_allowed        OUT NUMBER,
-        o_deny_reason       OUT VARCHAR2,
-        o_user_id           OUT NUMBER,
-        o_display_name      OUT VARCHAR2,
-        o_role_id           OUT NUMBER,
-        o_role_code         OUT VARCHAR2,
-        o_role_name         OUT VARCHAR2,
-        o_scope_type        OUT NUMBER,
-        o_scope_type_name   OUT VARCHAR2,
-        o_sub_id            OUT NUMBER,
-        o_scope_name        OUT VARCHAR2,
-        o_can_view_all      OUT NUMBER,
-        o_can_delete_any    OUT NUMBER,
-        o_can_change_status OUT NUMBER,
-        o_can_access_fiber  OUT NUMBER,
-        o_show_debug_tabs   OUT NUMBER
+        p_username              IN  VARCHAR2,
+        o_is_allowed            OUT NUMBER,
+        o_deny_reason           OUT VARCHAR2,
+        o_user_id               OUT NUMBER,
+        o_display_name          OUT VARCHAR2,
+        o_role_id               OUT NUMBER,
+        o_role_code             OUT VARCHAR2,
+        o_role_name             OUT VARCHAR2,
+        o_scope_type            OUT NUMBER,
+        o_scope_type_name       OUT VARCHAR2,
+        o_sub_id                OUT NUMBER,
+        o_scope_name            OUT VARCHAR2,
+        o_can_view_all          OUT NUMBER,
+        o_can_delete_any        OUT NUMBER,
+        o_can_change_status     OUT NUMBER,
+        o_can_access_fiber      OUT NUMBER,
+        o_show_debug_tabs       OUT NUMBER,
+        o_can_edit_location     OUT NUMBER,
+        o_can_edit_fiber_loc    OUT NUMBER,
+        o_can_edit_saved_loc    OUT NUMBER,
+        o_can_edit_saved_floc   OUT NUMBER
     ) IS
         v_user      VARCHAR2(100) := TRIM(NVL(p_username, ''));
         v_acc_state NUMBER;
         v_role_cnt  NUMBER := 0;
     BEGIN
-        o_is_allowed        := 0;
-        o_deny_reason       := NULL;
-        o_user_id           := NULL;
-        o_display_name      := v_user;
-        o_role_id           := NULL;
-        o_role_code         := 'NONE';
-        o_role_name         := 'Yetkisiz';
-        o_scope_type        := 0;
-        o_scope_type_name   := 'NONE';
-        o_sub_id            := 0;
-        o_scope_name        := 'Tanımsız';
-        o_can_view_all      := 0;
-        o_can_delete_any    := 0;
-        o_can_change_status := 0;
-        o_can_access_fiber  := 0;
-        o_show_debug_tabs   := 0;
+        o_is_allowed         := 0;
+        o_deny_reason        := NULL;
+        o_user_id            := NULL;
+        o_display_name       := v_user;
+        o_role_id            := NULL;
+        o_role_code          := 'NONE';
+        o_role_name          := 'Yetkisiz';
+        o_scope_type         := 0;
+        o_scope_type_name    := 'NONE';
+        o_sub_id             := 0;
+        o_scope_name         := 'Tanımsız';
+        o_can_view_all       := 0;
+        o_can_delete_any     := 0;
+        o_can_change_status  := 0;
+        o_can_access_fiber   := 0;
+        o_show_debug_tabs    := 0;
+        o_can_edit_location   := 0;
+        o_can_edit_fiber_loc  := 0;
+        o_can_edit_saved_loc  := 0;
+        o_can_edit_saved_floc := 0;
 
         IF v_user IS NULL THEN
             o_deny_reason := 'Geçersiz kullanıcı sicil bilgisi.';
             RETURN;
         END IF;
 
-        -- 1. Verify user exists in GISMASTER.USER_DEFINITIONS and ACC_STATE = 0 (Aktif)
         BEGIN
             SELECT u.ID, TRIM(u.NAME || ' ' || u.SURNAME), NVL(u.ACC_STATE, 0)
             INTO o_user_id, o_display_name, v_acc_state
@@ -1730,7 +1743,6 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
             RETURN;
         END IF;
 
-        -- 2. Verify user has at least 1 active ROTA role (APPLICATIONID = 89999)
         SELECT COUNT(DISTINCT ur.ROLEID)
         INTO v_role_cnt
         FROM WEB_REPORT.TTUSERROLE ur
@@ -1744,7 +1756,6 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
             RETURN;
         END IF;
 
-        -- 3. Resolve primary role & widest geographic scope (Turkiye=4 > Bolge=3 > Il=2 > Mudurluk=5 > Santral=1)
         SELECT ROLEID, ROLENAME, NVL(SCOPETYPE, 0), NVL(SUBID, 0)
         INTO o_role_id, o_role_name, o_scope_type, o_sub_id
         FROM (
@@ -1754,12 +1765,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 NVL(ur.SCOPETYPE, 0) AS SCOPETYPE,
                 NVL(ur.SUBID, 0)     AS SUBID,
                 CASE NVL(ur.SCOPETYPE, 0)
-                    WHEN 4 THEN 1
-                    WHEN 3 THEN 2
-                    WHEN 2 THEN 3
-                    WHEN 5 THEN 4
-                    WHEN 1 THEN 5
-                    ELSE 9
+                    WHEN 4 THEN 1 WHEN 3 THEN 2 WHEN 2 THEN 3 WHEN 5 THEN 4 WHEN 1 THEN 5 ELSE 9
                 END AS scope_rank
             FROM WEB_REPORT.TTUSERROLE ur
             INNER JOIN WEB_REPORT.TTROLE r ON r.ID = ur.ROLEID
@@ -1774,19 +1780,28 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
 
         o_role_code := UPPER(TRIM(o_role_name));
 
-        -- 4. Aggregate module permissions across ALL of user's ROTA roles
+        -- Aggregate module permissions:
+        -- EXECUTETT = Konum Düzelt (new capture), UPDATETT = Kayıtlı Konum Düzenle, APPROVAL = Kayıt Durumu Değiştirme (Harita & Fiber)
         SELECT
-            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.READTT   ELSE 0 END), 0),
-            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.DELETETT ELSE 0 END), 0),
-            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.APPROVAL ELSE 0 END), 0),
-            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.READTT   ELSE 0 END), 0),
-            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_DEBUG_TABS'   THEN ra.READTT   ELSE 0 END), 0)
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.READTT    ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.DELETETT  ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) IN ('ROTA_FIELD_RECORD', 'ROTA_FIBER') THEN ra.APPROVAL ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.READTT    ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_DEBUG_TABS'   THEN ra.READTT    ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.EXECUTETT ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.EXECUTETT ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIELD_RECORD' THEN ra.UPDATETT  ELSE 0 END), 0),
+            NVL(MAX(CASE WHEN UPPER(res.NAME_IN_APP) = 'ROTA_FIBER'        THEN ra.UPDATETT  ELSE 0 END), 0)
         INTO
             o_can_view_all,
             o_can_delete_any,
             o_can_change_status,
             o_can_access_fiber,
-            o_show_debug_tabs
+            o_show_debug_tabs,
+            o_can_edit_location,
+            o_can_edit_fiber_loc,
+            o_can_edit_saved_loc,
+            o_can_edit_saved_floc
         FROM WEB_REPORT.TTUSERROLE ur
         INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
             ON ra.ROLEID = ur.ROLEID
@@ -1796,7 +1811,6 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
            AND res.RESOURCETYPEID = 1
         WHERE ur.USERID = o_user_id;
 
-        -- 5. Resolve human-readable scope label from corporate geography tables
         o_scope_type_name := CASE o_scope_type
             WHEN 4 THEN 'GENEL'
             WHEN 3 THEN 'BOLGE'
@@ -1811,29 +1825,20 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         ELSIF o_scope_type = 3 THEN
             BEGIN
                 SELECT NVL(MAX(ca.COUNTY_NAME), 'Bölge #' || o_sub_id)
-                INTO o_scope_name
-                FROM GISMASTER.CITY_ATTRIBUTES ca
-                WHERE ca.COUNTY_ID = o_sub_id;
-            EXCEPTION WHEN OTHERS THEN
-                o_scope_name := 'Bölge #' || o_sub_id;
+                INTO o_scope_name FROM GISMASTER.CITY_ATTRIBUTES ca WHERE ca.COUNTY_ID = o_sub_id;
+            EXCEPTION WHEN OTHERS THEN o_scope_name := 'Bölge #' || o_sub_id;
             END;
         ELSIF o_scope_type = 2 THEN
             BEGIN
                 SELECT NVL(MAX(ca.CITY_NAME), 'İl #' || o_sub_id)
-                INTO o_scope_name
-                FROM GISMASTER.CITY_ATTRIBUTES ca
-                WHERE ca.CITY_ID = o_sub_id;
-            EXCEPTION WHEN OTHERS THEN
-                o_scope_name := 'İl #' || o_sub_id;
+                INTO o_scope_name FROM GISMASTER.CITY_ATTRIBUTES ca WHERE ca.CITY_ID = o_sub_id;
+            EXCEPTION WHEN OTHERS THEN o_scope_name := 'İl #' || o_sub_id;
             END;
         ELSIF o_scope_type = 5 THEN
             BEGIN
                 SELECT NVL(MAX(m.MUDURLUK), 'Müdürlük #' || o_sub_id)
-                INTO o_scope_name
-                FROM WEB_REPORT.MUDURLUK_LISTE m
-                WHERE m.MUDURLUK_ID = o_sub_id;
-            EXCEPTION WHEN OTHERS THEN
-                o_scope_name := 'Müdürlük #' || o_sub_id;
+                INTO o_scope_name FROM WEB_REPORT.MUDURLUK_LISTE m WHERE m.MUDURLUK_ID = o_sub_id;
+            EXCEPTION WHEN OTHERS THEN o_scope_name := 'Müdürlük #' || o_sub_id;
             END;
         ELSE
             o_scope_name := 'Kapsam #' || o_sub_id;
@@ -1867,6 +1872,10 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         v_can_chg_stat   NUMBER := 0;
         v_can_fiber      NUMBER := 0;
         v_show_debug     NUMBER := 0;
+        v_can_edit_loc   NUMBER := 0;
+        v_can_edit_floc  NUMBER := 0;
+        v_can_saved_loc  NUMBER := 0;
+        v_can_saved_floc NUMBER := 0;
         v_has_center     NUMBER := 0;
         v_min_lat        NUMBER := -90;
         v_max_lat        NUMBER := 90;
@@ -1880,18 +1889,15 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
     BEGIN
         BEGIN
             SELECT NVL(TO_NUMBER(TRIM(CONFIG_VALUE)), 30)
-            INTO v_days_window
-            FROM APP_CONFIG
-            WHERE CONFIG_KEY = 'MAP_NEARBY_DAYS_WINDOW';
-        EXCEPTION WHEN OTHERS THEN
-            v_days_window := 30;
+            INTO v_days_window FROM APP_CONFIG WHERE CONFIG_KEY = 'MAP_NEARBY_DAYS_WINDOW';
+        EXCEPTION WHEN OTHERS THEN v_days_window := 30;
         END;
 
         CHECK_USER_ACCESS(
             v_user, v_is_allowed, v_deny_reason, v_user_id, v_display_name,
             v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
             v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
-            v_can_chg_stat, v_can_fiber, v_show_debug
+            v_can_chg_stat, v_can_fiber, v_show_debug, v_can_edit_loc, v_can_edit_floc, v_can_saved_loc, v_can_saved_floc
         );
 
         IF p_latitude IS NOT NULL AND p_longitude IS NOT NULL AND NVL(p_radius_meters, 0) > 0 THEN
@@ -1910,17 +1916,12 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 SELECT DISTINCT td.ID AS TASK_ID
                 FROM TASK_DEFINITION td
                 INNER JOIN WEB_REPORT.TTRESOURCE res
-                    ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE)
-                   AND res.RESOURCETYPEID = 2
+                    ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE) AND res.RESOURCETYPEID = 2
                 INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
-                    ON ra.RESOURCEID = res.ID
-                   AND ra.APPLICATIONID = c_app_id
-                   AND ra.READTT = 1
+                    ON ra.RESOURCEID = res.ID AND ra.APPLICATIONID = c_app_id AND ra.READTT = 1
                 INNER JOIN WEB_REPORT.TTUSERROLE ur
-                    ON ur.ROLEID = ra.ROLEID
-                   AND ur.USERID = v_user_id
-                WHERE td.IS_ACTIVE = 1
-                  AND v_is_allowed = 1
+                    ON ur.ROLEID = ra.ROLEID AND ur.USERID = v_user_id
+                WHERE td.IS_ACTIVE = 1 AND v_is_allowed = 1
             ),
             base_rows AS (
                 SELECT
@@ -1947,6 +1948,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                     r.LONGITUDE                        AS Longitude,
                     r.ACCURACY_METERS                  AS AccuracyMeters,
                     NVL(r.LOCATION_SOURCE, 'LIVE_GPS') AS LocationSource,
+                    r.ORIG_LATITUDE                    AS OrigLatitude,
+                    r.ORIG_LONGITUDE                   AS OrigLongitude,
+                    r.ORIG_ACCURACY_METERS             AS OrigAccuracyMeters,
                     r.RECOVERY_LATITUDE                AS RecoveryLatitude,
                     r.RECOVERY_LONGITUDE               AS RecoveryLongitude,
                     r.RECOVERY_ACCURACY_METERS         AS RecoveryAccuracyMeters,
@@ -1967,8 +1971,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                   AND r.IS_DELETED = 0
                   AND NVL(rs.INCLUDE_IN_MOBILE_SYNC, 1) = 1
                   AND (v_days_window <= 0 OR r.CAPTURED_AT >= SYSTIMESTAMP - NUMTODSINTERVAL(v_days_window, 'DAY'))
-                  AND r.LATITUDE IS NOT NULL
-                  AND r.LONGITUDE IS NOT NULL
+                  AND r.LATITUDE IS NOT NULL AND r.LONGITUDE IS NOT NULL
                   AND (v_has_center = 0 OR (r.LATITUDE BETWEEN v_min_lat AND v_max_lat
                                         AND r.LONGITUDE BETWEEN v_min_lon AND v_max_lon))
                   AND (
@@ -2014,19 +2017,20 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         v_can_chg_stat   NUMBER := 0;
         v_can_fiber      NUMBER := 0;
         v_show_debug     NUMBER := 0;
+        v_can_edit_loc   NUMBER := 0;
+        v_can_edit_floc  NUMBER := 0;
+        v_can_saved_loc  NUMBER := 0;
+        v_can_saved_floc NUMBER := 0;
     BEGIN
         BEGIN
             SELECT USERNAME, ORG_UNIT_ID, SCOPE_TYPE
             INTO o_owner_username, v_rec_org_id, v_rec_scope_type
             FROM FIELD_RECORD
-            WHERE RECORD_GUID = p_record_guid
-              AND IS_DELETED = 0
+            WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0
             FOR UPDATE;
         EXCEPTION
             WHEN NO_DATA_FOUND THEN
-                o_status := 'NOT_FOUND';
-                o_owner_username := NULL;
-                RETURN;
+                o_status := 'NOT_FOUND'; o_owner_username := NULL; RETURN;
         END;
 
         IF UPPER(o_owner_username) = UPPER(NVL(p_username, '')) THEN
@@ -2036,7 +2040,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 p_username, v_usr_allowed, v_deny_reason, v_user_id, v_display_name,
                 v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
                 v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
-                v_can_chg_stat, v_can_fiber, v_show_debug
+                v_can_chg_stat, v_can_fiber, v_show_debug, v_can_edit_loc, v_can_edit_floc, v_can_saved_loc, v_can_saved_floc
             );
             IF v_usr_allowed = 1 AND v_can_del_any = 1
                AND IS_SCOPE_MATCH(v_scope_type, v_sub_id, v_rec_scope_type, v_rec_org_id) = 1 THEN
@@ -2044,18 +2048,12 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
             END IF;
         END IF;
 
-        IF v_is_allowed_del = 0 THEN
-            ROLLBACK;
-            o_status := 'FORBIDDEN';
-            RETURN;
-        END IF;
+        IF v_is_allowed_del = 0 THEN ROLLBACK; o_status := 'FORBIDDEN'; RETURN; END IF;
 
-        UPDATE FIELD_RECORD
-        SET IS_DELETED = 1, DELETED_AT = SYSTIMESTAMP
+        UPDATE FIELD_RECORD SET IS_DELETED = 1, DELETED_AT = SYSTIMESTAMP
         WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0;
 
-        UPDATE FIELD_PHOTO
-        SET IS_DELETED = 1, DELETED_AT = SYSTIMESTAMP
+        UPDATE FIELD_PHOTO SET IS_DELETED = 1
         WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0;
 
         COMMIT;
@@ -2087,51 +2085,101 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         v_can_chg_stat   NUMBER := 0;
         v_can_fiber      NUMBER := 0;
         v_show_debug     NUMBER := 0;
+        v_can_edit_loc   NUMBER := 0;
+        v_can_edit_floc  NUMBER := 0;
+        v_can_saved_loc  NUMBER := 0;
+        v_can_saved_floc NUMBER := 0;
         v_stat_code      VARCHAR2(30) := UPPER(TRIM(NVL(p_record_status, '')));
     BEGIN
-        SELECT COUNT(*) INTO v_valid_stat
-        FROM RECORD_STATUS
-        WHERE CODE = v_stat_code AND IS_ACTIVE = 1;
-
-        IF v_valid_stat = 0 THEN
-            o_status := 'INVALID_STATUS';
-            RETURN;
-        END IF;
+        SELECT COUNT(*) INTO v_valid_stat FROM RECORD_STATUS WHERE CODE = v_stat_code AND IS_ACTIVE = 1;
+        IF v_valid_stat = 0 THEN o_status := 'INVALID_STATUS'; RETURN; END IF;
 
         BEGIN
-            SELECT ORG_UNIT_ID, SCOPE_TYPE
-            INTO v_rec_org_id, v_rec_scope_type
-            FROM FIELD_RECORD
-            WHERE RECORD_GUID = p_record_guid
-              AND IS_DELETED = 0
-            FOR UPDATE;
+            SELECT ORG_UNIT_ID, SCOPE_TYPE INTO v_rec_org_id, v_rec_scope_type
+            FROM FIELD_RECORD WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0 FOR UPDATE;
         EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                o_status := 'NOT_FOUND';
-                RETURN;
+            WHEN NO_DATA_FOUND THEN o_status := 'NOT_FOUND'; RETURN;
         END;
 
         CHECK_USER_ACCESS(
             p_username, v_usr_allowed, v_deny_reason, v_user_id, v_display_name,
             v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
             v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
-            v_can_chg_stat, v_can_fiber, v_show_debug
+            v_can_chg_stat, v_can_fiber, v_show_debug, v_can_edit_loc, v_can_edit_floc, v_can_saved_loc, v_can_saved_floc
         );
 
         IF v_usr_allowed = 0 OR v_can_chg_stat = 0
            OR IS_SCOPE_MATCH(v_scope_type, v_sub_id, v_rec_scope_type, v_rec_org_id) = 0 THEN
-            ROLLBACK;
-            o_status := 'FORBIDDEN';
-            RETURN;
+            ROLLBACK; o_status := 'FORBIDDEN'; RETURN;
         END IF;
 
-        UPDATE FIELD_RECORD
-        SET RECORD_STATUS = v_stat_code
+        UPDATE FIELD_RECORD SET RECORD_STATUS = v_stat_code
         WHERE RECORD_GUID = p_record_guid AND IS_DELETED = 0;
 
         COMMIT;
         o_status := 'UPDATED';
     END UPDATE_RECORD_STATUS;
+
+    PROCEDURE UPDATE_FIBER_STATUS (
+        p_enclosure_guid IN  VARCHAR2,
+        p_username       IN  VARCHAR2,
+        p_record_status  IN  VARCHAR2,
+        o_status         OUT VARCHAR2
+    ) IS
+        v_valid_stat     NUMBER := 0;
+        v_rec_org_id     NUMBER;
+        v_rec_scope_type NUMBER;
+        v_usr_allowed    NUMBER := 0;
+        v_deny_reason    VARCHAR2(400);
+        v_user_id        NUMBER;
+        v_display_name   VARCHAR2(200);
+        v_role_id        NUMBER;
+        v_role_code      VARCHAR2(100);
+        v_role_name      VARCHAR2(200);
+        v_scope_type     NUMBER := 0;
+        v_scope_type_nm  VARCHAR2(30);
+        v_sub_id         NUMBER := 0;
+        v_scope_name     VARCHAR2(200);
+        v_can_view_all   NUMBER := 0;
+        v_can_del_any    NUMBER := 0;
+        v_can_chg_stat   NUMBER := 0;
+        v_can_fiber      NUMBER := 0;
+        v_show_debug     NUMBER := 0;
+        v_can_edit_loc   NUMBER := 0;
+        v_can_edit_floc  NUMBER := 0;
+        v_can_saved_loc  NUMBER := 0;
+        v_can_saved_floc NUMBER := 0;
+        v_stat_code      VARCHAR2(30) := UPPER(TRIM(NVL(p_record_status, '')));
+    BEGIN
+        SELECT COUNT(*) INTO v_valid_stat FROM RECORD_STATUS WHERE CODE = v_stat_code AND IS_ACTIVE = 1;
+        IF v_valid_stat = 0 THEN o_status := 'INVALID_STATUS'; RETURN; END IF;
+
+        BEGIN
+            SELECT ORG_UNIT_ID, SCOPE_TYPE INTO v_rec_org_id, v_rec_scope_type
+            FROM FIBER_ENCLOSURE WHERE ENCLOSURE_GUID = p_enclosure_guid AND IS_DELETED = 0 FOR UPDATE;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN o_status := 'NOT_FOUND'; RETURN;
+        END;
+
+        CHECK_USER_ACCESS(
+            p_username, v_usr_allowed, v_deny_reason, v_user_id, v_display_name,
+            v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
+            v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
+            v_can_chg_stat, v_can_fiber, v_show_debug, v_can_edit_loc, v_can_edit_floc,
+            v_can_saved_loc, v_can_saved_floc
+        );
+
+        IF v_usr_allowed = 0 OR v_can_chg_stat = 0
+           OR (v_rec_org_id IS NOT NULL AND IS_SCOPE_MATCH(v_scope_type, v_sub_id, v_rec_scope_type, v_rec_org_id) = 0) THEN
+            ROLLBACK; o_status := 'FORBIDDEN'; RETURN;
+        END IF;
+
+        UPDATE FIBER_ENCLOSURE SET RECORD_STATUS = v_stat_code, UPDATED_AT = SYSTIMESTAMP
+        WHERE ENCLOSURE_GUID = p_enclosure_guid AND IS_DELETED = 0;
+
+        COMMIT;
+        o_status := 'UPDATED';
+    END UPDATE_FIBER_STATUS;
 
     PROCEDURE VERIFY_SMS_OTP (
         p_otp_id         IN  VARCHAR2,
@@ -2155,14 +2203,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         BEGIN
             SELECT OTP_HASH, EXPIRES_AT, VERIFIED_AT, ATTEMPT_COUNT, PHONE_NUMBER
             INTO v_db_hash, v_otp_exp, v_verified_at, v_attempts, o_phone_number
-            FROM SMS_OTP
-            WHERE OTP_ID = p_otp_id
-              AND UPPER(USERNAME) = UPPER(p_username)
-            FOR UPDATE;
+            FROM SMS_OTP WHERE OTP_ID = p_otp_id AND UPPER(USERNAME) = UPPER(p_username) FOR UPDATE;
         EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                o_status := 'NOT_FOUND';
-                RETURN;
+            WHEN NO_DATA_FOUND THEN o_status := 'NOT_FOUND'; RETURN;
         END;
 
         IF v_verified_at IS NOT NULL THEN ROLLBACK; o_status := 'ALREADY_USED'; RETURN; END IF;
@@ -2171,19 +2214,14 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
 
         IF v_db_hash <> p_otp_hash THEN
             UPDATE SMS_OTP SET ATTEMPT_COUNT = ATTEMPT_COUNT + 1 WHERE OTP_ID = p_otp_id;
-            COMMIT;
-            o_status := 'INVALID_CODE';
-            RETURN;
+            COMMIT; o_status := 'INVALID_CODE'; RETURN;
         END IF;
 
         UPDATE SMS_OTP SET VERIFIED_AT = SYSTIMESTAMP WHERE OTP_ID = p_otp_id;
         o_expires_at := SYSTIMESTAMP + NUMTODSINTERVAL(v_val_hrs, 'HOUR');
 
-        INSERT INTO AUTH_SESSION (
-            SESSION_GUID, USERNAME, DISPLAY_NAME, PHONE_NUMBER, DEVICE_ID, EXPIRES_AT
-        ) VALUES (
-            p_session_guid, p_username, p_username, o_phone_number, p_device_id, o_expires_at
-        );
+        INSERT INTO AUTH_SESSION (SESSION_GUID, USERNAME, DISPLAY_NAME, PHONE_NUMBER, DEVICE_ID, EXPIRES_AT)
+        VALUES (p_session_guid, p_username, p_username, o_phone_number, p_device_id, o_expires_at);
 
         COMMIT;
         o_status := 'OK';
@@ -2195,8 +2233,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
     ) IS
     BEGIN
         IF p_logs_json IS NULL OR DBMS_LOB.GETLENGTH(p_logs_json) < 2 THEN
-            o_accepted_count := 0;
-            RETURN;
+            o_accepted_count := 0; RETURN;
         END IF;
 
         MERGE INTO SYSTEM_LOG t
@@ -2209,8 +2246,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 SUBSTR(jt.category, 1, 64)       AS category,
                 SUBSTR(jt.event_name, 1, 120)    AS event_name,
                 SUBSTR(jt.message, 1, 2000)      AS message,
-                jt.stack_trace,
-                jt.payload_json,
+                jt.stack_trace, jt.payload_json,
                 SUBSTR(jt.username, 1, 100)      AS username,
                 SUBSTR(jt.device_id, 1, 128)     AS device_id,
                 SUBSTR(jt.app_version, 1, 32)    AS app_version,
@@ -2219,45 +2255,29 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 SUBSTR(jt.correlation_id, 1, 64) AS correlation_id,
                 SUBSTR(jt.http_method, 1, 12)    AS http_method,
                 SUBSTR(jt.http_path, 1, 300)     AS http_path,
-                jt.http_status_code,
-                jt.duration_ms,
+                jt.http_status_code, jt.duration_ms,
                 NVL(
-                    CASE
-                        WHEN jt.occurred_at_str IS NOT NULL THEN
-                            TO_TIMESTAMP_TZ(REPLACE(REPLACE(jt.occurred_at_str, 'T', ' '), 'Z', ' +00:00'), 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')
-                        ELSE SYSTIMESTAMP
-                    END,
-                    SYSTIMESTAMP
+                    CASE WHEN jt.occurred_at_str IS NOT NULL THEN
+                        TO_TIMESTAMP_TZ(REPLACE(REPLACE(jt.occurred_at_str, 'T', ' '), 'Z', ' +00:00'), 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')
+                    ELSE SYSTIMESTAMP END, SYSTIMESTAMP
                 ) AS occurred_at
             FROM JSON_TABLE(
-                p_logs_json,
-                '$[*]'
+                p_logs_json, '$[*]'
                 COLUMNS (
-                    log_guid         VARCHAR2(64)   PATH '$.logGuid',
-                    src              VARCHAR2(20)   PATH '$.source',
-                    lyr              VARCHAR2(20)   PATH '$.layer',
-                    lvl              VARCHAR2(16)   PATH '$.logLevel',
-                    category         VARCHAR2(128)  PATH '$.category',
-                    event_name       VARCHAR2(256)  PATH '$.eventName',
-                    message          VARCHAR2(4000) PATH '$.message',
-                    stack_trace      CLOB           PATH '$.stackTrace',
-                    payload_json     CLOB           PATH '$.payloadJson',
-                    username         VARCHAR2(128)  PATH '$.username',
-                    device_id        VARCHAR2(256)  PATH '$.deviceId',
-                    app_version      VARCHAR2(64)   PATH '$.appVersion',
-                    os_version       VARCHAR2(128)  PATH '$.osVersion',
-                    screen_name      VARCHAR2(128)  PATH '$.screenName',
-                    correlation_id   VARCHAR2(128)  PATH '$.correlationId',
-                    http_method      VARCHAR2(20)   PATH '$.httpMethod',
-                    http_path        VARCHAR2(500)  PATH '$.httpPath',
-                    http_status_code NUMBER(10)     PATH '$.httpStatusCode',
-                    duration_ms      NUMBER(12)     PATH '$.durationMs',
-                    occurred_at_str  VARCHAR2(64)   PATH '$.occurredAt'
+                    log_guid VARCHAR2(64) PATH '$.logGuid', src VARCHAR2(20) PATH '$.source',
+                    lyr VARCHAR2(20) PATH '$.layer', lvl VARCHAR2(16) PATH '$.logLevel',
+                    category VARCHAR2(128) PATH '$.category', event_name VARCHAR2(256) PATH '$.eventName',
+                    message VARCHAR2(4000) PATH '$.message', stack_trace CLOB PATH '$.stackTrace',
+                    payload_json CLOB PATH '$.payloadJson', username VARCHAR2(128) PATH '$.username',
+                    device_id VARCHAR2(256) PATH '$.deviceId', app_version VARCHAR2(64) PATH '$.appVersion',
+                    os_version VARCHAR2(128) PATH '$.osVersion', screen_name VARCHAR2(128) PATH '$.screenName',
+                    correlation_id VARCHAR2(128) PATH '$.correlationId', http_method VARCHAR2(20) PATH '$.httpMethod',
+                    http_path VARCHAR2(500) PATH '$.httpPath', http_status_code NUMBER(10) PATH '$.httpStatusCode',
+                    duration_ms NUMBER(12) PATH '$.durationMs', occurred_at_str VARCHAR2(64) PATH '$.occurredAt'
                 )
             ) jt
             WHERE jt.log_guid IS NOT NULL
-        ) s
-        ON (t.LOG_GUID = s.log_guid)
+        ) s ON (t.LOG_GUID = s.log_guid)
         WHEN NOT MATCHED THEN
             INSERT (
                 LOG_GUID, SOURCE, LAYER, LOG_LEVEL, CATEGORY, EVENT_NAME,
@@ -2303,12 +2323,16 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         v_can_chg_stat   NUMBER := 0;
         v_can_fiber      NUMBER := 0;
         v_show_debug     NUMBER := 0;
+        v_can_edit_loc   NUMBER := 0;
+        v_can_edit_floc  NUMBER := 0;
+        v_can_saved_loc  NUMBER := 0;
+        v_can_saved_floc NUMBER := 0;
     BEGIN
         CHECK_USER_ACCESS(
             v_user, v_is_allowed, v_deny_reason, v_user_id, v_display_name,
             v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
             v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
-            v_can_chg_stat, v_can_fiber, v_show_debug
+            v_can_chg_stat, v_can_fiber, v_show_debug, v_can_edit_loc, v_can_edit_floc, v_can_saved_loc, v_can_saved_floc
         );
 
         OPEN o_profile FOR
@@ -2323,12 +2347,15 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 v_can_del_any    AS CanDeleteAnyInScope,
                 v_can_chg_stat   AS CanChangeRecordStatus,
                 v_can_fiber      AS CanAccessFiber,
+                v_can_edit_loc   AS CanEditLocation,
+                v_can_edit_floc  AS CanEditFiberLocation,
+                v_can_saved_loc  AS CanEditSavedLocation,
+                v_can_saved_floc AS CanEditSavedFiberLocation,
                 v_show_debug     AS ShowDebugTabs,
                 v_scope_type     AS ScopeType,
                 v_is_allowed     AS IsAllowed
             FROM DUAL;
 
-        -- Expanded corporate geo IDs allowed for this user
         OPEN o_allowed_orgs FOR
             SELECT v_sub_id AS OrgUnitId FROM DUAL WHERE v_is_allowed = 1
             UNION
@@ -2338,58 +2365,35 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
             UNION
             SELECT m.MUDURLUK_ID AS OrgUnitId
             FROM WEB_REPORT.MUDURLUK_LISTE m
-            INNER JOIN GISMASTER.CITY_ATTRIBUTES ca
-                ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
-            WHERE v_is_allowed = 1
-              AND m.MUDURLUK_ID IS NOT NULL
-              AND (
-                  (v_scope_type = 3 AND ca.COUNTY_ID = v_sub_id)
-                  OR (v_scope_type = 2 AND ca.CITY_ID = v_sub_id)
-              );
+            INNER JOIN GISMASTER.CITY_ATTRIBUTES ca ON UPPER(TRIM(ca.CITY_NAME)) = UPPER(TRIM(m.IL))
+            WHERE v_is_allowed = 1 AND m.MUDURLUK_ID IS NOT NULL
+              AND ((v_scope_type = 3 AND ca.COUNTY_ID = v_sub_id) OR (v_scope_type = 2 AND ca.CITY_ID = v_sub_id));
 
-        -- Tasks allowed for VIEW via WEB_REPORT.TTRESOURCE (RESOURCETYPEID=2) + TTRESOURCEACTION (READTT=1)
         OPEN o_allowed_view_tasks FOR
             SELECT DISTINCT td.ID AS TaskId
             FROM TASK_DEFINITION td
             INNER JOIN WEB_REPORT.TTRESOURCE res
-                ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE)
-               AND res.RESOURCETYPEID = 2
+                ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE) AND res.RESOURCETYPEID = 2
             INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
-                ON ra.RESOURCEID = res.ID
-               AND ra.APPLICATIONID = c_app_id
-               AND ra.READTT = 1
+                ON ra.RESOURCEID = res.ID AND ra.APPLICATIONID = c_app_id AND ra.READTT = 1
             INNER JOIN WEB_REPORT.TTUSERROLE ur
-                ON ur.ROLEID = ra.ROLEID
-               AND ur.USERID = v_user_id
-            WHERE td.IS_ACTIVE = 1
-              AND v_is_allowed = 1;
+                ON ur.ROLEID = ra.ROLEID AND ur.USERID = v_user_id
+            WHERE td.IS_ACTIVE = 1 AND v_is_allowed = 1;
 
         OPEN o_task_types FOR
             SELECT DISTINCT
-                tt.ID         AS Id,
-                tt.CODE       AS Code,
-                tt.NAME       AS Name,
-                tt.COLOR_HEX  AS ColorHex,
+                tt.ID AS Id, tt.CODE AS Code, tt.NAME AS Name, tt.COLOR_HEX AS ColorHex,
                 NVL(tt.ICON_CODE, CASE WHEN UPPER(tt.CODE) = 'IS_EMRI' THEN 'FAULT_WRENCH' ELSE 'INFO_CIRCLE' END) AS IconCode,
                 tt.SORT_ORDER AS SortOrder
             FROM TASK_TYPE tt
-            WHERE tt.IS_ACTIVE = 1
-              AND v_is_allowed = 1
+            WHERE tt.IS_ACTIVE = 1 AND v_is_allowed = 1
               AND EXISTS (
                   SELECT 1
                   FROM TASK_DEFINITION td
-                  INNER JOIN WEB_REPORT.TTRESOURCE res
-                      ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE)
-                     AND res.RESOURCETYPEID = 2
-                  INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
-                      ON ra.RESOURCEID = res.ID
-                     AND ra.APPLICATIONID = c_app_id
-                     AND (ra.READTT = 1 OR ra.INSERTT = 1)
-                  INNER JOIN WEB_REPORT.TTUSERROLE ur
-                      ON ur.ROLEID = ra.ROLEID
-                     AND ur.USERID = v_user_id
-                  WHERE td.IS_ACTIVE = 1
-                    AND td.TASK_TYPE_ID = tt.ID
+                  INNER JOIN WEB_REPORT.TTRESOURCE res ON UPPER(res.NAME_IN_APP) = UPPER(td.CODE) AND res.RESOURCETYPEID = 2
+                  INNER JOIN WEB_REPORT.TTRESOURCEACTION ra ON ra.RESOURCEID = res.ID AND ra.APPLICATIONID = c_app_id AND (ra.READTT = 1 OR ra.INSERTT = 1)
+                  INNER JOIN WEB_REPORT.TTUSERROLE ur ON ur.ROLEID = ra.ROLEID AND ur.USERID = v_user_id
+                  WHERE td.IS_ACTIVE = 1 AND td.TASK_TYPE_ID = tt.ID
               )
             ORDER BY tt.SORT_ORDER ASC, tt.ID ASC;
 
@@ -2408,21 +2412,14 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                 t.SHOW_AMOUNT_COST AS ShowAmountCost,
                 t.SORT_ORDER       AS SortOrder,
                 MAX(ra.INSERTT)    AS CanCreate,
-                MAX(ra.READTT)     AS CanView
+                MAX(ra.READTT)     AS CanView,
+                GREATEST(MAX(NVL(ra.EXECUTETT, 0)), v_can_edit_loc) AS CanEditLocation
             FROM TASK_DEFINITION t
             INNER JOIN TASK_TYPE tt ON tt.ID = t.TASK_TYPE_ID AND tt.IS_ACTIVE = 1
-            INNER JOIN WEB_REPORT.TTRESOURCE res
-                ON UPPER(res.NAME_IN_APP) = UPPER(t.CODE)
-               AND res.RESOURCETYPEID = 2
-            INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
-                ON ra.RESOURCEID = res.ID
-               AND ra.APPLICATIONID = c_app_id
-               AND ra.INSERTT = 1
-            INNER JOIN WEB_REPORT.TTUSERROLE ur
-                ON ur.ROLEID = ra.ROLEID
-               AND ur.USERID = v_user_id
-            WHERE t.IS_ACTIVE = 1
-              AND v_is_allowed = 1
+            INNER JOIN WEB_REPORT.TTRESOURCE res ON UPPER(res.NAME_IN_APP) = UPPER(t.CODE) AND res.RESOURCETYPEID = 2
+            INNER JOIN WEB_REPORT.TTRESOURCEACTION ra ON ra.RESOURCEID = res.ID AND ra.APPLICATIONID = c_app_id AND ra.INSERTT = 1
+            INNER JOIN WEB_REPORT.TTUSERROLE ur ON ur.ROLEID = ra.ROLEID AND ur.USERID = v_user_id
+            WHERE t.IS_ACTIVE = 1 AND v_is_allowed = 1
             GROUP BY
                 t.ID, t.TASK_TYPE_ID, tt.CODE, tt.NAME, tt.COLOR_HEX, tt.ICON_CODE,
                 t.CODE, t.NAME, t.DESCRIPTION, t.MIN_PHOTO_COUNT, t.SHOW_AMOUNT_COST, t.SORT_ORDER
@@ -2430,38 +2427,20 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
 
         OPEN o_fields FOR
             SELECT
-                f.ID                 AS Id,
-                f.TASK_ID            AS TaskId,
-                f.CODE               AS Code,
-                f.LABEL              AS Label,
-                f.FIELD_TYPE         AS FieldType,
-                f.SORT_ORDER         AS SortOrder,
-                f.IS_REQUIRED        AS IsRequired,
-                f.PLACEHOLDER        AS Placeholder,
-                f.DEFAULT_VALUE      AS DefaultValue,
-                f.UNIT_LABEL         AS UnitLabel,
-                f.DROPDOWN_ROOT_ID   AS DropdownRootId,
-                f.OPTIONS_JSON       AS OptionsJson,
-                f.PARENT_FIELD_ID    AS ParentFieldId,
-                f.VISIBLE_WHEN_VALUE AS VisibleWhenValue,
-                f.MIN_VALUE          AS MinValue,
-                f.MAX_VALUE          AS MaxValue
+                f.ID AS Id, f.TASK_ID AS TaskId, f.CODE AS Code, f.LABEL AS Label,
+                f.FIELD_TYPE AS FieldType, f.SORT_ORDER AS SortOrder, f.IS_REQUIRED AS IsRequired,
+                f.PLACEHOLDER AS Placeholder, f.DEFAULT_VALUE AS DefaultValue, f.UNIT_LABEL AS UnitLabel,
+                f.DROPDOWN_ROOT_ID AS DropdownRootId, f.OPTIONS_JSON AS OptionsJson,
+                f.PARENT_FIELD_ID AS ParentFieldId, f.VISIBLE_WHEN_VALUE AS VisibleWhenValue,
+                f.MIN_VALUE AS MinValue, f.MAX_VALUE AS MaxValue
             FROM TASK_FIELD f
-            WHERE f.IS_ACTIVE = 1
-              AND v_is_allowed = 1
+            WHERE f.IS_ACTIVE = 1 AND v_is_allowed = 1
               AND f.TASK_ID IN (
                   SELECT t.ID
                   FROM TASK_DEFINITION t
-                  INNER JOIN WEB_REPORT.TTRESOURCE res
-                      ON UPPER(res.NAME_IN_APP) = UPPER(t.CODE)
-                     AND res.RESOURCETYPEID = 2
-                  INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
-                      ON ra.RESOURCEID = res.ID
-                     AND ra.APPLICATIONID = c_app_id
-                     AND ra.INSERTT = 1
-                  INNER JOIN WEB_REPORT.TTUSERROLE ur
-                      ON ur.ROLEID = ra.ROLEID
-                     AND ur.USERID = v_user_id
+                  INNER JOIN WEB_REPORT.TTRESOURCE res ON UPPER(res.NAME_IN_APP) = UPPER(t.CODE) AND res.RESOURCETYPEID = 2
+                  INNER JOIN WEB_REPORT.TTRESOURCEACTION ra ON ra.RESOURCEID = res.ID AND ra.APPLICATIONID = c_app_id AND ra.INSERTT = 1
+                  INNER JOIN WEB_REPORT.TTUSERROLE ur ON ur.ROLEID = ra.ROLEID AND ur.USERID = v_user_id
                   WHERE t.IS_ACTIVE = 1
               )
             ORDER BY f.TASK_ID ASC, f.SORT_ORDER ASC, f.ID ASC;
@@ -2498,6 +2477,10 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
         v_can_chg_stat    NUMBER := 0;
         v_can_fiber       NUMBER := 0;
         v_show_debug      NUMBER := 0;
+        v_can_edit_loc    NUMBER := 0;
+        v_can_edit_floc   NUMBER := 0;
+        v_can_saved_loc   NUMBER := 0;
+        v_can_saved_floc  NUMBER := 0;
         v_can_create      NUMBER := 0;
         v_errors          VARCHAR2(3500) := '';
         v_parent_code     VARCHAR2(80);
@@ -2508,97 +2491,58 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
 
         PROCEDURE append_err(p_txt IN VARCHAR2) IS
         BEGIN
-            IF LENGTH(v_errors) > 0 THEN
-                v_errors := SUBSTR(v_errors || ' | ' || p_txt, 1, 3500);
-            ELSE
-                v_errors := SUBSTR(p_txt, 1, 3500);
-            END IF;
+            IF LENGTH(v_errors) > 0 THEN v_errors := SUBSTR(v_errors || ' | ' || p_txt, 1, 3500);
+            ELSE v_errors := SUBSTR(p_txt, 1, 3500); END IF;
         END;
 
         FUNCTION get_json_field_val(p_code IN VARCHAR2) RETURN VARCHAR2 IS
             v_res VARCHAR2(1000);
         BEGIN
-            IF p_dynamic_values_json IS NULL OR DBMS_LOB.GETLENGTH(p_dynamic_values_json) < 2 THEN
-                RETURN NULL;
-            END IF;
+            IF p_dynamic_values_json IS NULL OR DBMS_LOB.GETLENGTH(p_dynamic_values_json) < 2 THEN RETURN NULL; END IF;
             BEGIN
-                SELECT jt.val_text
-                INTO v_res
-                FROM JSON_TABLE(
-                    p_dynamic_values_json,
-                    '$[*]'
-                    COLUMNS (
-                        f_code   VARCHAR2(80)   PATH '$.fieldCode',
-                        val_text VARCHAR2(1000) PATH '$.valueText'
-                    )
-                ) jt
-                WHERE UPPER(jt.f_code) = UPPER(p_code)
-                FETCH FIRST 1 ROWS ONLY;
+                SELECT jt.val_text INTO v_res
+                FROM JSON_TABLE(p_dynamic_values_json, '$[*]'
+                    COLUMNS (f_code VARCHAR2(80) PATH '$.fieldCode', val_text VARCHAR2(1000) PATH '$.valueText')
+                ) jt WHERE UPPER(jt.f_code) = UPPER(p_code) FETCH FIRST 1 ROWS ONLY;
                 RETURN TRIM(v_res);
-            EXCEPTION WHEN OTHERS THEN
-                RETURN NULL;
+            EXCEPTION WHEN OTHERS THEN RETURN NULL;
             END;
         END;
     BEGIN
         BEGIN
-            SELECT UPPER(TRIM(CONFIG_VALUE))
-            INTO v_mode
-            FROM APP_CONFIG
-            WHERE CONFIG_KEY = 'SERVER_VALIDATION_MODE';
+            SELECT UPPER(TRIM(CONFIG_VALUE)) INTO v_mode FROM APP_CONFIG WHERE CONFIG_KEY = 'SERVER_VALIDATION_MODE';
             IF v_mode NOT IN ('WARN', 'STRICT') THEN v_mode := 'WARN'; END IF;
-        EXCEPTION WHEN NO_DATA_FOUND THEN
-            v_mode := 'WARN';
+        EXCEPTION WHEN NO_DATA_FOUND THEN v_mode := 'WARN';
         END;
-
         o_mode := v_mode;
 
         CHECK_USER_ACCESS(
             p_username, v_usr_allowed, v_deny_reason, v_user_id, v_display_name,
             v_role_id, v_role_code, v_role_name, v_scope_type, v_scope_type_nm,
             v_sub_id, v_scope_name, v_can_view_all, v_can_del_any,
-            v_can_chg_stat, v_can_fiber, v_show_debug
+            v_can_chg_stat, v_can_fiber, v_show_debug, v_can_edit_loc, v_can_edit_floc, v_can_saved_loc, v_can_saved_floc
         );
         IF v_usr_allowed = 0 THEN
-            o_is_valid := 0;
-            o_message := NVL(v_deny_reason, 'ROTA erişim yetkisi yok.');
-            RETURN;
+            o_is_valid := 0; o_message := NVL(v_deny_reason, 'ROTA erişim yetkisi yok.'); RETURN;
         END IF;
 
-        IF p_task_id IS NULL OR p_task_id <= 0 THEN
-            o_is_valid := 1;
-            o_message := NULL;
-            RETURN;
-        END IF;
+        IF p_task_id IS NULL OR p_task_id <= 0 THEN o_is_valid := 1; o_message := NULL; RETURN; END IF;
 
         BEGIN
-            SELECT CODE, MIN_PHOTO_COUNT, IS_ACTIVE
-            INTO v_task_code, v_min_photos, v_task_active
-            FROM TASK_DEFINITION
-            WHERE ID = p_task_id;
-        EXCEPTION
-            WHEN NO_DATA_FOUND THEN
-                append_err('Görev tanımı bulunamadı (TASK_ID=' || p_task_id || ').');
-                v_task_active := 0;
+            SELECT CODE, MIN_PHOTO_COUNT, IS_ACTIVE INTO v_task_code, v_min_photos, v_task_active
+            FROM TASK_DEFINITION WHERE ID = p_task_id;
+        EXCEPTION WHEN NO_DATA_FOUND THEN
+            append_err('Görev tanımı bulunamadı (TASK_ID=' || p_task_id || ').'); v_task_active := 0;
         END;
 
-        IF v_task_active = 0 THEN
-            append_err('Görev pasif durumda (TASK_ID=' || p_task_id || ').');
-        END IF;
+        IF v_task_active = 0 THEN append_err('Görev pasif durumda (TASK_ID=' || p_task_id || ').'); END IF;
 
         IF v_task_code IS NOT NULL THEN
-            SELECT COUNT(*)
-            INTO v_can_create
+            SELECT COUNT(*) INTO v_can_create
             FROM WEB_REPORT.TTRESOURCE res
-            INNER JOIN WEB_REPORT.TTRESOURCEACTION ra
-                ON ra.RESOURCEID = res.ID
-               AND ra.APPLICATIONID = c_app_id
-               AND ra.INSERTT = 1
-            INNER JOIN WEB_REPORT.TTUSERROLE ur
-                ON ur.ROLEID = ra.ROLEID
-               AND ur.USERID = v_user_id
-            WHERE UPPER(res.NAME_IN_APP) = UPPER(v_task_code)
-              AND res.RESOURCETYPEID = 2;
-
+            INNER JOIN WEB_REPORT.TTRESOURCEACTION ra ON ra.RESOURCEID = res.ID AND ra.APPLICATIONID = c_app_id AND ra.INSERTT = 1
+            INNER JOIN WEB_REPORT.TTUSERROLE ur ON ur.ROLEID = ra.ROLEID AND ur.USERID = v_user_id
+            WHERE UPPER(res.NAME_IN_APP) = UPPER(v_task_code) AND res.RESOURCETYPEID = 2;
             IF v_can_create = 0 THEN
                 append_err('Kullanıcının bu görev için kayıt oluşturma yetkisi yok (' || p_username || ').');
             END IF;
@@ -2610,9 +2554,7 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
 
         FOR fld IN (
             SELECT ID, CODE, LABEL, FIELD_TYPE, IS_REQUIRED, PARENT_FIELD_ID, VISIBLE_WHEN_VALUE, MIN_VALUE, MAX_VALUE
-            FROM TASK_FIELD
-            WHERE TASK_ID = p_task_id AND IS_ACTIVE = 1
-            ORDER BY SORT_ORDER ASC, ID ASC
+            FROM TASK_FIELD WHERE TASK_ID = p_task_id AND IS_ACTIVE = 1 ORDER BY SORT_ORDER ASC, ID ASC
         ) LOOP
             v_visible := TRUE;
             IF fld.PARENT_FIELD_ID IS NOT NULL AND fld.VISIBLE_WHEN_VALUE IS NOT NULL THEN
@@ -2622,11 +2564,9 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                     IF v_parent_val IS NULL OR INSTR(UPPER(v_parent_val), UPPER(TRIM(fld.VISIBLE_WHEN_VALUE))) = 0 THEN
                         v_visible := FALSE;
                     END IF;
-                EXCEPTION WHEN NO_DATA_FOUND THEN
-                    v_visible := FALSE;
+                EXCEPTION WHEN NO_DATA_FOUND THEN v_visible := FALSE;
                 END;
             END IF;
-
             IF v_visible THEN
                 v_field_val := get_json_field_val(fld.CODE);
                 IF fld.IS_REQUIRED = 1 THEN
@@ -2634,13 +2574,10 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                         IF NVL(p_level1_item_id, 0) <= 0 AND v_field_val IS NULL THEN
                             append_err('Zorunlu alan eksik: ' || fld.LABEL);
                         END IF;
-                    ELSE
-                        IF v_field_val IS NULL OR LENGTH(v_field_val) = 0 THEN
-                            append_err('Zorunlu alan eksik: ' || fld.LABEL);
-                        END IF;
+                    ELSIF v_field_val IS NULL OR LENGTH(v_field_val) = 0 THEN
+                        append_err('Zorunlu alan eksik: ' || fld.LABEL);
                     END IF;
                 END IF;
-
                 IF UPPER(fld.FIELD_TYPE) = 'NUMBER' AND v_field_val IS NOT NULL THEN
                     BEGIN
                         v_num_val := TO_NUMBER(REPLACE(v_field_val, ',', '.'));
@@ -2650,35 +2587,21 @@ CREATE OR REPLACE PACKAGE BODY PKG_FIELD_TRACK AS
                         IF fld.MAX_VALUE IS NOT NULL AND v_num_val > fld.MAX_VALUE THEN
                             append_err(fld.LABEL || ' maksimum değerin üstünde (' || fld.MAX_VALUE || ').');
                         END IF;
-                    EXCEPTION WHEN VALUE_ERROR THEN
-                        append_err(fld.LABEL || ' geçerli bir sayı değil.');
+                    EXCEPTION WHEN VALUE_ERROR THEN append_err(fld.LABEL || ' geçerli bir sayı değil.');
                     END;
                 END IF;
             END IF;
         END LOOP;
 
-        IF LENGTH(v_errors) = 0 THEN
-            o_is_valid := 1;
-            o_message := NULL;
-            RETURN;
-        END IF;
-
+        IF LENGTH(v_errors) = 0 THEN o_is_valid := 1; o_message := NULL; RETURN; END IF;
         o_message := v_errors;
-
-        IF v_mode = 'STRICT' THEN
-            o_is_valid := 0;
+        IF v_mode = 'STRICT' THEN o_is_valid := 0;
         ELSE
             o_is_valid := 1;
             BEGIN
-                INSERT INTO SYSTEM_LOG (
-                    LOG_GUID, SOURCE, LAYER, LOG_LEVEL, CATEGORY, EVENT_NAME,
-                    MESSAGE, USERNAME, OCCURRED_AT, RECEIVED_AT
-                ) VALUES (
-                    LOWER(RAWTOHEX(SYS_GUID())), 'API', 'OPERATIONAL', 'WARN',
-                    'SERVER_VALIDATION', 'field_record_validation_warning',
-                    SUBSTR('[' || p_record_guid || '] ' || v_errors, 1, 2000),
-                    SUBSTR(p_username, 1, 100), SYSTIMESTAMP, SYSTIMESTAMP
-                );
+                INSERT INTO SYSTEM_LOG (LOG_GUID, SOURCE, LAYER, LOG_LEVEL, CATEGORY, EVENT_NAME, MESSAGE, USERNAME, OCCURRED_AT, RECEIVED_AT)
+                VALUES (LOWER(RAWTOHEX(SYS_GUID())), 'API', 'OPERATIONAL', 'WARN', 'SERVER_VALIDATION', 'field_record_validation_warning',
+                    SUBSTR('[' || p_record_guid || '] ' || v_errors, 1, 2000), SUBSTR(p_username, 1, 100), SYSTIMESTAMP, SYSTIMESTAMP);
             EXCEPTION WHEN OTHERS THEN NULL;
             END;
         END IF;

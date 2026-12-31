@@ -44,11 +44,14 @@ public interface IFieldRepository
     Task UpsertRoleAsync(RoleDto role, CancellationToken ct = default);
     Task UpsertUserRoleScopeAsync(UserRoleScopeDto scope, CancellationToken ct = default);
     Task DeleteUserRoleScopeAsync(long id, CancellationToken ct = default);
+    Task<List<UserConfigDto>> SearchCorporateUsersAsync(string query, CancellationToken ct = default);
     Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default);
     Task UpsertTaskTypeAsync(TaskTypeDto taskType, CancellationToken ct = default);
     Task UpsertTaskWithFieldsAsync(TaskDefinitionDto task, CancellationToken ct = default);
     Task ReplaceTaskRoleAccessForRoleAsync(long roleId, List<TaskRoleAccessDto> entries, CancellationToken ct = default);
     Task UpsertDropdownItemAsync(DropdownItemDto item, CancellationToken ct = default);
+    Task<List<RecordStatusDto>> GetAllRecordStatusesAsync(CancellationToken ct = default);
+    Task UpsertRecordStatusAsync(RecordStatusDto status, CancellationToken ct = default);
 
     // Fiber Splice & ODF Tracking + DB-Configurable Color Standards
     Task<List<FiberColorStandardDto>> GetFiberColorStandardsAsync(CancellationToken ct = default);
@@ -65,4 +68,5 @@ public interface IFieldRepository
     Task<FiberEnclosureBundleDto?> GetFiberEnclosureBundleAsync(string enclosureGuid, CancellationToken ct = default);
     Task<FiberEnclosureBundleDto> UpsertFiberEnclosureBundleAsync(FiberEnclosureBundleDto bundle, string username, CancellationToken ct = default);
     Task<(bool Deleted, bool Forbidden)> DeleteFiberEnclosureAsync(string enclosureGuid, string requestingUsername, CancellationToken ct = default);
+    Task<string> UpdateFiberStatusAsync(string enclosureGuid, string requestingUsername, string recordStatus, CancellationToken ct = default);
 }

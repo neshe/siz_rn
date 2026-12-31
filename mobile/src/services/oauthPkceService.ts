@@ -188,11 +188,11 @@ export const oauthPkceService = {
     }
   },
 
-  async revokeSessionOnServer(apiBaseUrl: string, accessToken: string | null): Promise<void> {
+  async revokeSessionOnServer(authBaseUrl: string, accessToken: string | null): Promise<void> {
     if (!accessToken) return;
     try {
-      const base = trimBaseUrl(apiBaseUrl);
-      await fetch(`${base}/api/v1/auth/logout`, {
+      const base = trimBaseUrl(authBaseUrl);
+      await fetch(`${base}/connect/revoke-session`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}` },
       });

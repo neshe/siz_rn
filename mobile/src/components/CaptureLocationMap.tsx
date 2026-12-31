@@ -19,6 +19,15 @@ interface CaptureLocationMapProps {
   photos: GeoPhotoRecord[];
   manualLatitude: number | null;
   manualLongitude: number | null;
+  /** Optional GPS anchor (live or cached last-good) used for manual-distance circle & measurement */
+  anchorLatitude?: number | null;
+  anchorLongitude?: number | null;
+  /** Maximum allowed distance (meters) from anchor when editMode is active (0 = unlimited) */
+  maxManualDistanceMeters?: number;
+  /** Active drawing geometry mode when editMode is true (default: POINT) */
+  drawMode?: 'POINT' | 'LINESTRING' | 'POLYGON';
+  /** Multi-vertex draft coordinates when drawing LINESTRING or POLYGON */
+  draftVertices?: { lat: number; lon: number }[];
   records: UnifiedMapRecord[];
   taskTypes?: TaskType[];
   selectedRecordGuid: string | null;
@@ -161,6 +170,29 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
         }));
       });
 
+      // Render saved LINESTRING / POLYGON GeoJSON shapes alongside the centroid marker
+      if (r.geomWkt && r.geomWkt.charAt(0) === '{') {
+        try {
+          var gj = JSON.parse(r.geomWkt);
+          if (gj.type === 'LineString' && Array.isArray(gj.coordinates) && gj.coordinates.length >= 2) {
+            var lineLatLngs = gj.coordinates.map(function(c) { return [c[1], c[0]]; });
+            L.polyline(lineLatLngs, {
+              color: color,
+              weight: isSel ? 4.5 : 3,
+              opacity: isSel ? 0.95 : 0.8
+            }).addTo(recordsLayer);
+          } else if (gj.type === 'Polygon' && Array.isArray(gj.coordinates) && Array.isArray(gj.coordinates[0]) && gj.coordinates[0].length >= 3) {
+            var polyLatLngs = gj.coordinates[0].map(function(c) { return [c[1], c[0]]; });
+            L.polygon(polyLatLngs, {
+              color: color,
+              weight: isSel ? 3 : 2,
+              fillColor: color,
+              fillOpacity: isSel ? 0.28 : 0.16
+            }).addTo(recordsLayer);
+          }
+        } catch (e) {}
+      }
+
       if (r.recLat != null && r.recLon != null) {
         L.polyline([[r.lat, r.lon], [r.recLat, r.recLon]], {
           color: '#38BDF8',
@@ -173,6 +205,23 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
           weight: 1.5,
           fillColor: '#38BDF8',
           fillOpacity: 0.9
+        }).addTo(recordsLayer);
+      }
+
+      // Saved manually-adjusted record: show Vivid Orange (#F97316) dashed line from original GPS to adjusted pin
+      if (isSel && r.origLat != null && r.origLon != null &&
+          (Math.abs(r.origLat - r.lat) > 0.00001 || Math.abs(r.origLon - r.lon) > 0.00001)) {
+        L.polyline([[r.origLat, r.origLon], [r.lat, r.lon]], {
+          color: '#F97316',
+          weight: 2.5,
+          dashArray: '7, 5'
+        }).addTo(recordsLayer);
+        L.circleMarker([r.origLat, r.origLon], {
+          radius: 4.5,
+          color: '#fff',
+          weight: 1.5,
+          fillColor: '#F97316',
+          fillOpacity: 0.95
         }).addTo(recordsLayer);
       }
     });
@@ -206,9 +255,81 @@ function buildCaptureMapHtml(tileUrl: string, initLat: number, initLon: number):
       }
     });
 
-    // 4. Manual pin
+    // 4. Manual ("Konum Düzelt") radius boundary + pin + dashed line to Anchor/Live GPS (Harita & Fiber)
+    var refLat = payload.anchorLat != null ? payload.anchorLat : payload.liveLat;
+    var refLon = payload.anchorLon != null ? payload.anchorLon : payload.liveLon;
+    var maxDistM = payload.maxManualDist > 0 ? payload.maxManualDist : 0;
+
+    if (payload.editMode && maxDistM > 0 && refLat != null && refLon != null) {
+      L.circle([refLat, refLon], {
+        radius: maxDistM,
+        color: '#0284C7',
+        weight: 2,
+        dashArray: '8, 6',
+        fillColor: '#0284C7',
+        fillOpacity: 0.08,
+        interactive: false
+      }).addTo(draftLayer);
+    }
+
     if (payload.manualLat != null && payload.manualLon != null) {
-      L.marker([payload.manualLat, payload.manualLon], { icon: makeDraftPin('#EF4444', 'M'), zIndexOffset: 1000 }).addTo(draftLayer);
+      var distM = null;
+      var exceeded = false;
+      if (refLat != null && refLon != null) {
+        var R = 6371000;
+        var dLat = (payload.manualLat - refLat) * Math.PI / 180;
+        var dLon = (payload.manualLon - refLon) * Math.PI / 180;
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(refLat * Math.PI / 180) * Math.cos(payload.manualLat * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        distM = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+        exceeded = maxDistM > 0 && distM > maxDistM;
+      }
+
+      L.marker([payload.manualLat, payload.manualLon], { icon: makeDraftPin(exceeded ? '#DC2626' : '#EF4444', 'M'), zIndexOffset: 1000 }).addTo(draftLayer);
+      if (refLat != null && refLon != null && distM != null) {
+        L.polyline([[refLat, refLon], [payload.manualLat, payload.manualLon]], {
+          color: exceeded ? '#DC2626' : '#F97316',
+          weight: 2.6,
+          dashArray: '7, 5'
+        }).addTo(draftLayer);
+
+        var midLat = (refLat + payload.manualLat) / 2;
+        var midLon = (refLon + payload.manualLon) / 2;
+        var distLabel = distM >= 1000 ? (distM / 1000).toFixed(2) + ' km' : distM + ' m';
+        var badgeText = maxDistM > 0 ? (distLabel + ' / ' + maxDistM + 'm') : distLabel;
+        var badgeBg = exceeded ? '#DC2626' : '#EA580C';
+        L.marker([midLat, midLon], {
+          interactive: false,
+          zIndexOffset: 950,
+          icon: L.divIcon({
+            className: '',
+            html: '<div style="background:' + badgeBg + ';color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;border:1.5px solid #fff;white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,0.35);">' + (exceeded ? '⚠ ' : '↔ ') + badgeText + '</div>',
+            iconSize: [96, 20],
+            iconAnchor: [48, 10]
+          })
+        }).addTo(draftLayer);
+      }
+    }
+
+    // 5. Active Multi-Vertex Shape Draft (LINESTRING / POLYGON)
+    var verts = payload.draftVertices || [];
+    if (verts.length > 0 && (payload.drawMode === 'LINESTRING' || payload.drawMode === 'POLYGON')) {
+      var latLngs = verts.map(function(v) { return [v.lat, v.lon]; });
+      if (payload.drawMode === 'LINESTRING' && latLngs.length >= 2) {
+        L.polyline(latLngs, { color: '#0284C7', weight: 4, opacity: 0.95 }).addTo(draftLayer);
+      } else if (payload.drawMode === 'POLYGON' && latLngs.length >= 3) {
+        L.polygon(latLngs, { color: '#7C3AED', weight: 3, fillColor: '#8B5CF6', fillOpacity: 0.24 }).addTo(draftLayer);
+      } else if (latLngs.length >= 2) {
+        L.polyline(latLngs, { color: '#7C3AED', weight: 3, dashArray: '6, 5' }).addTo(draftLayer);
+      }
+      verts.forEach(function(v, idx) {
+        var vc = payload.drawMode === 'POLYGON' ? '#7C3AED' : '#0284C7';
+        L.marker([v.lat, v.lon], {
+          icon: makeDraftPin(vc, String(idx + 1)),
+          zIndexOffset: 1050
+        }).addTo(draftLayer);
+      });
     }
 
     if (selectedCoord && payload.focusSelected) {
@@ -250,6 +371,11 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
   photos,
   manualLatitude,
   manualLongitude,
+  anchorLatitude = null,
+  anchorLongitude = null,
+  maxManualDistanceMeters = 0,
+  drawMode = 'POINT',
+  draftVertices = [],
   records,
   taskTypes = [],
   selectedRecordGuid,
@@ -290,6 +416,11 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
       photos: photos.map((p) => ({ lat: p.latitude, lon: p.longitude, seq: p.sequenceNo })),
       manualLat: manualLatitude,
       manualLon: manualLongitude,
+      anchorLat: anchorLatitude,
+      anchorLon: anchorLongitude,
+      maxManualDist: maxManualDistanceMeters,
+      drawMode,
+      draftVertices,
       selectedGuid: selectedRecordGuid,
       records: records.map((r) => {
         const matchedType = r.taskTypeCode
@@ -299,10 +430,13 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
           guid: r.recordGuid,
           lat: r.latitude,
           lon: r.longitude,
+          origLat: r.origLatitude,
+          origLon: r.origLongitude,
           recLat: r.recoveryLatitude,
           recLon: r.recoveryLongitude,
           origin: r.origin,
           iconCode: resolveTaskIconCode(matchedType?.iconCode, r.taskTypeCode),
+          geomWkt: r.geometryWkt ?? null,
         };
       }),
       focusLat,
@@ -342,6 +476,11 @@ export const CaptureLocationMap: React.FC<CaptureLocationMapProps> = ({
     photos,
     manualLatitude,
     manualLongitude,
+    anchorLatitude,
+    anchorLongitude,
+    maxManualDistanceMeters,
+    drawMode,
+    draftVertices,
     records,
     taskTypes,
     selectedRecordGuid,

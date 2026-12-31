@@ -95,6 +95,7 @@ export function getPhotoQualityPreset(name?: string | null): PhotoQualityPreset 
 
 export interface AppConfig {
   apiBaseUrl: string;
+  authBaseUrl: string;
   authEnabled: boolean;
   authSessionValidityHours: number;
   authSmsOtpExpiryMinutes: number;
@@ -128,7 +129,12 @@ export interface AppConfig {
   mapNearbyRadiusMeters: number;
   mapNearbyMaxRecords: number;
   mapNearbyDaysWindow: number;
+  maxManualLocationDistanceMeters: number;
   fiberMinPhotoCount: number;
+  fiberAllowPhotoAnnotation: boolean;
+  fiberAllowGeomPoint: boolean;
+  fiberAllowGeomLineString: boolean;
+  fiberAllowGeomPolygon: boolean;
   appMinRequiredVersion: string;
   appForceUpdate: boolean;
   appUpdateMessage: string;
@@ -153,6 +159,7 @@ export const BUILD_ENFORCES_AUTH = process.env.EXPO_PUBLIC_AUTH_ENABLED === 'tru
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
   apiBaseUrl: (process.env.EXPO_PUBLIC_API_URL || 'https://cbstest.turktelekom.com.tr:30500').trim(),
+  authBaseUrl: (process.env.EXPO_PUBLIC_AUTH_URL || 'https://cbstest.turktelekom.com.tr:30501').trim(),
   authEnabled: BUILD_ENFORCES_AUTH,
   authSessionValidityHours: 16,
   authSmsOtpExpiryMinutes: 5,
@@ -186,7 +193,12 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   mapNearbyRadiusMeters: 5000,
   mapNearbyMaxRecords: 200,
   mapNearbyDaysWindow: 30,
+  maxManualLocationDistanceMeters: 250,
   fiberMinPhotoCount: 0,
+  fiberAllowPhotoAnnotation: false,
+  fiberAllowGeomPoint: true,
+  fiberAllowGeomLineString: false,
+  fiberAllowGeomPolygon: false,
   appMinRequiredVersion: '1.0.0',
   appForceUpdate: false,
   appUpdateMessage: 'Yeni ROTA sürümü yayınlandı. Lütfen uygulamayı güncelleyin.',
@@ -259,7 +271,7 @@ export interface RecordStatusDef {
 export const DEFAULT_RECORD_STATUSES: RecordStatusDef[] = [
   { code: 'ACIK', name: 'Açık', colorHex: '#0284C7', includeInMobileSync: true, sortOrder: 10 },
   { code: 'ISLEMDE', name: 'İşlemde', colorHex: '#F59E0B', includeInMobileSync: true, sortOrder: 20 },
-  { code: 'TAMAMLANDI', name: 'Tamamlandı', colorHex: '#10B981', includeInMobileSync: true, sortOrder: 30 },
+  { code: 'TAMAMLANDI', name: 'Tamamlandı', colorHex: '#10B981', includeInMobileSync: false, sortOrder: 30 },
   { code: 'IPTAL', name: 'İptal', colorHex: '#EF4444', includeInMobileSync: false, sortOrder: 40 },
 ];
 
@@ -366,6 +378,11 @@ export interface TaskDefinition {
   sortOrder: number;
   canCreate: boolean;
   canView: boolean;
+  canEditLocation?: boolean;
+  canDrawOnPhoto?: boolean;
+  allowGeomPoint?: boolean;
+  allowGeomLineString?: boolean;
+  allowGeomPolygon?: boolean;
   fields: TaskField[];
 }
 
@@ -380,6 +397,10 @@ export interface UserAccessProfile {
   canDeleteAnyInScope: boolean;
   canChangeRecordStatus?: boolean;
   canAccessFiber?: boolean;
+  canEditLocation?: boolean;
+  canEditFiberLocation?: boolean;
+  canEditSavedLocation?: boolean;
+  canEditSavedFiberLocation?: boolean;
   allowedOrgUnitIds: number[];
   allowedViewTaskIds: number[];
 }
@@ -521,6 +542,8 @@ export interface FieldCaptureDraftState {
   costAutoFilledFrom: string | null;
   manualLatitude: number | null;
   manualLongitude: number | null;
+  manualGeometryType?: GeometryType;
+  manualGeometryWkt?: string | null;
 }
 
 export interface LdapLoginResult {

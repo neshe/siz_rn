@@ -3,7 +3,19 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace InfoTrack.Api.Services;
+namespace InfoTrack.Auth.Services;
+
+public sealed record LdapUserResult(
+    bool Success,
+    string Username,
+    string? DisplayName,
+    string? PhoneNumber,
+    string? ErrorMessage);
+
+public interface ILdapAuthService
+{
+    Task<LdapUserResult> AuthenticateAsync(string username, string password, CancellationToken ct = default);
+}
 
 internal sealed class LdapCheckUserRequest
 {
@@ -33,12 +45,8 @@ internal sealed class LdapCheckUserResponse
 }
 
 /// <summary>
-/// Option B Gateway client for the internal Windows-only ldapcheckservice:
-///   - Calls POST {Auth:LdapCheck:BaseUrl}/api/CheckUser with Basic Auth
-///   - Base64-encodes the password (required by DTOUser.EncodedPassword)
-///   - Always inspects JSON `code` (service returns HTTP 200 even on failure)
-///   - Maps failures to a generic user-facing message so raw AD COMException text is never leaked
-///   - Enforces a 10s HttpClient timeout so slow AD binds cannot hang API threads
+/// Calls internal corporate LDAP check service (POST /api/GetTokenForStok) with Base64-encoded password.
+/// Only hosted inside InfoTrack.Auth; InfoTrack.Api never has LDAP network access or credentials.
 /// </summary>
 public sealed class HttpLdapCheckAuthService(
     IHttpClientFactory httpClientFactory,
@@ -59,7 +67,7 @@ public sealed class HttpLdapCheckAuthService(
         }
 
         var baseUrl = (configuration["Auth:LdapCheck:BaseUrl"] ?? string.Empty).Trim().TrimEnd('/');
-        var checkPath = "/" + (configuration["Auth:LdapCheck:CheckUserPath"] ?? "/api/CheckUser").Trim().TrimStart('/');
+        var checkPath = "/" + (configuration["Auth:LdapCheck:CheckUserPath"] ?? "/api/GetTokenForStok").Trim().TrimStart('/');
         var svcUser = configuration["Auth:LdapCheck:UserName"] ?? string.Empty;
         var svcPass = configuration["Auth:LdapCheck:Password"] ?? string.Empty;
 
@@ -71,7 +79,6 @@ public sealed class HttpLdapCheckAuthService(
 
         try
         {
-            // Send Identity + Username (same sicil) + Base64-encoded Password
             var payload = new LdapCheckUserRequest
             {
                 Identity = cleanIdentity,
@@ -96,27 +103,14 @@ public sealed class HttpLdapCheckAuthService(
 
             if (!resp.IsSuccessStatusCode)
             {
-                logger.LogWarning("ldapcheckservice returned HTTP {Status} for identity={Identity}", (int)resp.StatusCode, cleanIdentity);
+                logger.LogWarning("LDAP service returned HTTP {Status} for identity={Identity}", (int)resp.StatusCode, cleanIdentity);
                 return new LdapUserResult(false, cleanIdentity, null, null, "Kimlik doğrulama servisine erişilemedi.");
             }
 
-            // Always HTTP 200 — verdict is inside JSON `code` (200 = ok, 100 = failure)
-            LdapCheckUserResponse? result;
-            try
-            {
-                result = JsonSerializer.Deserialize<LdapCheckUserResponse>(body, JsonOpts);
-            }
-            catch (Exception parseEx)
-            {
-                logger.LogWarning(parseEx, "Failed to parse ldapcheckservice response for identity={Identity}", cleanIdentity);
-                return new LdapUserResult(false, cleanIdentity, null, null, "Kimlik doğrulama yanıtı geçersiz.");
-            }
-
+            var result = JsonSerializer.Deserialize<LdapCheckUserResponse>(body, JsonOpts);
             if (result is null || result.Code != 200)
             {
-                // Log raw AD/validation message server-side only; return generic message to browser
-                logger.LogInformation("ldapcheckservice rejected identity={Identity} with code={Code}, message={Message}",
-                    cleanIdentity, result?.Code, result?.Message);
+                logger.LogInformation("LDAP service rejected identity={Identity} code={Code}", cleanIdentity, result?.Code);
                 return new LdapUserResult(false, cleanIdentity, null, null, "Sicil veya şifre hatalı.");
             }
 
@@ -124,33 +118,12 @@ public sealed class HttpLdapCheckAuthService(
         }
         catch (TaskCanceledException)
         {
-            logger.LogWarning("ldapcheckservice timed out for identity={Identity}", cleanIdentity);
             return new LdapUserResult(false, cleanIdentity, null, null, "Kimlik doğrulama servisi zaman aşımına uğradı.");
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "ldapcheckservice call failed for identity={Identity}", cleanIdentity);
+            logger.LogWarning(ex, "LDAP service call failed for identity={Identity}", cleanIdentity);
             return new LdapUserResult(false, cleanIdentity, null, null, "Kimlik doğrulama servisine bağlanılamadı.");
-        }
-    }
-
-    public async Task<(bool IsUp, string? Response, string? Error)> CheckServiceIsUpAsync(CancellationToken ct = default)
-    {
-        var baseUrl = (configuration["Auth:LdapCheck:BaseUrl"] ?? string.Empty).Trim().TrimEnd('/');
-        var statusPath = "/" + (configuration["Auth:LdapCheck:ServiceIsUpPath"] ?? "/api/ServiceIsUp").Trim().TrimStart('/');
-        if (string.IsNullOrWhiteSpace(baseUrl))
-            return (false, null, "Auth:LdapCheck:BaseUrl tanımlı değil.");
-
-        try
-        {
-            using var client = httpClientFactory.CreateClient("LdapCheck");
-            using var resp = await client.GetAsync($"{baseUrl}{statusPath}", ct);
-            var body = await resp.Content.ReadAsStringAsync(ct);
-            return (resp.IsSuccessStatusCode, body.Trim(), resp.IsSuccessStatusCode ? null : $"HTTP {(int)resp.StatusCode}");
-        }
-        catch (Exception ex)
-        {
-            return (false, null, ex.Message);
         }
     }
 }

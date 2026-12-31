@@ -84,6 +84,11 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         new() { ConfigKey = "MAP_DEFAULT_CENTER_LON", ConfigValue = "32.8541", ValueType = "DECIMAL", Category = "MAP", Description = "Default map center longitude." },
         new() { ConfigKey = "MAP_NEARBY_RADIUS_METERS", ConfigValue = "5000", ValueType = "INT", Category = "MAP", Description = "Radius in meters around device location to show non-deleted DB records." },
         new() { ConfigKey = "MAP_NEARBY_MAX_RECORDS", ConfigValue = "200", ValueType = "INT", Category = "MAP", Description = "Max nearby DB records returned for the map." },
+        new() { ConfigKey = "MAX_MANUAL_LOCATION_DISTANCE_METERS", ConfigValue = "250", ValueType = "INT", Category = "MAP", Description = "Max distance (m) between device GPS and manually picked/drawn location (0 = unlimited)." },
+        new() { ConfigKey = "FIBER_ALLOW_PHOTO_ANNOTATION", ConfigValue = "false", ValueType = "BOOL", Category = "FIBER", Description = "Allow drawing, text and field symbols on fiber photos." },
+        new() { ConfigKey = "FIBER_ALLOW_GEOM_POINT", ConfigValue = "true", ValueType = "BOOL", Category = "FIBER", Description = "Allow POINT geometry on fiber enclosures." },
+        new() { ConfigKey = "FIBER_ALLOW_GEOM_LINESTRING", ConfigValue = "false", ValueType = "BOOL", Category = "FIBER", Description = "Allow LINESTRING geometry on fiber enclosures." },
+        new() { ConfigKey = "FIBER_ALLOW_GEOM_POLYGON", ConfigValue = "false", ValueType = "BOOL", Category = "FIBER", Description = "Allow POLYGON geometry on fiber enclosures." },
         new() { ConfigKey = "FILE_UPLOAD_ENABLED", ConfigValue = "false", ValueType = "BOOL", Category = "UPLOAD", Description = "Upload photo binaries to fileupload API (disabled in v1)." },
         new() { ConfigKey = "FILE_UPLOAD_API_URL", ConfigValue = "https://files.example.local/api/v1/fileupload", ValueType = "STRING", Category = "UPLOAD", Description = "External fileupload API endpoint URL." },
         new() { ConfigKey = "SHOW_DEBUG_TABS", ConfigValue = "false", ValueType = "BOOL", Category = "DEBUG", Description = "Global default for GNSS & Network telemetry tabs." },
@@ -202,14 +207,35 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     public Task<List<TaskTypeDto>> GetTaskTypesAsync(CancellationToken ct = default)
         => Task.FromResult(_taskTypes.OrderBy(t => t.SortOrder).ToList());
 
+    private readonly List<RecordStatusDto> _recordStatuses =
+    [
+        new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10 },
+        new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20 },
+        new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = false, SortOrder = 30 },
+        new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40 },
+    ];
+
+    private bool IsIncludedInMobileSync(string? statusCode)
+    {
+        var code = string.IsNullOrWhiteSpace(statusCode) ? "ACIK" : statusCode.Trim().ToUpperInvariant();
+        var match = _recordStatuses.FirstOrDefault(s => string.Equals(s.Code, code, StringComparison.OrdinalIgnoreCase));
+        return match?.IncludeInMobileSync ?? true;
+    }
+
     public Task<List<RecordStatusDto>> GetRecordStatusesAsync(CancellationToken ct = default)
-        => Task.FromResult(new List<RecordStatusDto>
-        {
-            new() { Code = "ACIK", Name = "Açık", ColorHex = "#0284C7", IncludeInMobileSync = true, SortOrder = 10 },
-            new() { Code = "ISLEMDE", Name = "İşlemde", ColorHex = "#F59E0B", IncludeInMobileSync = true, SortOrder = 20 },
-            new() { Code = "TAMAMLANDI", Name = "Tamamlandı", ColorHex = "#10B981", IncludeInMobileSync = true, SortOrder = 30 },
-            new() { Code = "IPTAL", Name = "İptal", ColorHex = "#EF4444", IncludeInMobileSync = false, SortOrder = 40 },
-        });
+        => Task.FromResult(_recordStatuses.Where(s => s.IsActive).OrderBy(s => s.SortOrder).ToList());
+
+    public Task<List<RecordStatusDto>> GetAllRecordStatusesAsync(CancellationToken ct = default)
+        => Task.FromResult(_recordStatuses.OrderBy(s => s.SortOrder).ToList());
+
+    public Task UpsertRecordStatusAsync(RecordStatusDto status, CancellationToken ct = default)
+    {
+        var code = string.IsNullOrWhiteSpace(status.Code) ? "ACIK" : status.Code.Trim().ToUpperInvariant();
+        status.Code = code;
+        var idx = _recordStatuses.FindIndex(s => string.Equals(s.Code, code, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) _recordStatuses[idx] = status; else _recordStatuses.Add(status);
+        return Task.CompletedTask;
+    }
 
     public async Task<string> UpdateRecordStatusAsync(string recordGuid, string requestingUsername, string recordStatus, CancellationToken ct = default)
     {
@@ -250,7 +276,10 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     {
         var hasCenter = latitude.HasValue && longitude.HasValue && radiusMeters > 0;
         var list = _records.Values
-            .Where(v => !v.IsDeleted && v.Request.Latitude.HasValue && v.Request.Longitude.HasValue)
+            .Where(v => !v.IsDeleted
+                        && v.Request.Latitude.HasValue
+                        && v.Request.Longitude.HasValue
+                        && IsIncludedInMobileSync(v.Request.RecordStatus))
             .Select(v =>
             {
                 double? dist = null;
@@ -497,7 +526,9 @@ public sealed class InMemoryFieldRepository : IFieldRepository
             TaskTypes = _taskTypes.OrderBy(t => t.SortOrder).ToList(),
             Tasks = _tasks.OrderBy(t => t.SortOrder).ToList(),
             TaskRoleAccess = _taskRoleAccess.ToList(),
-            DropdownItems = _dropdowns.OrderBy(d => d.LevelNo).ThenBy(d => d.SortOrder).ToList()
+            DropdownItems = _dropdowns.OrderBy(d => d.LevelNo).ThenBy(d => d.SortOrder).ToList(),
+            FiberColorStandards = _fiberStandards.OrderBy(s => s.SortOrder).ToList(),
+            RecordStatuses = _recordStatuses.OrderBy(s => s.SortOrder).ToList()
         });
 
     public Task SaveAdminConfigsAsync(List<AppConfigEntryDto> configs, CancellationToken ct = default)
@@ -536,6 +567,17 @@ public sealed class InMemoryFieldRepository : IFieldRepository
     {
         _userScopes.RemoveAll(x => x.Id == id);
         return Task.CompletedTask;
+    }
+
+    public Task<List<UserConfigDto>> SearchCorporateUsersAsync(string query, CancellationToken ct = default)
+    {
+        var q = (query ?? string.Empty).Trim();
+        return Task.FromResult(new List<UserConfigDto>
+        {
+            new() { UserId = 1, Username = "184575", DisplayName = "Admin 184575", IsActive = true },
+            new() { UserId = 2, Username = "184844", DisplayName = "Admin 184844", IsActive = true },
+            new() { UserId = 3, Username = "062850", DisplayName = "Admin 062850", IsActive = true },
+        }.Where(u => string.IsNullOrEmpty(q) || u.Username.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList());
     }
 
     public Task UpsertUserConfigAsync(UserConfigDto userCfg, CancellationToken ct = default)
@@ -709,23 +751,33 @@ public sealed class InMemoryFieldRepository : IFieldRepository
         double? radiusMeters = null,
         CancellationToken ct = default)
     {
-        var list = _fiberEnclosures.Values.Select(e => new FiberEnclosureSummaryDto
-        {
-            EnclosureGuid = e.EnclosureGuid,
-            Code = e.Code,
-            Name = e.Name,
-            EnclosureType = e.EnclosureType,
-            Latitude = e.Latitude,
-            Longitude = e.Longitude,
-            OrgUnitId = e.OrgUnitId,
-            Username = e.Username,
-            CassetteCount = e.Cassettes.Count,
-            CableCount = e.Cables.Count,
-            SpliceCount = e.Connections.Count(c => c.ConnType == "SPLICE"),
-            ParkedCount = e.Connections.Count(c => c.ConnType == "PARKED"),
-            PhotoCount = e.Photos.Count,
-            UpdatedAt = e.UpdatedAt
-        }).OrderByDescending(x => x.UpdatedAt).ToList();
+        var list = _fiberEnclosures.Values
+            .Where(e => IsIncludedInMobileSync(e.RecordStatus))
+            .Select(e =>
+            {
+                var code = string.IsNullOrWhiteSpace(e.RecordStatus) ? "ACIK" : e.RecordStatus.Trim().ToUpperInvariant();
+                var st = _recordStatuses.FirstOrDefault(s => string.Equals(s.Code, code, StringComparison.OrdinalIgnoreCase));
+                return new FiberEnclosureSummaryDto
+                {
+                    EnclosureGuid = e.EnclosureGuid,
+                    Code = e.Code,
+                    Name = e.Name,
+                    EnclosureType = e.EnclosureType,
+                    Latitude = e.Latitude,
+                    Longitude = e.Longitude,
+                    OrgUnitId = e.OrgUnitId,
+                    Username = e.Username,
+                    RecordStatus = code,
+                    RecordStatusName = st?.Name ?? code,
+                    RecordStatusColor = st?.ColorHex ?? "#2563EB",
+                    CassetteCount = e.Cassettes.Count,
+                    CableCount = e.Cables.Count,
+                    SpliceCount = e.Connections.Count(c => c.ConnType == "SPLICE"),
+                    ParkedCount = e.Connections.Count(c => c.ConnType == "PARKED"),
+                    PhotoCount = e.Photos.Count,
+                    UpdatedAt = e.UpdatedAt
+                };
+            }).OrderByDescending(x => x.UpdatedAt).ToList();
         return Task.FromResult(list);
     }
 
@@ -742,4 +794,12 @@ public sealed class InMemoryFieldRepository : IFieldRepository
 
     public Task<(bool Deleted, bool Forbidden)> DeleteFiberEnclosureAsync(string enclosureGuid, string requestingUsername, CancellationToken ct = default)
         => Task.FromResult((_fiberEnclosures.TryRemove(enclosureGuid, out _), false));
+
+    public Task<string> UpdateFiberStatusAsync(string enclosureGuid, string requestingUsername, string recordStatus, CancellationToken ct = default)
+    {
+        if (!_fiberEnclosures.TryGetValue(enclosureGuid, out var b)) return Task.FromResult("NOT_FOUND");
+        b.RecordStatus = string.IsNullOrWhiteSpace(recordStatus) ? "ACIK" : recordStatus.Trim().ToUpperInvariant();
+        b.UpdatedAt = DateTimeOffset.UtcNow;
+        return Task.FromResult("UPDATED");
+    }
 }
